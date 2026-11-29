@@ -2131,6 +2131,19 @@ if ((renovate_readable)); then
   assert_equal "the release-age wait is not set at the top level" \
     "$(jq -r 'if has("minimumReleaseAge") then "set" else "unset" end' "${RENOVATE}")" "unset"
 
+  # The hive merges only pull requests that carry `hive-review`, and its merge
+  # path does not read Renovate's rules. So the label must ride on exactly the
+  # updates Renovate would automerge itself: a label on every PR would let the
+  # hive merge a major bootc-dev/bootc bump that Renovate is set never to
+  # automerge. `labels` in a later matching rule replaces the earlier value,
+  # so each rule that turns automerge off resets it to an empty list.
+  assert_equal "the general automerge rule labels its PRs hive-review" \
+    "$(jq -r '[.packageRules[]? | select(.automerge == true and (has("matchPackageNames") | not)) | .labels | tostring] | first // "unset"' "${RENOVATE}")" '["hive-review"]'
+  assert_equal "every rule that turns automerge off also clears the labels" \
+    "$(jq -r '[.packageRules[]? | select(.automerge == false) | ((.labels // "unset") | tostring)] | unique | join(",")' "${RENOVATE}")" "[]"
+  assert_equal "a major bootc-dev/bootc update ends up with no hive-review label" \
+    "$(jq -r '[.packageRules[]? | select(.automerge == false and .matchPackageNames == ["bootc-dev/bootc"] and .matchUpdateTypes == ["major"]) | .labels | tostring] | first // "unset"' "${RENOVATE}")" "[]"
+
   manager_count="$(jq -r '.customManagers | length' "${RENOVATE}")"
   if ((manager_count == 0)); then
     fail "${RENOVATE} still declares custom regex managers" \

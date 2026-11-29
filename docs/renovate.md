@@ -176,6 +176,12 @@ on-disk format, CLI, or upgrade behavior would otherwise merge automatically lik
 else. Every other update type for that package (digest, pin, patch, minor) still automerges
 normally.
 
+Every PR that Renovate would automerge also carries the `hive-review` label, which lets the hive
+merge it as soon as its required checks are green instead of waiting for Renovate's next run.
+Renovate's own automerge stays as the fallback. The major `bootc-dev/bootc` rule sets
+`"labels": []`, because a later rule's `labels` replaces the earlier value, so that PR gets no
+label and the hive leaves it alone.
+
 The gate is the PR build, and it is worth knowing precisely what that proves and what it does
 not:
 
