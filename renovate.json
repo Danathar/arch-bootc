@@ -109,7 +109,8 @@
 
   "packageRules": [
     {
-      "description": "Automerge every Renovate update once the PR build is green. The PR build compiles all three flavors (base/kde/xfce) from the Containerfile, so a broken bump fails here rather than reaching main. Note it does not boot-test the image, and it skips the rechunk/push/sign steps (those are gated to non-PR events) -- a change that builds but breaks first boot or `bootc upgrade` would still merge. Failures surface as a red build on main via GitHub notifications.",
+      "description": "Automerge every Renovate update once the PR build is green. The PR build compiles all three flavors (base/kde/xfce) from the Containerfile, so a broken bump fails here rather than reaching main. Note it does not boot-test the image, and it skips the rechunk/push/sign steps (those are gated to non-PR events) -- a change that builds but breaks first boot or `bootc upgrade` would still merge. Failures surface as a red build on main via GitHub notifications. The hive-review label opts these PRs in to the hive merging them as well, under the same green-build rule, so a green update does not wait for Renovate's next run; Renovate's own automerge stays as the fallback. The label goes only on updates Renovate itself would merge, because the hive does not read these rules.",
+      "labels": ["hive-review"],
       "automerge": true,
       "automergeStrategy": "squash",
       "matchUpdateTypes": ["digest", "pin", "pinDigest", "patch", "minor", "major"]
@@ -123,6 +124,7 @@
       "description": "Never automerge a major bootc-dev/bootc bump. The PR build only proves the Containerfile still compiles bootc and passes `bootc container lint` -- it does not boot-test the image, so a breaking change to bootc's on-disk format, CLI, or upgrade behavior would still merge automatically under the general rule above. Every other update type for this package (digest, pin, patch, minor), and every other update type for every other package, keeps automerging.",
       "matchPackageNames": ["bootc-dev/bootc"],
       "matchUpdateTypes": ["major"],
+      "labels": [],
       "automerge": false
     },
     {
