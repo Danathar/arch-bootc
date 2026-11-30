@@ -614,14 +614,15 @@ push_sep() {
 # read as shell. A backslash hides the character after it.
 # shellcheck disable=SC2016 # the literal `$(` is the text matched
 add_heredoc_substitutions() {
-  local body="$1" k=0 j c quote depth n="${#body}"
+  local body="$1" k=0 j c quote depth bs=$'\\'
+  local n="${#body}"
   while ((k < n)); do
     c="${body:k:1}"
-    if [[ "${c}" == '\' ]]; then
+    if [[ "${c}" == "${bs}" ]]; then
       k=$((k + 2))
     elif [[ "${c}" == '`' ]]; then
       for ((j = k + 1; j < n; j++)); do
-        if [[ "${body:j:1}" == '\' ]]; then
+        if [[ "${body:j:1}" == "${bs}" ]]; then
           j=$((j + 1))
         elif [[ "${body:j:1}" == '`' ]]; then
           break
@@ -637,13 +638,13 @@ add_heredoc_substitutions() {
         if [[ -n "${quote}" ]]; then
           if [[ "${c}" == "${quote}" ]]; then
             quote=''
-          elif [[ "${quote}" == '"' && "${c}" == '\' ]]; then
+          elif [[ "${quote}" == '"' && "${c}" == "${bs}" ]]; then
             j=$((j + 1))
           fi
         else
           case "${c}" in
           "'" | '"') quote="${c}" ;;
-          '\') j=$((j + 1)) ;;
+          "${bs}") j=$((j + 1)) ;;
           '(') depth=$((depth + 1)) ;;
           ')')
             depth=$((depth - 1))
