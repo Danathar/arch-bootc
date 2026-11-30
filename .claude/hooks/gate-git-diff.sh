@@ -503,6 +503,9 @@ heredoc_strip=0    # the operator being read is `<<-`
 heredoc_end=-1     # index just past the bodies being read, or -1
 heredoc_literal=0  # in a body whose quote marks and `#` are plain text
 heredoc_rereads=() # text read as plain text that is read again with its quotes
+arith_depth=0      # open `((` pairs, where `<<` is a shift and opens no here-document
+backtick_open=0    # 1 between a backtick and the one that closes it
+param_depth=0      # open `${` expansions, where a `#` after a blank is a pattern
 
 # Whether the word ends in an extglob operator (`@`, `+`, `!`, `?`, `*`) that
 # bash leaves unquoted, so a `(` right after it opens an extglob pattern. The
@@ -569,7 +572,9 @@ end_word() {
     heredoc_await=0
     heredoc_delims+=("${raw_word}")
     heredoc_strips+=(1)
-  elif ((redirect_pending)) && [[ "${redirect_op}" == '<<' ]]; then
+  elif ((redirect_pending && !arith_depth)) && [[ "${redirect_op}" == '<<' ]]; then
+    # Inside `(( ))` the same two characters are a left shift, so no
+    # here-document opens and no line is read as its body.
     if ((!heredoc_strip)); then
       heredoc_delims+=("${raw_word}")
       heredoc_strips+=(0)
@@ -598,6 +603,62 @@ push_sep() {
   redirect_pending=0
   redirect_op=''
   heredoc_await=0
+}
+
+# The command substitutions in the body of a here-document bash expands, each
+# added to `heredoc_rereads` as the text between its parentheses or backticks.
+# The body is plain text to bash, but a substitution in it runs, and inside it
+# quote marks are quotes again, so `x $(git diff --src-prefix='x|' /dev/null
+# .env)` runs git on both operands while a quote opened by an apostrophe in
+# the text around it (`it's`) pairs with the wrong mark when the whole body is
+# read as shell. A backslash hides the character after it.
+# shellcheck disable=SC2016 # the literal `$(` is the text matched
+add_heredoc_substitutions() {
+  local body="$1" k=0 j c quote depth n="${#body}"
+  while ((k < n)); do
+    c="${body:k:1}"
+    if [[ "${c}" == '\' ]]; then
+      k=$((k + 2))
+    elif [[ "${c}" == '`' ]]; then
+      for ((j = k + 1; j < n; j++)); do
+        if [[ "${body:j:1}" == '\' ]]; then
+          j=$((j + 1))
+        elif [[ "${body:j:1}" == '`' ]]; then
+          break
+        fi
+      done
+      heredoc_rereads+=("${body:k+1:j-k-1}")
+      k=$((j + 1))
+    elif [[ "${body:k:2}" == '$(' ]]; then
+      depth=1
+      quote=''
+      for ((j = k + 2; j < n; j++)); do
+        c="${body:j:1}"
+        if [[ -n "${quote}" ]]; then
+          if [[ "${c}" == "${quote}" ]]; then
+            quote=''
+          elif [[ "${quote}" == '"' && "${c}" == '\' ]]; then
+            j=$((j + 1))
+          fi
+        else
+          case "${c}" in
+          "'" | '"') quote="${c}" ;;
+          '\') j=$((j + 1)) ;;
+          '(') depth=$((depth + 1)) ;;
+          ')')
+            depth=$((depth - 1))
+            ((depth)) || break
+            ;;
+          *) ;;
+          esac
+        fi
+      done
+      heredoc_rereads+=("${body:k+2:j-k-2}")
+      k=$((j + 1))
+    else
+      k=$((k + 1))
+    fi
+  done
 }
 
 # Finds where the bodies of the here-documents opened on the line just read
@@ -660,6 +721,7 @@ open_heredocs() {
       heredoc_rereads+=("${command_string:body_start}")
     elif ((!quoted)); then
       heredoc_rereads+=("${command_string:body_start:heredoc_end-body_start}")
+      add_heredoc_substitutions "${command_string:body_start:heredoc_end-body_start}"
     fi
   done
 }
@@ -820,8 +882,15 @@ for ((i = 0; i < ${#command_string}; i++)); do
     # that spelling is dropped here: a `#` inside a word (`HEAD^#x`) is a
     # character of it, and one straight after an operator (`;#`, `>#`) is
     # kept as a word, which can only over-refuse.
-    if ((!heredoc_literal)) && [[ -z "${raw_word}" ]] && { ((i == 0)) || [[ "${command_string:i-1:1}" == [$' \t\n'] ]]; }; then
-      while ((i + 1 < ${#command_string})) && [[ "${command_string:i+1:1}" != $'\n' ]]; do
+    #
+    # Two places a `#` after a blank is no comment, or ends it early. Inside
+    # `${...}` it is a pattern (`${x# #}`), so the text after it is still
+    # code. Inside backticks the comment ends at the closing backtick, because
+    # bash reads the body of the substitution on its own, so `echo \`true #\`;
+    # git log --output=x` runs the write after the semicolon.
+    if ((!heredoc_literal && !param_depth)) && [[ -z "${raw_word}" ]] && { ((i == 0)) || [[ "${command_string:i-1:1}" == [$' \t\n'] ]]; }; then
+      while ((i + 1 < ${#command_string})) && [[ "${command_string:i+1:1}" != $'\n' ]] &&
+        { ((!backtick_open)) || [[ "${command_string:i+1:1}" != '`' ]]; }; do
         ((i++))
       done
     else
@@ -829,6 +898,8 @@ for ((i = 0; i < ${#command_string}; i++)); do
     fi
     ;;
   '(')
+    # `((` opens arithmetic, where `<<` is a shift (see `end_word`).
+    ((i > 0)) && [[ "${command_string:i-1:1}" == '(' ]] && ((arith_depth++))
     # `$(`: a command substitution, not a subshell. It is a nested command,
     # so it is split as one, but the command around it goes on afterwards:
     # `>$(printf cosign.pub) git diff HEAD` is git's redirection, and a
@@ -845,6 +916,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
     fi
     ;;
   ')')
+    ((arith_depth > 0)) && [[ "${next}" == ')' ]] && ((arith_depth--))
     if ((subst_depth > 0)); then
       ((subst_depth--))
       push_sep '$)'
@@ -852,7 +924,20 @@ for ((i = 0; i < ${#command_string}; i++)); do
       push_sep ')'
     fi
     ;;
-  ';' | '`') push_sep "${ch}" ;;
+  ';' | '`')
+    [[ "${ch}" == '`' ]] && backtick_open=$((1 - backtick_open))
+    push_sep "${ch}"
+    ;;
+  '{')
+    # `${` opens a parameter expansion that a `}` closes.
+    # shellcheck disable=SC2016 # the literal `$` before the brace is what is matched
+    [[ "${raw_word}" == *'$' && "${raw_word}" != *'\$' ]] && ((param_depth++))
+    raw_word+="${ch}"
+    ;;
+  '}')
+    ((param_depth > 0)) && ((param_depth--))
+    raw_word+="${ch}"
+    ;;
   '*' | '?' | '[')
     # A pathname expansion. Recorded on the way past, where the quoting is
     # still known: this arm is reached only outside quotes and outside a
