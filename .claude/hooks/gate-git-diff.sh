@@ -1093,6 +1093,16 @@ xargs_short_options() {
   return 0
 }
 
+# Whether a word is one of GNU env's spellings of -C: `-C`, `-CDIR`, a
+# cluster such as `-iC`, `--chdir`, `--chdir=DIR`, or any prefix of --chdir
+# from --c. Only the letters that take no value (-0, -i, -v) can stand before
+# the C in a cluster; after -u, -S or -a the rest of the word is that option's
+# value.
+is_env_chdir_option() {
+  local env_option="${1%%=*}"
+  [[ "$1" =~ ^-[0iv]*C ]] || { ((${#env_option} >= 3)) && [[ --chdir == "${env_option}"* ]]; }
+}
+
 command_word_pending=1 # the next word of this command may be its name
 after_time=0           # the last name-position word was `time`, whose -p may follow
 after_wrapper=0        # a wrapper ran: every remaining word may be the name
@@ -1100,7 +1110,6 @@ command_names=()       # 1 at each index that names, or may name, a command
 xargs_wrappers=()      # 1 at each index where `xargs` runs the rest of its command
 argv0_words=()         # 1 at each exec/env option that sets the zeroth argument
 chdir_words=()         # 1 at each env option that changes the directory
-env_option=''          # an env option word, up to any =
 xargs_state=0          # 1: xargs's own options are being read; 2: after its `--`
 xargs_optarg=0         # the next word is the value of an xargs option
 xargs_command_idx=-1   # the word xargs runs, once its options are read
@@ -1294,12 +1303,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   # one, since `env -C dir ls` reaches nothing this gate covers. Only the
   # letters that take no value (-0, -i, -v) can stand before the C in a
   # cluster; after -u, -S or -a the rest of the word is that option's value.
-  if [[ "${wrapper_name}" == env ]]; then
-    env_option="${word%%=*}"
-    if [[ "${word}" =~ ^-[0iv]*C ]] ||
-      { ((${#env_option} >= 3)) && [[ --chdir == "${env_option}"* ]]; }; then
-      chdir_words[idx]=1
-    fi
+  if [[ "${wrapper_name}" == env ]] && is_env_chdir_option "${word}"; then
+    chdir_words[idx]=1
   fi
   name_is_literal "${raw_word}" "${word}" || refuse "${CMD_MSG}"
   # A wrapper, found by its last path component once the word is known to be
@@ -1787,15 +1792,21 @@ check_gated_command() {
   # A directory change earlier in the string that may have left the checkout,
   # and a git invocation or an allow-listed command after it: see
   # `dirchange_leaves`. The change is read once the command it belongs to has
-  # ended, so only a *later* command is refused for it.
-  [[ -n "${dir_left}" ]] && ((cmd_gated || cmd_git_name)) && refuse "${DIRCHANGE_MSG}"
+  # ended, so only a *later* command is refused for it. Any literal `git`
+  # word counts (`cmd_git`), not only one the name scan stepped to: that scan
+  # does not step over flock, watch, setsid, ionice, chrt, taskset or
+  # unshare, so `cd /tmp && flock /tmp/l git diff -- x .env` ran git in /tmp
+  # and printed /tmp/.env (#748). `cd /tmp && echo git` is the
+  # over-refusal that buys it, as for the environment rule below.
+  [[ -n "${dir_left}" ]] && ((cmd_gated || cmd_git)) && refuse "${DIRCHANGE_MSG}"
   # `env -C DIR` in front of git or an allow-listed command: the same move
   # made by the wrapper rather than by an earlier command. Refused wherever
   # DIR points, as `git -C DIR` is, so `env -C . git log` is refused too.
   # Only latched here and refused at the end of this file, after the
   # settings-environment scan, so `env --c /tmp -i git log -p` still names
-  # the emptied environment it carries as well.
-  ((cmd_env_chdir && (cmd_gated || cmd_git_name))) && saw_env_chdir=1
+  # the emptied environment it carries as well. Any `git` word counts here
+  # too, for the reason given above.
+  ((cmd_env_chdir && (cmd_gated || cmd_git))) && saw_env_chdir=1
   if [[ -n "${cmd_dir}" && -z "${dir_left}" ]] && dirchange_leaves; then
     dir_left="${cmd_dir} ${cmd_dir_words[*]-}"
   fi
@@ -1895,6 +1906,8 @@ reset_command() {
   bash_optvals=''
   cmd_argv0=0
   cmd_env_chdir=0
+  cmd_runner=0
+  cmd_runner_env=0
   cmd_dir=''
   cmd_dir_words=()
   cmd_dir_raws=()
@@ -1938,6 +1951,8 @@ bash_optvals='' # one letter per -o/-O still waiting for its value, in order
 cmd_argv0=0   # an exec/env option before the name set bash's zeroth argument
 cmd_env_chdir=0 # an env -C / --chdir option before the name moves the command
 saw_env_chdir=0 # some git or allow-listed command of this string runs behind env -C
+cmd_runner=0    # a program the name scan does not step over may name this command
+cmd_runner_env=0 # an `env` word followed that program, before any `git` word
 cmd_name=''   # the word that names it, once seen
 cmd_export_no_add=0 # this command's export saw -n or bare -p, so it adds nothing
 cmd_stack=()  # the outer command's state, while a `$(...)` is being read
@@ -2071,6 +2086,22 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   # An env option that moves the command to another directory, before the
   # name (see `chdir_words` above).
   ((${chdir_words[idx]:-0})) && ((cmd_gated == 0)) && cmd_env_chdir=1
+  # The same option behind a program the name scan does not step over
+  # (flock, watch, setsid, ionice, chrt, taskset, unshare): it runs the words
+  # after its own options, but env there is never read as a wrapper, so
+  # `chdir_words` stays unset and `flock /tmp/l env -C /tmp git diff -- x
+  # .env` printed /tmp/.env (#748). Behind one of them, an `env` word and
+  # then an env -C spelling, both before the `git` word, mark the command.
+  if ((cmd_git == 0)); then
+    if ((${command_names[idx]:-0})); then
+      case "${words[idx]##*/}" in
+      flock | watch | setsid | ionice | chrt | taskset | unshare) cmd_runner=1 ;;
+      *) ;;
+      esac
+    fi
+    ((cmd_runner)) && [[ "${words[idx]##*/}" == env ]] && cmd_runner_env=1
+    ((cmd_runner_env)) && is_env_chdir_option "${words[idx]}" && cmd_env_chdir=1
+  fi
   ((cmd_named)) || ((${command_names[idx]:-0})) || continue
   # A directory change (`cd`, `pushd`, `popd`, also behind `builtin` or
   # `command`): its operands are kept for `dirchange_leaves`, which decides
