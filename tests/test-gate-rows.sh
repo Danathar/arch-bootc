@@ -260,6 +260,50 @@ if ((settings_readable)); then
     assert_hook_permits "an env option that moves nothing this gate covers is unprompted: ${chdir_command}" \
       "${chdir_command}"
   done
+  # flock, watch, setsid, ionice, chrt, taskset and unshare run the words
+  # after their own options, but the name scan does not step over them, so a
+  # cd that leaves the checkout, or env -C behind one of them, let git run
+  # outside it: `cd /tmp && flock /tmp/l git diff -- x .env` printed
+  # /tmp/.env (#748). Any `git` word in the command now counts.
+  for chdir_command in \
+    'cd /tmp && flock /tmp/l git diff -- x .env' \
+    'cd /tmp && watch -n1 git diff -- x .env' \
+    'cd /tmp && setsid git diff -- x .env' \
+    'cd /tmp && ionice -c3 git diff -- x .env' \
+    'cd /tmp && chrt -o 0 git diff -- x .env' \
+    'cd /tmp && taskset 1 git diff -- x .env' \
+    'cd /tmp && unshare git diff -- x .env' \
+    'pushd /tmp && flock /tmp/l git log -p -1' \
+    'flock /tmp/l env -C /tmp git diff -- x .env' \
+    'watch -n1 env --ch /tmp git log -1' \
+    'setsid env -C /tmp git diff -- x .env' \
+    'ionice -c3 env -C/tmp git log -1' \
+    'chrt -o 0 env -0C /tmp git log -1' \
+    'taskset 1 env --chdir=/tmp git diff -- x .env' \
+    'unshare -r env --chdir /tmp git log -1' \
+    'nice flock /tmp/l env -C /tmp git log -1'; do
+    assert_hook_refuses_naming "the hook refuses a directory change before git behind a program it does not step over: ${chdir_command}" \
+      "${chdir_command}" 'env -C / --chdir'
+  done
+  # The same programs with nothing that moves git, an env option that is not
+  # -C, git's own -C copy detection, unshare's own -C (a new cgroup
+  # namespace, with no env before it), a cd that stays in the checkout, and a
+  # later command that only prints the words are left alone.
+  for chdir_command in \
+    'unshare -C git log -1' \
+    'flock /tmp/l true; echo env -C /tmp git log -1' \
+    'flock /tmp/l env true; echo -C git' \
+    'flock /tmp/l git log -1' \
+    'cd tests && flock /tmp/l git log -1' \
+    'flock /tmp/l env git log -1' \
+    'flock /tmp/l env -uC git log -1' \
+    'setsid env -u FOO git status' \
+    'flock /tmp/l env -C /tmp ls' \
+    'flock /tmp/l git diff -C HEAD' \
+    'git status; flock /tmp/l git log -1'; do
+    assert_hook_permits "a program the hook does not step over, with nothing moving git, is unprompted: ${chdir_command}" \
+      "${chdir_command}"
+  done
   # The refusal quotes two commands as its examples. Each one must be a
   # command this hook refuses, quoted as the agent would type it.
   for example_command in \
