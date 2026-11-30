@@ -2866,10 +2866,48 @@ for text in "${heredoc_rereads[@]}"; do
     refuse "${reason:-blocked: reading the text after a here-document failed}"
 done
 
+# Whether the command given as word indices moves the program it runs to
+# another directory: `env -C DIR` (marked while the words were read),
+# `unshare -w DIR` / `--wd DIR` (any cluster carrying a w, or an abbreviation
+# of --wd), and `find ... -execdir` / `-okdir`, which runs the command in the
+# directory holding each match. Git started there is outside any repository
+# and falls back to --no-index, which the operand checks (resolved against
+# the checkout) never see: `unshare -w /tmp git diff -- x .env` printed
+# /tmp/.env, and `find /tmp -maxdepth 0 -execdir git diff -- x .env \;`
+# printed /.env. Wherever DIR points counts, as for `git -C DIR`.
+command_moves_directory() {
+  local idx word name has_unshare=0 has_find=0
+  for idx in "$@"; do
+    ((${command_names[idx]:-0})) || continue
+    case "${words[idx]##*/}" in
+    unshare) has_unshare=1 ;;
+    find) has_find=1 ;;
+    *) ;;
+    esac
+  done
+  for idx in "$@"; do
+    [[ "${kinds[idx]}" == word ]] || continue
+    word="${words[idx]}"
+    # Set only on the option of an env that is a wrapper (see `chdir_words`).
+    if ((${chdir_words[idx]:-0})); then
+      return 0
+    elif ((has_unshare)) && [[ "${word}" =~ ^-[^-]*w ]]; then
+      return 0
+    elif ((has_unshare)); then
+      name="${word%%=*}"
+      ((${#name} >= 3)) && [[ --wd == "${name}"* ]] && return 0
+    fi
+    if ((has_find)) && [[ "${word}" == -execdir || "${word}" == -okdir ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # One command, given as the indices of its words in order: its program is
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
-  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded count
+  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded count moves_dir
   local -a texts expansions
   for idx in "${indices[@]}"; do
     ((${command_names[idx]:-0})) || continue
@@ -2878,6 +2916,8 @@ unlisted_program_refusal() {
   done
   ((first >= 0)) || return 0
   program="${words[first]}"
+  moves_dir=0
+  command_moves_directory "${indices[@]}" && moves_dir=1
   if ((names == 1)); then
     [[ "${program}" == bash ]] || ! names_gated_command "${program}" || return 0
     for only in "${ARGUMENT_ONLY_PROGRAMS[@]}"; do
@@ -2907,6 +2947,9 @@ unlisted_program_refusal() {
           inner+="${redirects[cut]}${raw_words[cut]} "
         fi
       done
+      # Latched, not refused here: the end of the file refuses it after the
+      # settings-environment scan, as it does for `env -C DIR git`.
+      ((moves_dir)) && saw_env_chdir=1
       refuse_if_refused_alone "${program}" "${inner% }"
     done
     unquote_word "${raw_words[idx]}"
@@ -2933,6 +2976,7 @@ unlisted_program_refusal() {
     done
     for text in "${texts[@]}"; do
       if [[ -n "${text}" ]] && mentions_gated_command "${text}"; then
+        ((moves_dir)) && saw_env_chdir=1
         refuse_if_refused_alone "${program}" "${text}"
       fi
     done
