@@ -288,7 +288,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # decision is an allow.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="9a4bb59d04da75d1a1a06ecb95c186eff82a977da6a8bb9dc3baa7cb2a9c723f"
+CORPUS_SHA256="81f04d008e906570bbbadcf998270e87a50663987a77c6dce1397f5055892e55"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
