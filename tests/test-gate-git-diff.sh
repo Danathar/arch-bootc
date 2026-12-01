@@ -3928,13 +3928,11 @@ GIT_EXTERNAL_DIFF=/tmp/evil git diff HEAD'
   mutation_dir="$(mktemp -d)"
   for ((corpus_i = 0; corpus_i < ${#mutation_label[@]}; corpus_i++)); do
     # The line must still be there, spelled the way it is here: a mutation
-    # that names nothing silently stops testing anything.
-    mutation_count=0
-    mutation_rest="${mutation_source}"
-    while [[ "${mutation_rest}" == *"${mutation_before[corpus_i]}"* ]]; do
-      ((mutation_count++))
-      mutation_rest="${mutation_rest#*"${mutation_before[corpus_i]}"}"
-    done
+    # that names nothing silently stops testing anything. Counted with one
+    # replacement: stripping a prefix per match is quadratic in the size of the
+    # hook, and took most of the CI job's time limit (#755).
+    mutation_rest="${mutation_source//"${mutation_before[corpus_i]}"/}"
+    mutation_count=$(((${#mutation_source} - ${#mutation_rest}) / ${#mutation_before[corpus_i]}))
     if ((mutation_count != 1)); then
       fail "the mutation for ${mutation_label[corpus_i]} names exactly one line of the hook" \
         "it matched ${mutation_count} times, so disabling that rule no longer proves anything"
