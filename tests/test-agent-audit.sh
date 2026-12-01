@@ -158,6 +158,20 @@ esac
 STUB
 chmod +x "${STUB_DIR}/gh"
 
+# A `date` that reads FAKE_NOW as the current time, so the default window can be
+# checked on chosen run dates. A call that names its own date (-d) and a run
+# with no FAKE_NOW go to the real one unchanged.
+REAL_DATE="$(command -v date)"
+export REAL_DATE
+cat >"${STUB_DIR}/date" <<'STUB'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  [[ "${arg}" == "-d" ]] && exec "${REAL_DATE}" "$@"
+done
+exec "${REAL_DATE}" ${FAKE_NOW:+-d "${FAKE_NOW}"} "$@"
+STUB
+chmod +x "${STUB_DIR}/date"
+
 HIVE_APP="app/danathar-atomic-hive"
 SIG_LINE='— hive: agent=quality backend=claude model=claude-opus-5-5 effort=medium claude=2.1.284'
 SIGNED='Signed-off-by: Danathar <Danathar@users.noreply.github.com>'
@@ -564,14 +578,26 @@ done
 output="$(run_audit "yesterday" 2>&1)"
 assert_contains "a word since is refused by its shape" "${output}" "::error::since must be YYYY-MM-DD, got 'yesterday'"
 
-# A blank since is the last 31 days, computed by the step itself.
+# A blank since is the previous calendar month, closed at both ends, computed
+# by the step itself. The run dates are consecutive months (across a year end
+# and a short February), so the windows must meet with no gap and no overlap,
+# and a run that starts late in the month audits the same one.
 reset_fixtures
 stage_list '[]'
-output="$(run_audit "" 2>&1)"
-status=$?
-assert_status "a blank since audits the default window" 0 "${status}"
-assert_contains "the default window starts 31 days ago" "$(grep '^pr list' "${GH_LOG}")" \
-  "--search merged:>=$(date -u -d '31 days ago' +%F) "
+for run_case in \
+  "2026-12-01T05:23:00Z 2026-11-01 2026-11-30" \
+  "2027-01-01T05:23:00Z 2026-12-01 2026-12-31" \
+  "2027-02-01T05:23:00Z 2027-01-01 2027-01-31" \
+  "2027-03-01T05:23:00Z 2027-02-01 2027-02-28" \
+  "2027-03-31T23:59:00Z 2027-02-01 2027-02-28"; do
+  read -r now first last <<<"${run_case}"
+  FAKE_NOW="${now}" run_audit "" >/dev/null 2>&1
+  assert_status "a blank since at ${now} audits the default window" 0 "$?"
+  assert_contains "the default window at ${now} is the previous calendar month" \
+    "$(grep '^pr list' "${GH_LOG}")" "--search merged:${first}..${last} "
+done
+assert_contains "the report names both ends of the default window" "$(cat "${SUMMARY}")" \
+  "### Agent audit trail: pull requests merged since 2027-02-01 through 2027-02-28"
 assert_contains "an empty window reports no agent pull requests" "$(cat "${SUMMARY}")" \
   "0 of the 0 pull requests merged in the window were written by an agent."
 assert_absent "an empty window prints no table" "$(cat "${SUMMARY}")" "| PR |"

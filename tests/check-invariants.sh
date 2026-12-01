@@ -1784,12 +1784,14 @@ else
   assert_present "the on-demand run takes a since input" \
     "${AUDIT_WORKFLOW}" '^[[:space:]]+since:$'
 
-  audit_days="$(grep -oE "date -u -d '[0-9]+ days ago'" "${AUDIT_WORKFLOW}" | grep -oE '[0-9]+' | head -n 1)"
-  if [[ -n "${audit_days}" && "${AUDIT_SECTION}" == *"covering the previous ${audit_days} days"* ]]; then
-    pass "docs/ci-cd.md gives the default window as the ${audit_days} days the step computes"
+  # shellcheck disable=SC2016  # the expected lines are the workflow's own, unexpanded
+  if grep -qE '^[[:space:]]+SINCE="\$\(date -u -d "\$month_start -1 month" \+%F\)"$' "${AUDIT_WORKFLOW}" &&
+    grep -qE '^[[:space:]]+UNTIL="\$\(date -u -d "\$month_start -1 day" \+%F\)"$' "${AUDIT_WORKFLOW}" &&
+    [[ "${AUDIT_SECTION}" == *"covering the previous calendar month"* ]]; then
+    pass "docs/ci-cd.md gives the default window as the calendar month the step computes"
   else
-    fail "docs/ci-cd.md gives the default window as the days the step computes" \
-      "the step computes '${audit_days:-nothing}' days ago; the section does not say 'covering the previous N days' for it"
+    fail "docs/ci-cd.md gives the default window as the calendar month the step computes" \
+      "the step must set SINCE and UNTIL to the ends of the previous month, and the section must say 'covering the previous calendar month'"
   fi
 
   audit_cap="$(sed -nE 's/^[[:space:]]*limit=([0-9]+)$/\1/p' "${AUDIT_WORKFLOW}")"
