@@ -690,9 +690,17 @@ rejects an unsigned one; see the gaps section of [quality.md](quality.md).
 
 `.github/workflows/agent-audit.yml` is a read-only job that reads back the record
 an agent-written pull request is supposed to leave. It runs on the 1st of each
-month at 05:23 UTC, covering the previous 31 days, and on `workflow_dispatch`
+month at 05:23 UTC, covering the previous calendar month, and on `workflow_dispatch`
 with an optional `since` date (`YYYY-MM-DD`). Dropping the `schedule:` trigger
 and keeping the manual one is a three-line change.
+
+A blank `since` (every scheduled run, and a manual run with the field left
+empty) searches from the first to the last day of the previous month, both days
+included, in UTC. Consecutive months therefore neither overlap nor leave a gap,
+and a pull request merged on the 1st, even before that day's run, is audited the
+following month. The month is counted from the day the step runs: a late run
+audits the same one unless it starts in a later month. An explicit `since` has
+no upper bound.
 
 The record is a `— hive:` signature line at the bottom of the pull request
 description (it may carry `agent=`, `backend=`, `model=` and `effort=`; any can be
@@ -754,7 +762,7 @@ run covers.
 `gh` stub serving staged JSON and the real `jq`: the clean window, a missing
 signature, one and two unsigned commits, the exempt merge commit, a quoted
 mention that is not a signature, the cap, a malformed date and the default
-window. It also joins the step's T3 path list to the T3 section of
+window on pinned run dates. It also joins the step's T3 path list to the T3 section of
 [risk-tiers.md](risk-tiers.md) in both directions and to the tree, and feeds
 the step every listed path plus a set of look-alikes. The stub makes the test
 deterministic and network-free; the first scheduled run is the check against

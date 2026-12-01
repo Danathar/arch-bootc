@@ -33,11 +33,11 @@ name: Agent audit trail
 # else, and there is nothing to check out, so no action runs at all.
 on:
   schedule:
-    - cron: "23 5 1 * *" # monthly, the 1st at 05:23 UTC, covering the previous 31 days
+    - cron: "23 5 1 * *" # monthly, the 1st at 05:23 UTC, covering the previous calendar month
   workflow_dispatch:
     inputs:
       since:
-        description: Audit pull requests merged on or after this date (YYYY-MM-DD). Blank means the last 31 days.
+        description: Audit pull requests merged on or after this date (YYYY-MM-DD). Blank means the previous calendar month.
         required: false
         default: ""
 
@@ -58,8 +58,15 @@ jobs:
         run: |
           set -euo pipefail
 
+          # A blank since is the previous calendar month, closed at both ends
+          # (GitHub's `A..B` includes both days), so consecutive monthly runs
+          # neither overlap nor leave a gap: a pull request merged on the 1st,
+          # even before this run, belongs to next month's run only.
+          UNTIL=""
           if [ -z "$SINCE" ]; then
-            SINCE="$(date -u -d '31 days ago' +%F)"
+            month_start="$(date -u +%Y-%m-01)"
+            SINCE="$(date -u -d "$month_start -1 month" +%F)"
+            UNTIL="$(date -u -d "$month_start -1 day" +%F)"
           fi
           case "$SINCE" in
             [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
@@ -72,17 +79,25 @@ jobs:
             echo "::error::since must be a real date, got '$SINCE'"
             exit 2
           fi
+          # An explicit since stays open-ended. `window` is how the report and
+          # the errors name what was audited.
+          range=">=$SINCE"
+          window="$SINCE"
+          if [ -n "$UNTIL" ]; then
+            range="$SINCE..$UNTIL"
+            window="$SINCE through $UNTIL"
+          fi
 
           # `gh pr list` returns the newest N and says nothing about the rest,
           # so a window that fills the cap is refused rather than audited in
           # part.
           limit=500
           gh pr list --repo "$REPO" --state merged --limit "$limit" \
-            --search "merged:>=$SINCE" \
+            --search "merged:$range" \
             --json number,title,author,mergedAt,mergedBy,body,url > merged.json
           total="$(jq length merged.json)"
           if [ "$total" -ge "$limit" ]; then
-            echo "::error::$total pull requests merged since $SINCE reached the $limit cap; audit a narrower window"
+            echo "::error::$total pull requests merged since $window reached the $limit cap; audit a narrower window"
             exit 2
           fi
 
@@ -118,7 +133,7 @@ jobs:
               printf '%s %s\n' "$oid" "$(gh api "repos/$REPO/commits/$oid" --jq '.parents | length')"
             done | jq -Rn '[inputs | split(" ") | {(.[0]): (.[1] | tonumber)}] | add // {}' > parents.json
 
-          jq --arg since "$SINCE" --arg total "$total" --slurpfile details details.json --slurpfile parents parents.json '
+          jq --arg window "$window" --arg total "$total" --slurpfile details details.json --slurpfile parents parents.json '
             def signature: (.body // "") | split("\n") | map(select(startswith("-- hive:") or startswith("— hive:"))) | first;
             def field($key): ((. // "") | capture("(^|\\s)\($key)=(?<v>\\S+)") | .v) // null;
             # The T3 paths docs/risk-tiers.md names that exist in the tree: a
@@ -198,7 +213,7 @@ jobs:
             | {
                 findings: ($rows | findings),
                 report: (
-                  [ "### Agent audit trail: pull requests merged since \($since)",
+                  [ "### Agent audit trail: pull requests merged since \($window)",
                     "",
                     "\($rows | length) of the \($total) pull requests merged in the window were written by an agent.",
                     ""
@@ -222,6 +237,6 @@ jobs:
           jq -r .report result.json | tee -a "$GITHUB_STEP_SUMMARY"
           findings="$(jq '.findings | length' result.json)"
           if [ "$findings" -gt 0 ]; then
-            echo "::error::$findings agent pull request(s) merged since $SINCE left an incomplete record; see the run summary"
+            echo "::error::$findings agent pull request(s) merged since $window left an incomplete record; see the run summary"
             exit 1
           fi
