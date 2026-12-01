@@ -4,7 +4,8 @@ set -uo pipefail
 # Run .claude/hooks/gate-git-diff.sh, the PreToolUse hook on Bash that
 # .claude/settings.json registers, against the rows that need only a command
 # and a verdict: the settings-environment spellings and the fleet's shared
-# refusal corpus.
+# refusal corpus. It also joins the corpus's refusal classes to the page that
+# explains the gate.
 #
 # These rows lived in tests/test-gate-git-diff.sh, which takes minutes because
 # it also builds fixture repositories, proves each exposure against real git
@@ -285,13 +286,29 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "the hook refuses a directory change before git behind a program it does not step over: ${chdir_command}" \
       "${chdir_command}" 'env -C / --chdir'
   done
+  # env -C behind a program outside that list of seven got through, because
+  # only those seven marked the env word after them: `prlimit --nofile=64 env
+  # -C /tmp git diff -- x .env` printed /tmp/.env (#759). Any program in
+  # front of env now counts.
+  for chdir_command in \
+    'prlimit --nofile=64 env -C /tmp git diff -- x .env' \
+    'setpriv --reuid=1000 env -C /tmp git diff -- x .env' \
+    'nsenter -t 1 -m env -C /tmp git diff -- x .env' \
+    'runuser -u x -- env -C /tmp git diff -- x .env' \
+    'strace -f env -C /tmp git diff -- x .env'; do
+    assert_hook_refuses_naming "the hook refuses env -C before git behind any program: ${chdir_command}" \
+      "${chdir_command}" 'env -C / --chdir'
+  done
   # The same programs with nothing that moves git, an env option that is not
   # -C, git's own -C copy detection, unshare's own -C (a new cgroup
-  # namespace, with no env before it), a cd that stays in the checkout, and a
-  # later command that only prints the words are left alone.
+  # namespace, with no env before it), a cd that stays in the checkout, a
+  # later command that only prints the words, and env -C in front of a
+  # command nothing here covers are left alone.
   for chdir_command in \
     'unshare -C git log -1' \
     'flock /tmp/l true; echo env -C /tmp git log -1' \
+    'printf %s env -C /tmp git log -1' \
+    'prlimit --nofile=64 env -C /tmp ls' \
     'flock /tmp/l env true; echo -C git' \
     'flock /tmp/l git log -1' \
     'cd tests && flock /tmp/l git log -1' \
@@ -476,6 +493,7 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
     "$(git -C "${shared_project}" rev-list --count HEAD 2>/dev/null)" "2"
   shared_applied=0
   shared_over_refused_seen=''
+  shared_refuse_classes=()
   while IFS= read -r shared_row; do
     shared_id="$(jq -r '.id' <<<"${shared_row}")"
     shared_verdict="$(jq -r '.verdict' <<<"${shared_row}")"
@@ -486,6 +504,7 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
     done < <(jq -r '.requires[]' <<<"${shared_row}")
     ((shared_reachable)) || continue
     shared_applied=$((shared_applied + 1))
+    [[ "${shared_verdict}" == refuse ]] && shared_refuse_classes+=("$(jq -r '.class' <<<"${shared_row}")")
 
     shared_err_file="$(mktemp)"
     shared_stdout="$(jq -cn --arg c "${shared_row_command}" '{tool_name: "Bash", tool_input: {command: $c}}' |
@@ -533,6 +552,112 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
   else
     fail "enough corpus rows apply here to mean something" "only ${shared_applied} apply"
   fi
+
+  group "The page that explains the gate (docs/security/SECURITY-AI.md, joined to the refusal classes run above)"
+
+  # The gate and the page a reader trusts about it are separate files, and
+  # nothing joined them: the corpus gained refusal classes the page never
+  # mentioned (#758). Every class of a refuse row that ran above declares its
+  # keywords here, and each keyword must appear on the page, ignoring case and
+  # line wraps. A keyword is not proof the page explains the class well; it
+  # stops the page going silent about one, and a reviewer still reads the
+  # sentence. A class that only rows this allow list does not reach carry
+  # (push, local ref, gh --jq environment) is left out, since the page must
+  # not claim this gate refuses it.
+  GATE_DOC="docs/security/SECURITY-AI.md"
+  # class|keyword, one keyword per entry. A class with several keywords has
+  # several entries, and every one of them must be on the page.
+  GATE_DOC_KEYWORDS=(
+    'comment|comment'
+    'comment|apostrophe'
+    'compound command|compound'
+    'configuration override|safe.bareRepository'
+    'configuration override|--config-env'
+    'configuration reach|XDG_CONFIG_HOME'
+    'configuration reach|printf -v'
+    'configuration reach|mapfile'
+    'configuration reach|arithmetic'
+    'configuration reach|getopts'
+    'configuration removal|unset'
+    'configuration removal|export -n'
+    'configuration removal|+x'
+    'configuration removal|env -u'
+    'configuration removal|env -i'
+    'configuration removal|--ignore-environment'
+    'configuration removal|exec -c'
+    'configuration removal|GIT_CONFIG'
+    'directory change|pushd'
+    'directory change|env -C'
+    'environment|GIT_EXTERNAL_DIFF'
+    'here-document|here-document'
+    "here-document|<<'EOF'"
+    'name spelling|extglob'
+    'named repository|--git-dir'
+    'option that reads a file|--shallow-file'
+    'plain-file read|plain file'
+    'redirection|redirection'
+    'shell expansion|brace'
+    'unlisted program|setarch'
+    'wrapper|wrapper'
+    'write through git|--output='
+  )
+
+  # gate_doc_flatten: stdin with every run of whitespace, newlines included,
+  # made one space, so a keyword the page wraps across two lines is found.
+  gate_doc_flatten() {
+    tr -s '[:space:]' ' '
+  }
+
+  # gate_doc_problems FLAT_PAGE CLASS...: one line for each CLASS the
+  # flattened page does not explain, naming it; nothing when it explains them
+  # all. A class with no entry above is named too, so a class the corpus adds
+  # fails here until someone declares what the page has to say about it.
+  gate_doc_problems() {
+    local flat="${1,,}" class entry keyword declared missing
+    shift
+    for class in "$@"; do
+      declared=0
+      missing=''
+      for entry in "${GATE_DOC_KEYWORDS[@]}"; do
+        [[ "${entry%%|*}" == "${class}" ]] || continue
+        declared=1
+        keyword="${entry#*|}"
+        [[ "${flat}" == *"${keyword,,}"* ]] || missing+=" '${keyword}'"
+      done
+      if ((declared == 0)); then
+        printf '%s: no keywords declared in GATE_DOC_KEYWORDS\n' "${class}"
+      elif [[ -n "${missing}" ]]; then
+        printf '%s: %s does not mention%s\n' "${class}" "${GATE_DOC}" "${missing}"
+      fi
+    done
+  }
+
+  mapfile -t gate_doc_classes < <(printf '%s\n' "${shared_refuse_classes[@]+"${shared_refuse_classes[@]}"}" | sort -u)
+  if [[ -f "${GATE_DOC}" ]]; then
+    assert_equal "${GATE_DOC} carries the keywords of every refusal class the corpus runs here" \
+      "$(gate_doc_problems "$(gate_doc_flatten <"${GATE_DOC}")" "${gate_doc_classes[@]}")" ""
+  else
+    fail "${GATE_DOC} exists" "the page the refusal classes are joined to is missing"
+  fi
+  # The table is the half of this join a corpus sync cannot update, so it is
+  # held to the classes run here both ways: a class it still lists after the
+  # corpus or the allow list stops running one is a stale promise about the
+  # page.
+  assert_equal "GATE_DOC_KEYWORDS declares exactly the refusal classes the corpus runs here" \
+    "$(printf '%s\n' "${GATE_DOC_KEYWORDS[@]%%|*}" | sort -u)" \
+    "$(printf '%s\n' "${gate_doc_classes[@]}")"
+  # The check fails for the reasons it claims to, and only for them.
+  assert_equal "a page that never mentions a class names that class" \
+    "$(gate_doc_problems 'nothing here' wrapper)" \
+    "wrapper: ${GATE_DOC} does not mention 'wrapper'"
+  assert_equal "only the keyword a class is missing is named" \
+    "$(gate_doc_problems 'pushd only' 'directory change')" \
+    "directory change: ${GATE_DOC} does not mention 'env -C'"
+  assert_equal "a class with no declared keywords is named" \
+    "$(gate_doc_problems 'a wrapper' 'no such class')" \
+    "no such class: no keywords declared in GATE_DOC_KEYWORDS"
+  assert_equal "case and a line wrap do not hide a keyword" \
+    "$(gate_doc_problems "$(printf 'PUSHD and ENV\n   -C' | gate_doc_flatten)" 'directory change')" ""
 else
   fail "${CORPUS} is present and ${CLAUDE_SETTINGS} was readable" \
     "the shared corpus did not run"

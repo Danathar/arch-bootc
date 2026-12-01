@@ -228,6 +228,31 @@ must be described as such.
   belonging to some later non-git command in the same string, and the
   alternative is a bypass spelled with one pipe.
 
+  Knowing where a command ends also means knowing which text Bash does not
+  run as commands. A `#` that begins a word starts a comment, which Bash drops
+  through the end of the line; the hook drops it the same way and reads the
+  next line as commands again. An apostrophe in a comment (`git log -1 # it's
+  the last one`) opens no quote, so it cannot hide a `git log --output=x -1`
+  on the line after it. A `#` inside a word or straight after an operator
+  (`((#))`) is kept as a word, one inside `${...}` is a pattern (`${x# #}`),
+  and a comment inside backticks ends at the closing backtick, so the command
+  after each of them is still read. A here-document body is text as well. The
+  hook finds where each body ends by its delimiter line, so an apostrophe in
+  the body (`it's`) opens no quote that would hide the commands after it, and
+  a `<<` inside `(( ))` is a shift that opens no here-document. With an
+  unquoted delimiter (`<<EOF`) Bash expands the body, so every `$(...)` or
+  backtick in it is read as a command of its own, and on an allow-listed
+  command other than git (`shellcheck`, `bash -n`, `podman images`,
+  `podman ps`, `findmnt`, `df -T`) such a here-document is refused outright.
+  With a quoted delimiter (`<<'EOF'`) the body is literal, and its quotes are
+  still read, because `bash <<'EOF'` runs the body as a script. A compound
+  command is read like a simple one: `if`, `then`, `else`, `elif`, `do`,
+  `while`, `until`, `!` and `{` are keywords rather than command names, so
+  `if cd /tmp; then git diff -- x .env; fi` and `! cd /tmp || git diff -- x
+  .env` are refused as the directory change described below, and `if true;
+  then unset GIT_CONFIG_COUNT; git log -p; fi` as taking the settings
+  environment away.
+
   The shell has its own spelling of the write, and it is the older one: an
   output redirection inside a git invocation — `git diff HEAD >cosign.pub`,
   `>>`, `>|`, `&>`, `2>err`, `>&file`, `<>file` — makes Bash open the target
@@ -376,10 +401,20 @@ must be described as such.
   reaches git through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0`
   in `.claude/settings.json`, and an earlier statement in the same string can
   undo it for the git after it: a stand-alone `GIT_CONFIG_COUNT=0;`, `unset`,
-  `export -n`, `declare +x`, `env -u`, `env -i`, `exec -c`, or a builtin that
-  stores a value (`read`, `mapfile`, `printf -v`, a `for` loop name, `let`).
-  A stand-alone `HOME=` or `PATH=` statement does the same through git's
-  global config or a different `git`, since both are already exported. Each
+  `export -n`, `declare +x`, `env -u`, `env -i` (also spelled
+  `--ignore-environment` or a bare `-`), `exec -c`, or a builtin that stores
+  a value (`read`, `mapfile`, `printf -v`, `getopts`, a `for` loop name,
+  `let`). A stand-alone `HOME=` or `PATH=` statement does the same through
+  git's global config or a different `git`, since both are already exported.
+  Arithmetic assigns with no `NAME=value` word at all: `(( PATH = 1 ))`,
+  `: $(( HOME = 1 ))` and the older `$[ ... ]` change a variable the next git
+  reads, so one of those expressions that names `HOME`, `PATH`,
+  `XDG_CONFIG_HOME` or a `GIT_CONFIG` variable is refused, even one that only
+  reads it, and `let` is held to the same rule for `HOME`, `PATH` and the
+  `GIT_CONFIG` variables. `XDG_CONFIG_HOME` names the directory where git
+  looks for a second global config file, so it is refused in front of git,
+  through `declare`, `local`, `readonly` or `typeset`, and inside that
+  arithmetic. Each
   ran the planted `diff.x.textconv` program in
   `tests/test-claude-settings-git.sh`; the hook refuses them wherever they
   stand in the string, behind any wrapper. Removing or assigning any other
@@ -389,7 +424,12 @@ must be described as such.
   against the checkout, so `cd /some/dir && git diff -- a.env b` passed as two
   in-tree operands, then git ran outside any repository, fell back to
   `--no-index` and printed both files. It is the shell's spelling of
-  `git -C DIR` and `env -C DIR`, which are refused for the same reason. Once an
+  `git -C DIR` and `env -C DIR`, which are refused for the same reason.
+  `env -C` in front of git is refused wherever `env` stands: as the command,
+  behind a wrapper, or behind any other program that runs the words after it
+  (`setsid env -C /tmp git ...`, `prlimit --nofile=64 env -C /tmp git ...`). A list of such programs left the next one open, so the program in
+  front does not matter; only a command named `echo` or `printf`, which
+  prints its words, is left alone. Once an
   earlier command of the string runs `cd`, `pushd` or `popd` (also behind
   `builtin` or `command`) to anywhere that may be outside the checkout, a later
   git or allow-listed command is refused. A change stays allowed only when its

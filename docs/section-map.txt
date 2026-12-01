@@ -395,7 +395,7 @@
 ## Invariants that may not be weakened to make something pass
   joined: tests/check-invariants.sh
 ## Secrets
-  prose: unchecked: the secret-handling rules and how .claude/hooks/gate-git-diff.sh closes Bash reads past the Read deny rules; no test reads this section
+  joined: tests/test-gate-rows.sh
 ## Supply chain
   joined: tests/check-invariants.sh
 ## CI is an execution boundary

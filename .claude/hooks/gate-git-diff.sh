@@ -1906,7 +1906,6 @@ reset_command() {
   bash_optvals=''
   cmd_argv0=0
   cmd_env_chdir=0
-  cmd_runner=0
   cmd_runner_env=0
   cmd_dir=''
   cmd_dir_words=()
@@ -1951,8 +1950,7 @@ bash_optvals='' # one letter per -o/-O still waiting for its value, in order
 cmd_argv0=0   # an exec/env option before the name set bash's zeroth argument
 cmd_env_chdir=0 # an env -C / --chdir option before the name moves the command
 saw_env_chdir=0 # some git or allow-listed command of this string runs behind env -C
-cmd_runner=0    # a program the name scan does not step over may name this command
-cmd_runner_env=0 # an `env` word followed that program, before any `git` word
+cmd_runner_env=0 # an `env` word stood in this command, before any `git` word
 cmd_name=''   # the word that names it, once seen
 cmd_export_no_add=0 # this command's export saw -n or bare -p, so it adds nothing
 cmd_stack=()  # the outer command's state, while a `$(...)` is being read
@@ -2086,20 +2084,23 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   # An env option that moves the command to another directory, before the
   # name (see `chdir_words` above).
   ((${chdir_words[idx]:-0})) && ((cmd_gated == 0)) && cmd_env_chdir=1
-  # The same option behind a program the name scan does not step over
-  # (flock, watch, setsid, ionice, chrt, taskset, unshare): it runs the words
-  # after its own options, but env there is never read as a wrapper, so
-  # `chdir_words` stays unset and `flock /tmp/l env -C /tmp git diff -- x
-  # .env` printed /tmp/.env (#748). Behind one of them, an `env` word and
-  # then an env -C spelling, both before the `git` word, mark the command.
+  # The same option behind a program the name scan does not step over: it
+  # runs the words after its own options, but env there is never read as a
+  # wrapper, so `chdir_words` stays unset and `flock /tmp/l env -C /tmp git
+  # diff -- x .env` printed /tmp/.env (#748). A fixed list of such programs
+  # (flock, watch, setsid, ionice, chrt, taskset, unshare) left every other
+  # one open: `prlimit --nofile=64 env -C /tmp git diff -- x .env` and the
+  # same behind setpriv, nsenter, runuser or strace printed it too (#759).
+  # So, as for the `cd` rule above, the program in front does not matter: an
+  # `env` word and then an env -C spelling, both before the `git` word, mark
+  # the command, and `prlimit echo env -C /tmp git` is the over-refusal that
+  # buys it. A command named `echo` or `printf` only prints its words and is
+  # left alone, so `echo env -C /tmp git log -1` still runs.
   if ((cmd_git == 0)); then
-    if ((${command_names[idx]:-0})); then
-      case "${words[idx]##*/}" in
-      flock | watch | setsid | ionice | chrt | taskset | unshare) cmd_runner=1 ;;
-      *) ;;
-      esac
-    fi
-    ((cmd_runner)) && [[ "${words[idx]##*/}" == env ]] && cmd_runner_env=1
+    case "${cmd_name##*/}" in
+    echo | printf) ;;
+    *) [[ "${words[idx]##*/}" == env ]] && cmd_runner_env=1 ;;
+    esac
     ((cmd_runner_env)) && is_env_chdir_option "${words[idx]}" && cmd_env_chdir=1
   fi
   ((cmd_named)) || ((${command_names[idx]:-0})) || continue
