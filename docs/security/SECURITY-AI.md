@@ -438,7 +438,18 @@ must be described as such.
   log` still runs and a committed symlink that points out does not. A bare
   `cd`, `cd -`, a `~`, `$`, backtick or glob target, an option, every `popd`,
   and a relative name while `CDPATH` is set or assigned in the string all count
-  as leaving. The shared corpus carries these as its directory-change rows.
+  as leaving. The same refusal applies when the later command is a shell or
+  `eval` handed git as text, since a command string read alone looks like a
+  plain `git diff` of two in-tree operands while the shell runs it where the
+  `cd` left it: `cd /tmp && sh -c 'git diff -- x .env'`, `pushd /tmp; bash -c
+  '...'`, `cd /tmp && eval 'git diff -- x .env'`. The cost is that a command
+  after such a `cd` that names git only as data (`cd /tmp && ls 'git log'`) is
+  refused too. A relative target is also read as leaving once any earlier
+  command of the string may have made or replaced a directory (`ln -s / t &&
+  cd t && git diff -- x .env`), since the real path is read before the string
+  runs; only a `git status`, `diff`, `log` or `show` is exempt. `unshare
+  --root=DIR` (or `--r=DIR`) moves the program as `--wd` does. The shared
+  corpus carries these as its directory-change rows.
 
   *Operands the command string does not hold.* `xargs` appends the words it
   reads from standard input, or from the file its `-a` option names, to the

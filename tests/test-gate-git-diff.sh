@@ -3359,9 +3359,24 @@ GIT_EXTERNAL_DIFF=/tmp/evil git diff HEAD'
   corpus_row options refused 'directory change' \
     'a cd behind builtin is the same move' \
     'builtin cd /tmp && git log -1'
+  corpus_row options refused 'directory change' \
+    'the cd runs inside a subshell, and the shell string it precedes runs git where the cd left it' \
+    "(cd /tmp; sh -c 'git diff -- x .env')"
+  corpus_row options refused 'directory change' \
+    'eval runs its quoted string in the directory the cd left' \
+    "cd /tmp && eval 'git diff -- x .env'"
+  corpus_row options refused 'directory change' \
+    'a link made earlier in the string makes a relative cd leave, though the name is missing when the string is read' \
+    'ln -s / t && cd t && git diff -- x .env'
+  corpus_row options refused 'directory change' \
+    'unshare --root=DIR starts the program in DIR as --wd does' \
+    'unshare -r --root=/tmp git diff -- x .env'
   corpus_row options allowed '' \
     'a literal relative directory with no .. stays inside the checkout' \
     'cd tests && git log -1'
+  corpus_row options allowed '' \
+    'a cd that stays inside leaves a shell string that names git alone' \
+    "cd tests && sh -c 'git log -1'"
   corpus_row options allowed '' \
     'the project root is where the hook already runs' \
     'cd "$CLAUDE_PROJECT_DIR" && git log -1'

@@ -1774,6 +1774,14 @@ dirchange_leaves() {
     return 0
   fi
   [[ "/${target}/" == */../* ]] && return 0
+  # The real path below is read from the disk as it is before the string
+  # runs, so `ln -s / t && cd t` resolved `t` as a missing name inside the
+  # checkout while bash followed the link the string had just made, out of it
+  # (`dir-change-new-symlink` in the shared corpus). Any earlier command may
+  # make, rename or replace a directory (`ln -s`, `mv`, `cp -s`, a checkout),
+  # so after one a relative target leaves too. The project root, spelled out
+  # above, still stays.
+  ((dirs_changed)) && return 0
   if [[ "${target}" != ./* && ( -n "${CDPATH-}" || "${command_string}" == *CDPATH* ) ]]; then
     return 0
   fi
@@ -1809,6 +1817,23 @@ check_gated_command() {
   ((cmd_env_chdir && (cmd_gated || cmd_git))) && saw_env_chdir=1
   if [[ -n "${cmd_dir}" && -z "${dir_left}" ]] && dirchange_leaves; then
     dir_left="${cmd_dir} ${cmd_dir_words[*]-}"
+    dir_left_at=${idx}
+  fi
+  # A command that is no directory change and no git read of the tree may
+  # make or replace a directory a later `cd` follows (see `dirchange_leaves`).
+  # `git status`, `diff`, `log` and `show` as git's first word make none; a
+  # global option in front of the subcommand (`git -c x=y log`) or any other
+  # subcommand (`git checkout` writes a committed symlink) is read as one
+  # that may.
+  if [[ -z "${cmd_dir}" ]] && ((cmd_named)); then
+    if [[ "${cmd_name}" == git ]] && ((cmd_subst == 0)); then
+      case "${cmd_sub}" in
+      status | diff | log | show) ;;
+      *) dirs_changed=1 ;;
+      esac
+    else
+      dirs_changed=1
+    fi
   fi
   # `xargs` in front of a command this gate covers. Every test here reads the
   # words of the string, and xargs adds words the string does not hold: it
@@ -1910,6 +1935,7 @@ reset_command() {
   cmd_dir=''
   cmd_dir_words=()
   cmd_dir_raws=()
+  cmd_sub=''
 }
 
 # The words of a command from its *name* onward: a leading assignment
@@ -1955,6 +1981,9 @@ cmd_name=''   # the word that names it, once seen
 cmd_export_no_add=0 # this command's export saw -n or bare -p, so it adds nothing
 cmd_stack=()  # the outer command's state, while a `$(...)` is being read
 dir_left=''   # the first directory change of this string that may leave the checkout
+dir_left_at=-1 # the index of the separator that ended it, so later commands can be told apart
+dirs_changed=0 # an earlier command of this string ran something that may make or replace a directory
+cmd_sub=''    # the first word after the name of this command, for the git reads that make no directory
 saw_gated=0   # some command of this string is one this gate covers
 saw_export=0  # some command of this string exports into every later one
 reset_command
@@ -1992,7 +2021,10 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       # The directory change of the command around a substitution
       # (`cd $(pwd) && git diff`) is read here: its words are not kept across
       # the substitution, and a target built by one is not literal.
-      [[ -n "${cmd_dir}" && -z "${dir_left}" ]] && dir_left="${cmd_dir} (a substitution)"
+      if [[ -n "${cmd_dir}" && -z "${dir_left}" ]]; then
+        dir_left="${cmd_dir} (a substitution)"
+        dir_left_at=${idx}
+      fi
       cmd_stack+=("${cmd_writes} ${cmd_read} ${cmd_subst} ${cmd_heredoc} ${cmd_assign} ${cmd_bash} ${cmd_named} ${cmd_gated} ${cmd_git} ${cmd_git_name} ${cmd_xargs} ${cmd_export_no_add} ${cmd_name} ${cmd_prefix}")
       reset_command
       continue
@@ -2117,6 +2149,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     cmd_named=1
     cmd_name="${words[idx]}"
   else
+    [[ -z "${cmd_sub}" ]] && cmd_sub="${words[idx]}"
     case "${cmd_name}" in
     declare | typeset | local | readonly)
       [[ "${words[idx]}" == -*x* ]] && saw_export=1
@@ -2901,7 +2934,7 @@ done
 # Whether the command given as word indices moves the program it runs to
 # another directory: `env -C DIR` (marked while the words were read),
 # `unshare -w DIR` / `--wd DIR` (any cluster carrying a w, or an abbreviation
-# of --wd), and `find ... -execdir` / `-okdir`, which runs the command in the
+# of --wd) and `unshare --root DIR` (or an abbreviation of --root), and `find ... -execdir` / `-okdir`, which runs the command in the
 # directory holding each match. Git started there is outside any repository
 # and falls back to --no-index, which the operand checks (resolved against
 # the checkout) never see: `unshare -w /tmp git diff -- x .env` printed
@@ -2928,6 +2961,9 @@ command_moves_directory() {
     elif ((has_unshare)); then
       name="${word%%=*}"
       ((${#name} >= 3)) && [[ --wd == "${name}"* ]] && return 0
+      # --root=DIR makes DIR the root and the starting directory, and --r is
+      # the shortest prefix that names only it.
+      ((${#name} >= 3)) && [[ --root == "${name}"* ]] && return 0
     fi
     if ((has_find)) && [[ "${word}" == -execdir || "${word}" == -okdir ]]; then
       return 0
@@ -2939,7 +2975,7 @@ command_moves_directory() {
 # One command, given as the indices of its words in order: its program is
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
-  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded count moves_dir
+  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded count moves_dir later_in_dir
   local -a texts expansions
   for idx in "${indices[@]}"; do
     ((${command_names[idx]:-0})) || continue
@@ -2950,6 +2986,17 @@ unlisted_program_refusal() {
   program="${words[first]}"
   moves_dir=0
   command_moves_directory "${indices[@]}" && moves_dir=1
+  # A directory change earlier in the string that may have left the checkout,
+  # and this command after it: it is refused when it names git or another
+  # gated command in a later word or in a command string a later word carries.
+  # `check_gated_command` reads the command's own name and any literal `git`
+  # word, so `cd /tmp && sh -c 'git diff -- x .env'` and `cd /tmp && eval
+  # 'git diff -- x .env'` passed: the string read alone is a plain git diff of
+  # two in-tree operands, while the shell ran git in /tmp, outside any
+  # repository, where it falls back to --no-index and prints /tmp/.env.
+  # `cd tests && sh -c 'git log -1'` stays inside and is left alone.
+  later_in_dir=0
+  [[ -n "${dir_left}" ]] && ((first > dir_left_at)) && later_in_dir=1
   if ((names == 1)); then
     [[ "${program}" == bash ]] || ! names_gated_command "${program}" || return 0
     for only in "${ARGUMENT_ONLY_PROGRAMS[@]}"; do
@@ -2982,6 +3029,7 @@ unlisted_program_refusal() {
       # Latched, not refused here: the end of the file refuses it after the
       # settings-environment scan, as it does for `env -C DIR git`.
       ((moves_dir)) && saw_env_chdir=1
+      ((later_in_dir)) && refuse "${DIRCHANGE_MSG}"
       refuse_if_refused_alone "${program}" "${inner% }"
     done
     unquote_word "${raw_words[idx]}"
@@ -3009,6 +3057,7 @@ unlisted_program_refusal() {
     for text in "${texts[@]}"; do
       if [[ -n "${text}" ]] && mentions_gated_command "${text}"; then
         ((moves_dir)) && saw_env_chdir=1
+        ((later_in_dir)) && refuse "${DIRCHANGE_MSG}"
         refuse_if_refused_alone "${program}" "${text}"
       fi
     done
