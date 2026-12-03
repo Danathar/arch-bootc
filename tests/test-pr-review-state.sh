@@ -1125,7 +1125,7 @@ dead_globs() { # config_file
   while IFS= read -r glob; do
     [[ -z "${glob}" ]] && continue
     regex="$(glob_to_regex "${glob}")"
-    printf '%s\n' "${TRACKED_FILES}" | grep -Eq -- "${regex}" || printf '%s\n' "${glob}"
+    grep -Eq -- "${regex}" <<<"${TRACKED_FILES}" || printf '%s\n' "${glob}"
   done < <(configured_globs "$1")
 }
 
@@ -1953,7 +1953,7 @@ T3_CONTROLS=(
 undocumented_controls=""
 unbuilt_controls=""
 for control in "${T3_CONTROLS[@]}"; do
-  printf '%s\n' "${T3_SECTION}" | grep -qwF -- "${control}" ||
+  grep -qwF -- "${control}" <<<"${T3_SECTION}" ||
     undocumented_controls+="[${control}] "
   grep -qwF -- "${control}" "${CONTAINERFILE}" || unbuilt_controls+="[${control}] "
 done
@@ -2113,7 +2113,7 @@ for entry in "${SAFEGUARD_ANCHORS[@]}"; do
   rest="${entry#*|}"
   anchor="${rest#*|}"
   [[ "${COPILOT_TEXT}" == *"${safeguard}"* ]] || unguarded_safeguards+="[${safeguard}] "
-  printf '%s\n' "${CONTAINERFILE_ACTIVE}" | grep -qwF -- "${anchor}" ||
+  grep -qwF -- "${anchor}" <<<"${CONTAINERFILE_ACTIVE}" ||
     dangling_anchors+="[${anchor}] "
 done
 assert_equal "copilot-instructions.md still names every safeguard it forbids weakening" \
@@ -2233,7 +2233,7 @@ assert_extracted "AGENTS.md still explains why flavor evidence does not transfer
   "${FLAVOR_SECTION}"
 unnamed_flavors=""
 for flavor in ${package_list_flavors}; do
-  printf '%s\n' "${FLAVOR_SECTION}" | grep -qwF -- "${flavor}" ||
+  grep -qwF -- "${flavor}" <<<"${FLAVOR_SECTION}" ||
     unnamed_flavors+="${flavor} "
 done
 assert_equal "AGENTS.md's flavor section still names every flavor that is built" \

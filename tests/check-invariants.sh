@@ -2407,7 +2407,7 @@ else
       tracked=0
       while IFS= read -r zizmor_doc_pattern; do
         [[ -n "${zizmor_doc_pattern}" ]] \
-          && printf '%s\n' "${zizmor_doc}" | grep -qP -- "${zizmor_doc_pattern}" && tracked=1
+          && grep -qP -- "${zizmor_doc_pattern}" <<<"${zizmor_doc}" && tracked=1
       done <<<"${zizmor_doc_patterns}"
       ((tracked)) || untracked_zizmor_docs+="${zizmor_doc} "
     done < <(grep -l 'zizmor@[0-9]' docs/*.md)
@@ -5598,7 +5598,7 @@ assert_doc_links_resolve "${RUBRIC}" \
 # Only the header is read, not the whole file: the assignment above and the
 # comments in this group both spell the path, so a whole-file grep would be
 # satisfied by this group's own source and could never fail.
-if head -n 30 "tests/check-invariants.sh" | grep -Fq "${RUBRIC}"; then
+if grep -Fq "${RUBRIC}" < <(head -n 30 "tests/check-invariants.sh"); then
   pass "this file still names the rubric among the documents it enforces"
 else
   fail "this file still names the rubric among the documents it enforces" \
@@ -7287,7 +7287,7 @@ QUALITY_ASK_CLAIMS
   # that preflight into a prompt an agent is invited to work around.
   for quality_connection in "qemu:///session" "qemu:///system"; do
     for quality_inventory in "list --all --name" "pool-list --all --name"; do
-      if grep -F "${quality_connection}" <<<"${quality_allow}" | grep -Fq -- "${quality_inventory}"; then
+      if grep -Fq -- "${quality_inventory}" < <(grep -F "${quality_connection}" <<<"${quality_allow}"); then
         pass "the read-only inventory the document allows on both connections is allowed: ${quality_connection} ${quality_inventory}"
       else
         fail "the read-only inventory the document allows on both connections is allowed: ${quality_connection} ${quality_inventory}" \
@@ -8652,8 +8652,8 @@ assert_equal "a new test file has three lists to join (the manifest and two Shel
 # "Neither shellcheck invocation globs at all" -- a glob in either would make
 # the manual-listing half of every copy of the rule false.
 # shellcheck disable=SC2016 # literal backticks and a literal glob
-if grep -E '^[[:space:]]+shellcheck .*tests/' "${JUSTFILE}" | grep -Fq '*' ||
-  grep -E '^[[:space:]]+/mnt/tests/' "${BUILD_WORKFLOW}" | grep -Fq '*'; then
+if grep -Fq '*' < <(grep -E '^[[:space:]]+shellcheck .*tests/' "${JUSTFILE}") ||
+  grep -Fq '*' < <(grep -E '^[[:space:]]+/mnt/tests/' "${BUILD_WORKFLOW}"); then
   fail "neither ShellCheck invocation lists test files by glob" \
     "a glob appeared in the Justfile lint recipe or the CI ShellCheck step; the docs say both list files by hand"
 else

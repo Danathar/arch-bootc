@@ -199,7 +199,7 @@ view_pr() {
   jq -n --argjson n "$1" --argjson commits "$2" --argjson files "$3" --argjson changed "${4:-null}" \
     '{number: $n, commits: $commits, files: $files, changedFiles: ($changed // ($files | length))}' >"${FIXTURES}/view-$1.json"
 }
-reset_fixtures() { rm -f -- "${FIXTURES}"/*; }
+reset_fixtures() { rm -f -- "${FIXTURES:?}"/*; }
 
 run_audit() {
   local since="$1"
