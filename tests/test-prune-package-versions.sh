@@ -1050,7 +1050,7 @@ assert_equal "every flavor shares one layer-cache repository" \
 # And that repository must not be one of the shipped images: the cache push is
 # unconditional on publish runs, so a CACHE_IMAGE that collided with a
 # published reference would overwrite a shipped image with cache blobs.
-if printf '%s' "${published_refs}" | grep -qxF "ghcr.io/danathar/buildcache"; then
+if grep -qxF "ghcr.io/danathar/buildcache" <<<"${published_refs}"; then
   check "the layer-cache repository is not one of the published images" 1 \
     "CACHE_IMAGE resolves to a reference this job also publishes"
 else

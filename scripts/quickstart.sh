@@ -216,7 +216,7 @@ assert_vm_name_free() {
             die "could not inventory VMs on ${conn}.
     Refusing to treat an unreadable connection as empty; check libvirt access and re-run."
         fi
-        if printf '%s\n' "${existing}" | grep -qx -- "${name}"; then
+        if grep -qx -- "${name}" <<< "${existing}"; then
             die "a VM named '${name}' already exists on ${conn}.
     This script never destroys or redefines an existing VM. Choose another name.
     Existing VMs on ${conn}:
@@ -362,7 +362,9 @@ $(printf '%s\n' "${mounted}" | sed 's/^/      /')
         if ! member_disks="$(lsblk -srnpo NAME,TYPE -- "/dev/${member##*/}" 2>/dev/null)"; then
             die "could not map btrfs member ${member##*/} to its disk"
         fi
-        if awk '$2 == "disk" { print $1 }' <<< "${member_disks}" | grep -qxF -- "${disk}"; then
+        # No pipe into grep -q: under pipefail, grep exiting on its match can
+        # kill awk with SIGPIPE, and a disk that is in use would read as free.
+        if grep -qxF -- "${disk}" < <(awk '$2 == "disk" { print $1 }' <<< "${member_disks}"); then
             die "${disk} holds ${member##*/}, a member of a mounted btrfs filesystem.
     Nothing shows as mounted on it, but it is in use. Refusing."
         fi

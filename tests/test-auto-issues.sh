@@ -205,7 +205,7 @@ stage_view() {
   jq -n --arg body "${body}" '{body: $body, comments: ($ARGS.positional | map({author: {login: "github-actions"}, body: .}))}' \
     --args "$@" >"${FIXTURES}/view-${n}.json"
 }
-reset_fixtures() { rm -f -- "${FIXTURES}"/* "${BODIES}"/*; }
+reset_fixtures() { rm -f -- "${FIXTURES:?}"/* "${BODIES:?}"/*; }
 
 run_step() {
   : >"${GH_LOG}"
