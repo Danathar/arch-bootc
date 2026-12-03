@@ -25,7 +25,7 @@ env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"
   DEFAULT_TAG: "latest"
   CHUNKAH_IMAGE: "quay.io/coreos/chunkah:v0.7.1@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523"
-  SHELLCHECK_IMAGE: "docker.io/koalaman/shellcheck:v0.11.0"
+  SHELLCHECK_IMAGE: "docker.io/koalaman/shellcheck:v0.12.0"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
