@@ -126,8 +126,8 @@ jobs:
           # Every label in .github/labeler.yml states a fact about the changed
           # paths, so all of them have to be removed again when they stop being
           # true. `documentation` is the one that makes this non-negotiable: it
-          # means "no build and no ShellCheck ran on this pull request", only
-          # the shell tests in docs-tests.yml. A pull request that starts as
+          # means "no build ran on this pull request", only the shell tests job
+          # in docs-tests.yml. A pull request that starts as
           # documentation and then gains code on a later push does run the
           # build -- and without sync-labels the label would survive and
           # assert the opposite.

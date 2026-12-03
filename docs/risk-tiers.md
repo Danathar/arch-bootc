@@ -59,11 +59,11 @@ One `.gitignore` rule is load-bearing: the first one, which keeps the private
 `cosign.key` out of Git. It stays T0 because a check enforces it —
 `tests/check-invariants.sh` fails if `cosign.key` is no longer ignored.
 
-**What runs: the shell tests, and nothing else.** The build workflow sets
+**What runs: the shell tests job, and nothing else.** The build workflow sets
 `paths-ignore: ["**/*.md", "docs/**"]`, and the zizmor workflow only triggers on
-`.github/workflows/**`, so a T0 pull request gets no build, no ShellCheck and no
-zizmor. It does get `Shell tests and coverage`: `docs-tests.yml` runs that job
-on every pull request that touches either glob, which includes every pull
+`.github/workflows/**`, so a T0 pull request gets no build and no zizmor. It
+does get `Shell tests and coverage`, ShellCheck included: `docs-tests.yml` runs
+that job on every pull request that touches either glob, which includes every pull
 request the build workflow skips, because the ruleset on `main` requires it on
 every pull request ([branch-protection.md](branch-protection.md)).
 That job includes `tests/check-invariants.sh`, which joins most documents here
@@ -129,9 +129,10 @@ Two T1-specific traps, both of which have already happened here:
 
 - A new `tests/test-*.sh` is **not** picked up automatically. `run-tests.sh`
   globs, but refuses to start until the file is listed in `tests/test-manifest`
-  too, and neither ShellCheck invocation globs at all — the `Justfile` `lint`
-  recipe and the CI `ShellCheck` step both list files by hand. Miss a
-  shellcheck list and the file silently escapes linting.
+  too, and no ShellCheck invocation globs at all: the `Justfile` `lint`
+  recipe and all three copies of the CI `ShellCheck` step (`lint` and `test` in
+  `build.yml`, `test` in `docs-tests.yml`) list files by hand. Miss a
+  shellcheck list and the file silently escapes linting or fails the invariants.
 - Coverage floors are traced-line counts and are **Bash-version sensitive**.
   Raise a floor when you add coverage; never lower one to make a regression
   pass, and calibrate to the lowest count across supported Bash versions. See

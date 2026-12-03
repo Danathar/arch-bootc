@@ -98,7 +98,9 @@ required check that some pull requests never get leaves them unmergeable, so a
 job belongs here unless every pull request gets it.
 
 - `Lint shell scripts` runs only in `build.yml`, so a documentation pull request
-  never gets it.
+  never gets it. The same ShellCheck step also runs inside
+  `Shell tests and coverage`, so a pull request that adds a ShellCheck warning
+  cannot merge even though this check is not required.
 - `Build and push image` runs only in `build.yml`, and its matrix reports it as
   `Build and push image (base)`, `(kde)` and `(xfce)`.
 - `Mutation check (changed lines)` runs only in `build.yml`, so a

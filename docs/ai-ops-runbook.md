@@ -82,7 +82,8 @@ a green PR means the image builds, not that it boots or upgrades
 
 | Job and step | Red means | First thing to do |
 | --- | --- | --- |
-| `lint` / `ShellCheck` | A shipped shell file has a ShellCheck finding | The log names the file and `SC` code. Fix the script. A new file must also be in both lint lists ([risk-tiers.md](risk-tiers.md#t1--build-and-test-harness)) |
+| `lint` / `ShellCheck` | A shipped shell file has a ShellCheck finding | The log names the file and `SC` code. Fix the script. A new file must also be in the `Justfile` list and in every copy of this step ([risk-tiers.md](risk-tiers.md#t1--build-and-test-harness)) |
+| `test` / `ShellCheck` | The same finding, from the copy of that step inside the required check, so the pull request cannot merge | Same as `lint` / `ShellCheck` |
 | `test` / `Allow unprivileged user namespaces` | The runner refuses user and mount namespaces: `unprivileged user + mount namespaces are still refused` | The runner image changed under us. Do not skip the step: without namespaces the suite passes while skipping the tests that run shipped scripts |
 | `test` / `Run shell tests and enforce coverage floors` | A test failed, or a script fell below its floor in `.coverage-thresholds.json` | Run `./tests/check-coverage.sh`. Never lower a floor to make a regression pass |
 | `test` / `Assert repository invariants` | A property `AGENTS.md` calls load-bearing is no longer visible | Run `./tests/check-invariants.sh`; the `not ok -` lines name it. See [Nightly compliance](#githubworkflowsnightly-complianceyml) |

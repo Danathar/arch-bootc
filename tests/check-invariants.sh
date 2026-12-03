@@ -1873,6 +1873,31 @@ else
   fail "every shell file is listed in the CI ShellCheck step" "missing: ${missing_from_ci}"
 fi
 
+# `test` is the required check and `lint` is not, so ShellCheck runs in both
+# (#766). The check above is satisfied by a file listed anywhere in build.yml,
+# so the step in `test` is held to the one in `lint`: every active line, which
+# covers the operands, the flags and anything that would swallow a failure.
+# The branch protection group holds docs-tests.yml's `test` job to this one,
+# but only job lines, so the image its copy runs is compared here too.
+shellcheck_step() { # job
+  cicd_job "${BUILD_WORKFLOW}" "$1" | awk '
+    /^      - / { grab = ($0 == "      - name: ShellCheck") }
+    grab && !/^[[:space:]]*(#|$)/
+  '
+}
+lint_shellcheck="$(shellcheck_step lint)"
+if grep -q '/mnt/' <<<"${lint_shellcheck}"; then
+  pass "the lint job's ShellCheck step was read"
+else
+  fail "the lint job's ShellCheck step was read" \
+    "no ShellCheck step with /mnt/ operands in the lint job; the comparison below would prove nothing"
+fi
+assert_equal "the required test job runs the same ShellCheck step as the lint job" \
+  "$(shellcheck_step test)" "${lint_shellcheck}"
+assert_equal "docs-tests.yml pins the ShellCheck image build.yml pins" \
+  "$(grep -E '^  SHELLCHECK_IMAGE:' .github/workflows/docs-tests.yml)" \
+  "$(grep -E '^  SHELLCHECK_IMAGE:' "${BUILD_WORKFLOW}")"
+
 # ---------------------------------------------------------------------------
 group "Test execution allow-list (.claude/settings.json allows ./tests/run-tests.sh unprompted)"
 
@@ -7170,19 +7195,20 @@ else
 fi
 
 # "Nothing runs it on a schedule. It is operator-run." The tool appears in the
-# workflows exactly once, as an operand of the ShellCheck step -- being linted
-# is not being run. Any other mention is a scheduled quality gate adjusting
-# itself, which is the decision the gate exists to force.
+# workflows only as an operand of a ShellCheck step -- being linted is not
+# being run. Any other mention is a scheduled quality gate adjusting itself,
+# which is the decision the gate exists to force.
 quality_tune_mentions=0
 for quality_workflow in "${quality_workflows[@]+"${quality_workflows[@]}"}"; do
   quality_tune_mentions=$((quality_tune_mentions + $(grep -c 'tune-coverage\.sh' "${quality_workflow}" || true)))
 done
+# A step ends at the next step, the next job or the next file.
 quality_tune_linted="$(awk '
-  /^      - name: ShellCheck$/ { grab = 1; next }
-  grab && /^      - name: / { exit }
+  FNR == 1 { grab = 0 }
+  /^      - / || /^  [A-Za-z0-9_-]+:/ { grab = ($0 == "      - name: ShellCheck") }
   grab { print }
-' "${BUILD_WORKFLOW}" | grep -c 'tune-coverage\.sh' || true)"
-assert_equal "every workflow mention of tune-coverage.sh is the ShellCheck step linting it, not CI running it" \
+' "${quality_workflows[@]+"${quality_workflows[@]}"}" | grep -c 'tune-coverage\.sh' || true)"
+assert_equal "every workflow mention of tune-coverage.sh is a ShellCheck step linting it, not CI running it" \
   "${quality_tune_mentions}" "${quality_tune_linted}"
 
 quality_tune_apply=""
@@ -8632,8 +8658,8 @@ cicd_flat="$(tr '\n' ' ' <"${CICD_DOC}" | tr -s '[:space:]' ' ')"
 #
 # The set of lists is read out of the tree rather than typed here: the manifest
 # run-tests.sh compares its glob against, and each ShellCheck invocation that
-# names test files by hand. A fourth list would raise the count and fail the
-# docs that say "three".
+# names test files by hand, in the Justfile and in both workflows that carry the
+# step. A sixth list would raise the count and fail the docs that say "five".
 # shellcheck disable=SC2016 # a literal ${SCRIPT_DIR} in the line being matched
 cicd_manifest="$(sed -n 's|^MANIFEST="${SCRIPT_DIR}/\(.*\)"$|tests/\1|p' "${RUN_TESTS}")"
 if [[ -n "${cicd_manifest}" ]]; then
@@ -8643,21 +8669,22 @@ else
     "no MANIFEST=\"\${SCRIPT_DIR}/...\" line in ${RUN_TESTS}"
 fi
 cicd_just_lists="$(grep -cE '^[[:space:]]+shellcheck .*tests/' "${JUSTFILE}")"
-cicd_ci_lists="$(grep -cE '^[[:space:]]+/mnt/tests/run-tests\.sh' "${BUILD_WORKFLOW}")"
+cicd_ci_workflows=("${BUILD_WORKFLOW}" .github/workflows/docs-tests.yml)
+cicd_ci_lists="$(cat "${cicd_ci_workflows[@]}" | grep -cE '^[[:space:]]+/mnt/tests/run-tests\.sh')"
 cicd_list_count=$((cicd_just_lists + cicd_ci_lists))
 [[ -n "${cicd_manifest}" ]] && cicd_list_count=$((cicd_list_count + 1))
-assert_equal "a new test file has three lists to join (the manifest and two ShellCheck invocations)" \
-  "${cicd_list_count}" "3"
+assert_equal "a new test file has five lists to join (the manifest and four ShellCheck invocations)" \
+  "${cicd_list_count}" "5"
 
-# "Neither shellcheck invocation globs at all" -- a glob in either would make
+# "No shellcheck invocation globs at all" -- a glob in any of them would make
 # the manual-listing half of every copy of the rule false.
 # shellcheck disable=SC2016 # literal backticks and a literal glob
 if grep -Fq '*' < <(grep -E '^[[:space:]]+shellcheck .*tests/' "${JUSTFILE}") ||
-  grep -Fq '*' < <(grep -E '^[[:space:]]+/mnt/tests/' "${BUILD_WORKFLOW}"); then
-  fail "neither ShellCheck invocation lists test files by glob" \
-    "a glob appeared in the Justfile lint recipe or the CI ShellCheck step; the docs say both list files by hand"
+  grep -Fq '*' < <(grep -hE '^[[:space:]]+/mnt/tests/' "${cicd_ci_workflows[@]}"); then
+  fail "no ShellCheck invocation lists test files by glob" \
+    "a glob appeared in the Justfile lint recipe or a CI ShellCheck step; the docs say each lists files by hand"
 else
-  pass "neither ShellCheck invocation lists test files by glob"
+  pass "no ShellCheck invocation lists test files by glob"
 fi
 
 for cicd_rule_doc in "${CICD_DOC}" CONTRIBUTING.md docs/risk-tiers.md docs/review-rubric.md; do

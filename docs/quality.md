@@ -12,7 +12,7 @@ produced:
 | Signal | Where to see it | Runs on |
 | --- | --- | --- |
 | Shell tests + coverage floors | `test` job, build workflow; `test` job, `Shell tests for documentation changes` workflow | PRs and pushes to `main` that touch code, plus a daily schedule; PRs that touch Markdown or `docs/` |
-| ShellCheck | `lint` job, build workflow | PRs and pushes to `main` that touch code, plus a daily schedule |
+| ShellCheck | `lint` job, build workflow; `test` job, build workflow; `test` job, `Shell tests for documentation changes` workflow | PRs and pushes to `main` that touch code, plus a daily schedule; PRs that touch Markdown or `docs/` |
 | Three-flavor image build | `build_push` job, build workflow | Same |
 | `bootc container lint`, `systemd-analyze verify`, dangling-symlink check | Inside the build, per flavor | Same |
 | Workflow static analysis (zizmor) | `Lint workflows` workflow | Any change under `.github/workflows/**` |
@@ -33,7 +33,7 @@ gh run view <run-id>
 
 **"that touch code" is load-bearing.** The build workflow sets
 `paths-ignore: ["**/*.md", "docs/**"]`, so a change touching only Markdown or
-`docs/` gets no ShellCheck and no build. It still gets the shell tests and the
+`docs/` gets no build. It still gets ShellCheck, the shell tests and the
 repository invariants: `docs-tests.yml` runs the build workflow's `test` job on
 every pull request that touches those paths, which includes every one the build
 skips, because the ruleset on `main` requires `Shell tests and coverage` on
@@ -109,7 +109,10 @@ revision under both Bash versions is what actually settles it; see
 the shipped scripts and the test scripts alike — the tests are held to the same
 bar as the code they cover. Both the `Justfile` `lint` recipe and the CI step
 list files explicitly, and **the two lists are maintained by hand**, so a new
-test file escapes linting until you add it to both. That is not hypothetical:
+test file escapes linting until you add it to both. The CI step is written out
+three times (the `lint` and `test` jobs in `build.yml`, and `test` in
+`docs-tests.yml`), so that the required check runs it too, and
+`tests/check-invariants.sh` fails if the copies differ. That is not hypothetical:
 `tests/test-ostree-pkg-diff-db.sh` reached `main` in the `Justfile` list but not
 the CI one, and went ungated in CI until it was noticed in review.
 
