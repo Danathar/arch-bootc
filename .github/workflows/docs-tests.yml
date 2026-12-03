@@ -48,6 +48,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Pull the ShellCheck image
+        run: |
+          set -euo pipefail
+          delays=(15 30 60)
+          for ((i = 0; i <= ${#delays[@]}; i++)); do
+            if sudo timeout --kill-after=10 120 docker pull --quiet "${SHELLCHECK_IMAGE}"; then
+              exit 0
+            fi
+            if ((i < ${#delays[@]})); then
+              echo "Pull failed, retrying in ${delays[i]}s..."
+              sleep "${delays[i]}"
+            fi
+          done
+          echo "error: could not pull ${SHELLCHECK_IMAGE} in $((${#delays[@]} + 1)) attempts" >&2
+          exit 1
       - name: ShellCheck
         run: |
           set -euo pipefail
