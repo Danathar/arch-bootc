@@ -8658,8 +8658,8 @@ cicd_flat="$(tr '\n' ' ' <"${CICD_DOC}" | tr -s '[:space:]' ' ')"
 #
 # The set of lists is read out of the tree rather than typed here: the manifest
 # run-tests.sh compares its glob against, and each ShellCheck invocation that
-# names test files by hand. A fourth list would raise the count and fail the
-# docs that say "three".
+# names test files by hand, in the Justfile and in both workflows that carry the
+# step. A sixth list would raise the count and fail the docs that say "five".
 # shellcheck disable=SC2016 # a literal ${SCRIPT_DIR} in the line being matched
 cicd_manifest="$(sed -n 's|^MANIFEST="${SCRIPT_DIR}/\(.*\)"$|tests/\1|p' "${RUN_TESTS}")"
 if [[ -n "${cicd_manifest}" ]]; then
@@ -8669,21 +8669,22 @@ else
     "no MANIFEST=\"\${SCRIPT_DIR}/...\" line in ${RUN_TESTS}"
 fi
 cicd_just_lists="$(grep -cE '^[[:space:]]+shellcheck .*tests/' "${JUSTFILE}")"
-cicd_ci_lists="$(grep -cE '^[[:space:]]+/mnt/tests/run-tests\.sh' "${BUILD_WORKFLOW}")"
+cicd_ci_workflows=("${BUILD_WORKFLOW}" .github/workflows/docs-tests.yml)
+cicd_ci_lists="$(cat "${cicd_ci_workflows[@]}" | grep -cE '^[[:space:]]+/mnt/tests/run-tests\.sh')"
 cicd_list_count=$((cicd_just_lists + cicd_ci_lists))
 [[ -n "${cicd_manifest}" ]] && cicd_list_count=$((cicd_list_count + 1))
-assert_equal "a new test file has three lists to join (the manifest and two ShellCheck invocations)" \
-  "${cicd_list_count}" "3"
+assert_equal "a new test file has five lists to join (the manifest and four ShellCheck invocations)" \
+  "${cicd_list_count}" "5"
 
-# "Neither shellcheck invocation globs at all" -- a glob in either would make
+# "No shellcheck invocation globs at all" -- a glob in any of them would make
 # the manual-listing half of every copy of the rule false.
 # shellcheck disable=SC2016 # literal backticks and a literal glob
 if grep -Fq '*' < <(grep -E '^[[:space:]]+shellcheck .*tests/' "${JUSTFILE}") ||
-  grep -Fq '*' < <(grep -E '^[[:space:]]+/mnt/tests/' "${BUILD_WORKFLOW}"); then
-  fail "neither ShellCheck invocation lists test files by glob" \
-    "a glob appeared in the Justfile lint recipe or the CI ShellCheck step; the docs say both list files by hand"
+  grep -Fq '*' < <(grep -hE '^[[:space:]]+/mnt/tests/' "${cicd_ci_workflows[@]}"); then
+  fail "no ShellCheck invocation lists test files by glob" \
+    "a glob appeared in the Justfile lint recipe or a CI ShellCheck step; the docs say each lists files by hand"
 else
-  pass "neither ShellCheck invocation lists test files by glob"
+  pass "no ShellCheck invocation lists test files by glob"
 fi
 
 for cicd_rule_doc in "${CICD_DOC}" CONTRIBUTING.md docs/risk-tiers.md docs/review-rubric.md; do
