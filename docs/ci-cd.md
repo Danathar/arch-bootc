@@ -330,8 +330,11 @@ the scripts they cover.
 `build.yml` runs the tests and coverage gate: a `test` job checks out the repo
 and runs `./tests/check-coverage.sh`, and `build_push` needs `[lint, test]`, so no
 image is built or published from a revision whose tests or coverage floors
-fail. The job needs nothing but the checkout and finishes well before the build
-would, so it costs no meaningful wall-clock time.
+fail. The job also runs the `lint` job's `ShellCheck` step, because it is the
+check the ruleset on `main` requires and `lint` is not: a pull request with a
+ShellCheck finding cannot merge. The job needs only the checkout and the pinned
+ShellCheck container, and finishes well before the build would, so it costs no
+meaningful wall-clock time.
 
 One step now runs ahead of it, for the tests that run a shipped script as a
 program rather than sourcing its helpers. `ostree-pkg-diff` is the case in
@@ -362,15 +365,16 @@ would wait for it forever. `tests/check-invariants.sh` fails if the active lines
 of the two copies differ, or if the second workflow's `paths` stop being the
 first one's `paths-ignore`. See [branch-protection.md](branch-protection.md).
 
-Adding a new `tests/test-*.sh` or `tests/e2e/test-*.sh` file takes three
+Adding a new `tests/test-*.sh` or `tests/e2e/test-*.sh` file takes five
 edits. `run-tests.sh` globs both locations, but it refuses to start until the
 new file is also listed in `tests/test-manifest` — the glob is checked against
 that committed list in both directions, for the reason
-[quality.md](quality.md) gives. Neither shellcheck invocation globs at all:
+[quality.md](quality.md) gives. No shellcheck invocation globs at all:
 add the file to the `shellcheck` line in the `Justfile`'s `lint` recipe and to
-the `ShellCheck` step's `/mnt/tests/...` arguments in `build.yml`, or it
+the `/mnt/tests/...` arguments of all three copies of the `ShellCheck` step
+(`lint` and `test` in `build.yml`, and `test` in `docs-tests.yml`), or it
 silently escapes linting. `tests/check-invariants.sh` fails when a test file is
-missing from any of the three.
+missing from any of these lists.
 
 ### Mutation check on changed lines
 
@@ -569,8 +573,8 @@ Four details are deliberate rather than incidental.
 
 **`documentation` uses `any-glob-to-all-files`.** It lands only when *every*
 changed file is Markdown or under `docs/` — which is exactly when `build.yml`'s
-`paths-ignore` skips the build entirely. The label therefore means "no build and
-no ShellCheck ran on this pull request; only the shell tests did, in
+`paths-ignore` skips the build entirely. The label therefore means "no build ran
+on this pull request; only the `Shell tests and coverage` job did, in
 `docs-tests.yml`," which is worth seeing at a glance on a pull request whose one
 green check is not a build. See
 [quality.md](quality.md).

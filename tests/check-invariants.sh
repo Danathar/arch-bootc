@@ -1873,6 +1873,31 @@ else
   fail "every shell file is listed in the CI ShellCheck step" "missing: ${missing_from_ci}"
 fi
 
+# `test` is the required check and `lint` is not, so ShellCheck runs in both
+# (#766). The check above is satisfied by a file listed anywhere in build.yml,
+# so the step in `test` is held to the one in `lint`: every active line, which
+# covers the operands, the flags and anything that would swallow a failure.
+# The branch protection group holds docs-tests.yml's `test` job to this one,
+# but only job lines, so the image its copy runs is compared here too.
+shellcheck_step() { # job
+  cicd_job "${BUILD_WORKFLOW}" "$1" | awk '
+    /^      - / { grab = ($0 == "      - name: ShellCheck") }
+    grab && !/^[[:space:]]*(#|$)/
+  '
+}
+lint_shellcheck="$(shellcheck_step lint)"
+if grep -q '/mnt/' <<<"${lint_shellcheck}"; then
+  pass "the lint job's ShellCheck step was read"
+else
+  fail "the lint job's ShellCheck step was read" \
+    "no ShellCheck step with /mnt/ operands in the lint job; the comparison below would prove nothing"
+fi
+assert_equal "the required test job runs the same ShellCheck step as the lint job" \
+  "$(shellcheck_step test)" "${lint_shellcheck}"
+assert_equal "docs-tests.yml pins the ShellCheck image build.yml pins" \
+  "$(grep -E '^  SHELLCHECK_IMAGE:' .github/workflows/docs-tests.yml)" \
+  "$(grep -E '^  SHELLCHECK_IMAGE:' "${BUILD_WORKFLOW}")"
+
 # ---------------------------------------------------------------------------
 group "Test execution allow-list (.claude/settings.json allows ./tests/run-tests.sh unprompted)"
 
@@ -7170,19 +7195,20 @@ else
 fi
 
 # "Nothing runs it on a schedule. It is operator-run." The tool appears in the
-# workflows exactly once, as an operand of the ShellCheck step -- being linted
-# is not being run. Any other mention is a scheduled quality gate adjusting
-# itself, which is the decision the gate exists to force.
+# workflows only as an operand of a ShellCheck step -- being linted is not
+# being run. Any other mention is a scheduled quality gate adjusting itself,
+# which is the decision the gate exists to force.
 quality_tune_mentions=0
 for quality_workflow in "${quality_workflows[@]+"${quality_workflows[@]}"}"; do
   quality_tune_mentions=$((quality_tune_mentions + $(grep -c 'tune-coverage\.sh' "${quality_workflow}" || true)))
 done
+# A step ends at the next step, the next job or the next file.
 quality_tune_linted="$(awk '
-  /^      - name: ShellCheck$/ { grab = 1; next }
-  grab && /^      - name: / { exit }
+  FNR == 1 { grab = 0 }
+  /^      - / || /^  [A-Za-z0-9_-]+:/ { grab = ($0 == "      - name: ShellCheck") }
   grab { print }
-' "${BUILD_WORKFLOW}" | grep -c 'tune-coverage\.sh' || true)"
-assert_equal "every workflow mention of tune-coverage.sh is the ShellCheck step linting it, not CI running it" \
+' "${quality_workflows[@]+"${quality_workflows[@]}"}" | grep -c 'tune-coverage\.sh' || true)"
+assert_equal "every workflow mention of tune-coverage.sh is a ShellCheck step linting it, not CI running it" \
   "${quality_tune_mentions}" "${quality_tune_linted}"
 
 quality_tune_apply=""

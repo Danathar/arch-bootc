@@ -29,6 +29,9 @@ on:
       - "**/*.md"
       - "docs/**"
 
+env:
+  SHELLCHECK_IMAGE: "docker.io/koalaman/shellcheck:v0.12.0"
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -45,6 +48,43 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: ShellCheck
+        run: |
+          set -euo pipefail
+          sudo docker run --rm -v "${PWD}:/mnt:ro" \
+            "${SHELLCHECK_IMAGE}" \
+            /mnt/system_files/usr/libexec/arch-bootc-prune-esp \
+            /mnt/system_files/usr/bin/ostree-pkg-diff \
+            /mnt/scripts/quickstart.sh \
+            /mnt/scripts/pr-review-state.sh \
+            /mnt/scripts/prune-package-versions.sh \
+            /mnt/scripts/boot-test.sh \
+            /mnt/tests/run-tests.sh \
+            /mnt/tests/check-coverage.sh \
+            /mnt/tests/check-invariants.sh \
+            /mnt/.claude/hooks/gate-git-diff.sh \
+            /mnt/tests/tune-coverage.sh \
+            /mnt/tests/mutation-check.sh \
+            /mnt/tests/test-gate-git-diff.sh \
+            /mnt/tests/test-gate-rows.sh \
+            /mnt/tests/test-prune-esp.sh \
+            /mnt/tests/test-homebrew-profile.sh \
+            /mnt/tests/test-agent-audit.sh \
+            /mnt/tests/test-auto-issues.sh \
+            /mnt/tests/test-boot-test.sh \
+            /mnt/tests/test-claude-settings-git.sh \
+            /mnt/tests/test-homebrew-shell-integration.sh \
+            /mnt/tests/test-mutation-check.sh \
+            /mnt/tests/test-nightly-compliance.sh \
+            /mnt/tests/test-ostree-pkg-diff.sh \
+            /mnt/tests/test-ostree-pkg-diff-db.sh \
+            /mnt/tests/test-pr-review-state.sh \
+            /mnt/tests/test-prune-package-versions.sh \
+            /mnt/tests/test-quickstart-baremetal.sh \
+            /mnt/tests/e2e/test-quickstart-dry-run.sh
+          sudo docker run --rm -v "${PWD}:/mnt:ro" \
+            "${SHELLCHECK_IMAGE}" --shell=bash \
+            /mnt/system_files/etc/profile.d/homebrew.sh
       - name: Allow unprivileged user namespaces
         run: |
           set -euo pipefail
