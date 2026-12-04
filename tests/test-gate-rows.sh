@@ -130,6 +130,63 @@ if ((settings_readable)); then
     fi
   }
 
+  group "Session directory and quoted substitutions"
+  gate=".claude/hooks/gate-git-diff.sh"
+  for bad_dir in project session; do
+    project_dir="${REPO_ROOT}"
+    session_dir="${REPO_ROOT}"
+    if [[ "${bad_dir}" == project ]]; then
+      project_dir="${REPO_ROOT}/no-such-project-directory"
+    else
+      session_dir="${REPO_ROOT}/no-such-session-directory"
+    fi
+    payload="$(jq -nc --arg cwd "${session_dir}" '{cwd: $cwd, tool_input: {command: "git status"}}')"
+    err="$(printf '%s' "${payload}" | CLAUDE_PROJECT_DIR="${project_dir}" bash "${gate}" 2>&1 >/dev/null)"
+    rc=$?
+    if ((rc == 2)) && [[ "${err}" == *"cannot resolve the ${bad_dir}"* ]]; then
+      pass "an unresolvable ${bad_dir} directory is refused"
+    else
+      fail "an unresolvable ${bad_dir} directory is refused" "exit ${rc}: ${err}"
+    fi
+  done
+  for recovery in 'cd "$CLAUDE_PROJECT_DIR"' 'cd "${CLAUDE_PROJECT_DIR}"'; do
+    payload="$(jq -nc --arg cwd / --arg c "${recovery}" '{cwd: $cwd, tool_input: {command: $c}}')"
+    err="$(printf '%s' "${payload}" | CLAUDE_PROJECT_DIR="${REPO_ROOT}" bash "${gate}" 2>&1 >/dev/null)"
+    rc=$?
+    if ((rc == 0)) && [[ -z "${err}" ]]; then
+      pass "the exact recovery command is permitted outside the project: ${recovery}"
+    else
+      fail "the exact recovery command is permitted outside the project: ${recovery}" "exit ${rc}: ${err}"
+    fi
+  done
+  # Older hook payloads may omit cwd or CLAUDE_PROJECT_DIR. Neither alone
+  # supplies both directories needed for the session-root comparison.
+  payload="$(jq -nc '{cwd: "/", tool_input: {command: "git status"}}')"
+  err="$(printf '%s' "${payload}" | env -u CLAUDE_PROJECT_DIR bash "${gate}" 2>&1 >/dev/null)"
+  rc=$?
+  if ((rc == 0)) && [[ -z "${err}" ]]; then
+    pass "a payload without a project directory remains supported"
+  else
+    fail "a payload without a project directory remains supported" "exit ${rc}: ${err}"
+  fi
+  assert_hook_refuses_naming "a single-quoted word before a substitution does not hide it" \
+    'echo '\''x'\'' "$(git log --output=x -1)"' 'blocked:'
+  for quoted_command in \
+    'echo "safe \" text $(git log --output=x -1)"' \
+    'echo "it'\''s'\'' $(git log --output=x -1)"' \
+    'echo "safe \\ text $(git log --output=x -1)"' \
+    'echo "safe" "text $(git log --output=x -1)"' \
+    'echo "text `git log --output=x -1`"'; do
+    assert_hook_refuses_naming "a substitution in double quotes is inspected: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  for quoted_command in \
+    'echo '\''\ " $(git log --output=x -1)'\''' \
+    'echo "literal git log --output=x -1"'; do
+    assert_hook_permits "literal quoted text is not treated as a substitution: ${quoted_command}" \
+      "${quoted_command}"
+  done
+
   # The settings pass at the end of the hook: the spellings the shared corpus
   # has no row for. Dropping any one of the branches they reach leaves every
   # corpus row passing.
