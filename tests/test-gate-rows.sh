@@ -149,6 +149,7 @@ if ((settings_readable)); then
       fail "an unresolvable ${bad_dir} directory is refused" "exit ${rc}: ${err}"
     fi
   done
+  # shellcheck disable=SC2016 # these are literal recovery commands for the hook
   for recovery in 'cd "$CLAUDE_PROJECT_DIR"' 'cd "${CLAUDE_PROJECT_DIR}"'; do
     payload="$(jq -nc --arg cwd / --arg c "${recovery}" '{cwd: $cwd, tool_input: {command: $c}}')"
     err="$(printf '%s' "${payload}" | CLAUDE_PROJECT_DIR="${REPO_ROOT}" bash "${gate}" 2>&1 >/dev/null)"
@@ -169,8 +170,10 @@ if ((settings_readable)); then
   else
     fail "a payload without a project directory remains supported" "exit ${rc}: ${err}"
   fi
+  # shellcheck disable=SC2016 # pass the substitution literally to the hook
   assert_hook_refuses_naming "a single-quoted word before a substitution does not hide it" \
     'echo '\''x'\'' "$(git log --output=x -1)"' 'blocked:'
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
   for quoted_command in \
     'echo "safe \" text $(git log --output=x -1)"' \
     'echo "it'\''s'\'' $(git log --output=x -1)"' \
@@ -180,6 +183,7 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "a substitution in double quotes is inspected: ${quoted_command}" \
       "${quoted_command}" 'blocked:'
   done
+  # shellcheck disable=SC2016 # quoted substitution text is literal test input
   for quoted_command in \
     'echo '\''\ " $(git log --output=x -1)'\''' \
     'echo "literal git log --output=x -1"'; do
