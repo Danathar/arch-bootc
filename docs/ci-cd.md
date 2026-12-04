@@ -865,11 +865,18 @@ read here. For each, it takes the newest **completed** **scheduled** run on
 
 | Newest run | What the job does |
 | --- | --- |
-| `failure`, `timed_out` or `startup_failure` | Opens an issue, or comments on the one already open |
+| `failure`, `timed_out`, `startup_failure` or `cancelled` | Opens an issue, or comments on the one already open |
 | Started more than 48 hours ago (33 days for the monthly `agent-audit.yml`), whatever its result | Opens or comments the same way: the schedule stopped running |
 | `success` | Closes the open issue, if any, with a comment linking the run |
-| `cancelled` or anything else | Nothing; a cancelled run says nothing about the image |
+| `skipped` or anything else | Nothing; a skipped run says nothing about the image |
 | No scheduled run at all | Nothing; a fork that just enabled Actions has none yet |
+
+A job stopped at its time limit ends `cancelled`, and so does its run, the
+same as a run somebody stopped by hand. The job cannot tell them apart, so it
+reports both. Only scheduled runs are read: a push or pull request run
+cancelled because a newer one replaced it is never reported. A scheduled
+`build.yml` run that a newer run replaced while it was still queued is
+reported like any other cancelled one.
 
 There is at most one open issue per workflow. The job finds it by a hidden
 marker in its body (`<!-- auto-issues:build.yml -->`) **and** by its author,
@@ -900,7 +907,8 @@ disables every scheduled workflow at once, this one included.
 `tests/test-auto-issues.sh` executes the step's actual `run:` body against a
 `gh` stub serving staged JSON and the real `jq`: a first failure, `timed_out`
 and `startup_failure`, a comment on the open issue, a person's look-alike
-issue, a run already reported, a close on success, a cancelled run, a stale
+issue, a run already reported, a close on success, a cancelled scheduled run
+with and without an issue open, a cancelled push or pull request run, a stale
 schedule on either side of 48 hours, a failed agent audit and an audit
 schedule on either side of 33 days, a failed boot test, a run already on a
 closed issue (in its body or the job's comment, and not in a person's), no runs

@@ -125,6 +125,7 @@ fi
 assert_absent "the step's body is plain shell" "${step_run}" '${{'
 
 # Replies: runs-<workflow>.json for `run list` (an empty array when absent),
+# cut to the runs started by the event `--event` names, as gh does;
 # issues.json for `issue list` (closed-issues.json with `--state closed`),
 # view-<n>.json for `issue view`. Writes are
 # logged, and each body handed over with --body-file is kept as
@@ -136,10 +137,11 @@ set -euo pipefail
 
 printf '%s\n' "$*" >>"${GH_STUB_LOG}"
 args=("$@")
-workflow="" body_file="" state=""
+workflow="" body_file="" state="" event=""
 for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[i]}" in
     --workflow) workflow="${args[i + 1]}" ;;
+    --event) event="${args[i + 1]}" ;;
     --state) state="${args[i + 1]}" ;;
     --body-file) body_file="${args[i + 1]}" ;;
   esac
@@ -151,7 +153,14 @@ keep_body() {
 }
 [[ "${1:-} ${2:-}" != "${GH_STUB_FAIL:-}" ]] || exit 1
 case "${1:-} ${2:-}" in
-  "run list") cat "${GH_STUB_FIXTURES}/runs-${workflow}.json" 2>/dev/null || printf '[]\n' ;;
+  "run list")
+    runs="${GH_STUB_FIXTURES}/runs-${workflow}.json"
+    if [[ -f "${runs}" ]]; then
+      jq --arg event "${event}" '[.[] | select($event == "" or .event == $event)]' "${runs}"
+    else
+      printf '[]\n'
+    fi
+    ;;
   "issue list")
     if [[ "${state}" == "closed" ]]; then
       cat "${GH_STUB_FIXTURES}/closed-issues.json" 2>/dev/null || printf '[]\n'
@@ -179,12 +188,12 @@ NIGHTLY_MARKER="<!-- auto-issues:nightly-compliance.yml -->"
 # the Actions API gives createdAt.
 hours_ago() { date -u -d "@$(($(date -u +%s) - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
 
-# Stage the newest completed scheduled run of one workflow: id, conclusion,
-# hours since it started.
+# Stage the newest completed run of one workflow: id, conclusion, hours since
+# it started, and the event that started it (a schedule unless given).
 stage_run() {
-  local workflow="$1" id="$2" conclusion="$3" age="$4"
-  jq -n --argjson id "${id}" --arg c "${conclusion}" --arg at "$(hours_ago "${age}")" '
-    [{databaseId: $id, conclusion: $c, createdAt: $at,
+  local workflow="$1" id="$2" conclusion="$3" age="$4" event="${5:-schedule}"
+  jq -n --argjson id "${id}" --arg c "${conclusion}" --arg at "$(hours_ago "${age}")" --arg event "${event}" '
+    [{databaseId: $id, conclusion: $c, createdAt: $at, event: $event,
       url: "https://example.test/actions/runs/\($id)",
       headSha: "0123456789abcdef0123456789abcdef01234567"}]' \
     >"${FIXTURES}/runs-${workflow}.json"
@@ -392,6 +401,8 @@ for case_name in "a person's closed issue" "a person's comment" "another workflo
 done
 
 # --- A green run closes the issue; a cancelled one does not -------------------
+#
+# A cancelled scheduled run is not a pass: the issue stays open and is told.
 reset_fixtures
 stage_run build.yml 104 success 2
 stage_issues < <(issue_entry 42 "${BOT}" "${BUILD_MARKER}")
@@ -401,9 +412,38 @@ assert_equal "a green run closes the job's open issue with a comment linking tha
   "$(writes)"
 
 stage_run build.yml 105 cancelled 2
+stage_view 42 "${BUILD_MARKER}"
 run_step >/dev/null 2>&1
-assert_status "a cancelled run with an issue open exits 0" 0 "$?"
-assert_equal "a cancelled run neither comments nor closes" "" "$(writes)"
+assert_status "a cancelled scheduled run with an issue open exits 0" 0 "$?"
+assert_equal "a cancelled scheduled run comments on the open issue and does not close it" \
+  "issue comment 42 --repo Danathar/arch-bootc --body-file" \
+  "$(writes | sed -E 's/ [^ ]+$//')"
+
+# --- A cancelled scheduled run is reported; a cancelled push run is not -------
+#
+# A job stopped at its time limit ends `cancelled`, and so does its run.
+reset_fixtures
+stage_run boot-test.yml 402 cancelled 2
+stage_issues </dev/null
+run_step >/dev/null 2>&1
+assert_status "a cancelled scheduled run is reported, and the step still exits 0" 0 "$?"
+assert_equal "a cancelled scheduled run opens an issue" \
+  "issue create --repo Danathar/arch-bootc --title Scheduled run of the boot test failed on main --body-file" \
+  "$(writes | sed -E 's/ [^ ]+$//')"
+assert_contains "the issue says the run was cancelled, and what that can mean" "$(body_of create)" \
+  "ended with \`cancelled\`. GitHub gives that to a run stopped at a job's time limit, and to one stopped by hand."
+assert_contains "the issue records the cancelled run" "$(body_of create)" "<!-- auto-issues-run:402:failed -->"
+
+# A newer push or pull request run replaces an older one by cancelling it. The
+# step asks for scheduled runs only, and the stub filters as gh does.
+for event in push pull_request; do
+  reset_fixtures
+  stage_run build.yml 112 cancelled 2 "${event}"
+  stage_issues </dev/null
+  run_step >/dev/null 2>&1
+  assert_status "a cancelled ${event} run exits 0" 0 "$?"
+  assert_equal "a cancelled ${event} run is not reported" "" "$(writes)"
+done
 
 # --- A schedule that stopped ---------------------------------------------------
 #
@@ -615,12 +655,12 @@ assert_equal "the workflow the page calls monthly is the one the step gives the 
   "${stale_monthly}"
 
 # A conclusion the page says changes nothing, on a workflow with an issue open.
-ignored="$(doc_row 'Nothing; a cancelled run says nothing about the image' | backticked)"
+ignored="$(doc_row 'Nothing; a skipped run says nothing about the image' | backticked)"
 reset_fixtures
 stage_run build.yml 110 "${ignored:-none}" 2
 stage_issues < <(issue_entry 46 "${BOT}" "${BUILD_MARKER}")
 run_step >/dev/null 2>&1
-assert_equal "the page names 'cancelled' as what the job leaves alone" "cancelled" "${ignored}"
+assert_equal "the page names 'skipped' as what the job leaves alone" "skipped" "${ignored}"
 assert_equal "the conclusion the page says changes nothing writes nothing" "" "$(writes)"
 check "the page's row for a workflow with no scheduled run is still there" \
   "$(grep -qxF '| No scheduled run at all | Nothing; a fork that just enabled Actions has none yet |' <<<"${doc_section}" && echo 0 || echo 1)"
