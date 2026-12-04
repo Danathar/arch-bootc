@@ -416,8 +416,8 @@ command_string="$(printf '%s' "${payload}" | jq -r '.tool_input.command // empty
   refuse 'blocked: this PreToolUse hook could not parse the tool payload as JSON, so it cannot tell whether the call reads a denied path. It refuses rather than letting the call through uninspected.'
 
 [[ -n "${command_string}" ]] || exit 0
-# The Bash tool retains directory changes across calls. Resolve paths against
-# the actual session directory, not an assumed checkout root.
+# The Bash tool retains directory changes across calls. The operand checks
+# below resolve paths against the project root, so require that session root.
 session_cwd="$(printf '%s' "${payload}" | jq -r '.cwd // empty')"
 if [[ -n "${session_cwd}" && -n "${CLAUDE_PROJECT_DIR:-}" ]]; then
   project_root="$(cd "${CLAUDE_PROJECT_DIR}" 2>/dev/null && pwd -P)" ||
