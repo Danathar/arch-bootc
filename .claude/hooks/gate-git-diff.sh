@@ -416,8 +416,53 @@ command_string="$(printf '%s' "${payload}" | jq -r '.tool_input.command // empty
   refuse 'blocked: this PreToolUse hook could not parse the tool payload as JSON, so it cannot tell whether the call reads a denied path. It refuses rather than letting the call through uninspected.'
 
 [[ -n "${command_string}" ]] || exit 0
+# The Bash tool retains directory changes across calls. Resolve paths against
+# the actual session directory, not an assumed checkout root.
+session_cwd="$(printf '%s' "${payload}" | jq -r '.cwd // empty')"
+if [[ -n "${session_cwd}" && -n "${CLAUDE_PROJECT_DIR:-}" ]]; then
+  project_root="$(cd "${CLAUDE_PROJECT_DIR}" 2>/dev/null && pwd -P)" ||
+    refuse 'blocked: cannot resolve the project directory.'
+  session_root="$(cd "${session_cwd}" 2>/dev/null && pwd -P)" ||
+    refuse 'blocked: cannot resolve the session working directory.'
+  if [[ "${session_root}" != "${project_root}" ]]; then
+    # shellcheck disable=SC2016 # match the literal recovery command
+    case "${command_string}" in
+      'cd "$CLAUDE_PROJECT_DIR"' | 'cd "${CLAUDE_PROJECT_DIR}"') exit 0 ;;
+      *) refuse 'blocked: the session working directory is not the project root; return with cd "$CLAUDE_PROJECT_DIR" before running commands.' ;;
+    esac
+  fi
+fi
+
 
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || true
+# The lexer keeps double-quoted words together, but substitutions inside them
+# execute as commands. Re-read without double quotes as an additional,
+# conservative check; the original reading still handles the actual quoting.
+quote='' escaped=0 quoted_substitution=0
+for ((quote_i = 0; quote_i < ${#command_string}; quote_i++)); do
+  quote_ch="${command_string:quote_i:1}"
+  # shellcheck disable=SC2016 # match a literal substitution marker
+  if ((escaped)); then
+    escaped=0
+  elif [[ "${quote_ch}" == $'\\' && "${quote}" != "'" ]]; then
+    escaped=1
+  elif [[ -z "${quote}" && ( "${quote_ch}" == "'" || "${quote_ch}" == '"' ) ]]; then
+    quote="${quote_ch}"
+  elif [[ "${quote_ch}" == "${quote}" ]]; then
+    quote=''
+  elif [[ "${quote}" == '"' ]] &&
+    [[ "${quote_ch}" == '`' || "${command_string:quote_i:2}" == '$(' ]]; then
+    quoted_substitution=1
+    break
+  fi
+done
+if ((quoted_substitution)); then
+  unquoted_command="${command_string//\"/}"
+  reason="$(jq -nc --arg c "${unquoted_command}" '{tool_name: "Bash", tool_input: {command: $c}}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: reading a quoted substitution failed}"
+fi
+
 
 # The shape of every brace expansion bash performs: a `{`, then a `,` or a
 # `..` somewhere after it, then a `}` somewhere after that. Bash pairs a `{`
@@ -2946,6 +2991,7 @@ command_moves_directory() {
     ((${command_names[idx]:-0})) || continue
     case "${words[idx]##*/}" in
     unshare) has_unshare=1 ;;
+    systemd-run) return 0 ;;
     find) has_find=1 ;;
     *) ;;
     esac

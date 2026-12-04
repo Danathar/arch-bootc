@@ -349,7 +349,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # decision is an allow.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c"
+CORPUS_SHA256="1606edded138391b563329d8e7680e9272b0651a3228c4bc3dbd2471edeca361"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
@@ -414,7 +414,8 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
   shared_bad_rows="$(jq -r '
     .rows[]
     | select(
-        ((keys - ["wraps"]) != ["class", "command", "id", "requires", "verdict", "why"])
+        ((keys - ["wraps", "cwd"]) != ["class", "command", "id", "requires", "verdict", "why"])
+        or (has("cwd") and .cwd != "outside")
         or ((.verdict == "refuse" or .verdict == "allow") | not)
         or ((.requires | length) == 0)
         or any(.requires[]; . != (. | gsub("^\\s+|\\s+$"; "")))
@@ -482,6 +483,7 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
   # but it fails the allow-diff-range row, whose verdict assumes the history
   # an agent's working clone has.
   shared_project="$(mktemp -d)"
+  shared_outside="$(mktemp -d)"
   cp -R "${REPO_ROOT}/.claude" "${shared_project}/.claude"
   (
     cd "${shared_project}" || exit 1
@@ -498,6 +500,8 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
     shared_id="$(jq -r '.id' <<<"${shared_row}")"
     shared_verdict="$(jq -r '.verdict' <<<"${shared_row}")"
     shared_row_command="$(jq -r '.command' <<<"${shared_row}")"
+    shared_cwd="${shared_project}"
+    [[ "$(jq -r '.cwd // empty' <<<"${shared_row}")" == outside ]] && shared_cwd="${shared_outside}"
     shared_reachable=1
     while IFS= read -r shared_prefix; do
       corpus_covered "${shared_prefix}" "${shared_prefixes}" || shared_reachable=0
@@ -507,7 +511,7 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
     [[ "${shared_verdict}" == refuse ]] && shared_refuse_classes+=("$(jq -r '.class' <<<"${shared_row}")")
 
     shared_err_file="$(mktemp)"
-    shared_stdout="$(jq -cn --arg c "${shared_row_command}" '{tool_name: "Bash", tool_input: {command: $c}}' |
+    shared_stdout="$(cd "${shared_cwd}" && jq -cn --arg c "${shared_row_command}" --arg cwd "${shared_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd}' |
       CLAUDE_PROJECT_DIR="${shared_project}" bash -c "${shared_hook}" 2>"${shared_err_file}")"
     shared_status=$?
     shared_stderr="$(cat "${shared_err_file}")"
@@ -532,6 +536,7 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
     fi
   done < <(jq -c '.rows[]' "${CORPUS}")
   rm -rf "${shared_project}"
+  rmdir "${shared_outside}"
 
   # Every listed id must have been run above, or it sits on the list checking
   # nothing (a row the corpus renamed or dropped, or one the allow list stopped

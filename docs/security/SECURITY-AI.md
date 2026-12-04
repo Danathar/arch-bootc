@@ -450,6 +450,15 @@ must be described as such.
   runs; only a `git status`, `diff`, `log` or `show` is exempt. `unshare
   --root=DIR` (or `--r=DIR`) moves the program as `--wd` does. The shared
   corpus carries these as its directory-change rows.
+  The hook also refuses commands when the session's reported working directory
+  is not the project root: a directory change from an earlier call otherwise
+  leaves relative paths checked against the wrong location. `systemd-run`
+  starts its program in a different working directory by default, so a gated
+  command behind it is refused too.
+
+  A double-quoted command substitution is checked again without double quotes
+  as well as in its original form. This conservative second reading can refuse
+  some harmless quoted text, but catches commands executed inside the quotes.
 
   *Operands the command string does not hold.* `xargs` appends the words it
   reads from standard input, or from the file its `-a` option names, to the
