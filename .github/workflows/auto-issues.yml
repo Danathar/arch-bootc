@@ -28,14 +28,19 @@ concurrency:
 #
 # Per watched workflow, read the newest *completed* scheduled run on main:
 #
-#   failure, timed_out, startup_failure
-#               -- open an issue, or comment on the one already open
+#   failure, timed_out, startup_failure, cancelled
+#               -- open an issue, or comment on the one already open. A run
+#                  stopped at a job's time limit ends `cancelled`, the same as
+#                  one stopped by hand, so both are reported
 #   success     -- close the open issue, if any, with a comment
-#   cancelled, skipped, anything else
-#               -- leave everything alone; a cancelled run says nothing
+#   skipped, anything else
+#               -- leave everything alone
 #   older than the workflow's longest gap between runs plus a day
 #   (48 hours for the daily ones, 33 days for the monthly audit)
 #               -- the schedule stopped running; treated like a failure
+#
+# Only scheduled runs are read, so a push or pull request run cancelled because
+# a newer one replaced it is never reported.
 #
 # One open issue per workflow at most. It is found by a marker comment in its
 # body and by its author, so a person's issue quoting the marker is never
@@ -129,7 +134,7 @@ jobs:
                 state="stale"
               else
                 case "${conclusion}" in
-                  failure | timed_out | startup_failure) state="failed" ;;
+                  failure | timed_out | startup_failure | cancelled) state="failed" ;;
                   success) state="passed" ;;
                   *) state="ignored" ;;
                 esac
@@ -140,7 +145,7 @@ jobs:
             case "${state}" in
               never | ignored)
                 # No scheduled run yet (a fork that just enabled Actions), or a
-                # cancelled or skipped one: neither says anything is wrong.
+                # skipped one: neither says anything is wrong.
                 continue
                 ;;
               passed)
@@ -154,6 +159,9 @@ jobs:
               failed)
                 title="Scheduled run of ${what} failed on main"
                 line="The newest scheduled run of ${what} on \`main\` ended with \`${conclusion}\`."
+                if [[ "${conclusion}" == "cancelled" ]]; then
+                  line+=" GitHub gives that to a run stopped at a job's time limit, and to one stopped by hand."
+                fi
                 ;;
               stale)
                 title="Scheduled run of ${what} has stopped running on main"
@@ -177,7 +185,7 @@ jobs:
                 echo "${impact}"
               fi
               echo
-              echo "Open the run and read the failing job's log. This issue is closed automatically when a later scheduled run succeeds."
+              echo "Open the run and read the failing or cancelled job's log. This issue is closed automatically when a later scheduled run succeeds."
               echo
               echo "${run_marker}"
             } >"${body}"
