@@ -209,6 +209,7 @@ jobs:
               {
                 echo
                 echo "${marker}"
+                echo "<!-- hive:closes-on-next-run -->"
                 echo
                 echo "<sub>Opened by \`.github/workflows/auto-issues.yml\`. It reads run results and changes nothing else.</sub>"
               } >>"${body}"
