@@ -1057,4 +1057,5 @@ to differ from the published one in this one respect.
 
 `bootc`, the base images, the GitHub Actions and the cosign/chunkah/zizmor versions are all
 pinned, and Renovate keeps them current — opening a PR per update and merging it once the
-build passes. The hive can merge most of those PRs earlier, before the build has finished. See [Renovate](renovate.md) for how that works and how to control it.
+build passes. The hive can merge most of those PRs earlier, before the build has finished.
+See [Renovate](renovate.md) for how that works and how to control it.

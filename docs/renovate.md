@@ -186,16 +186,16 @@ Renovate's own automerge stays as the fallback. The major `bootc-dev/bootc` rule
 `"labels": []`, because a later rule's `labels` replaces the earlier value, so that PR gets no
 label and the hive leaves it alone.
 
-The required checks are not the build. The ruleset on `main` requires only
-`Shell tests and coverage`, which does not build the image. So on the hive route **the image
-builds may still be running, and may later fail, after the update is already on `main`**. This
-is what happens in practice: #749, #757 and #762 merged within two minutes of that check
-passing, 14 to 21 minutes before their builds finished. All three builds passed. Each flavor
-builds and publishes on its own (`fail-fast: false`): if one flavor's build fails on `main`,
-nothing new reaches `latest` for that flavor, so hosts that follow it stay on the previous image
-until the update is fixed or reverted. A failure after the push step, such as in signing, can
-still leave an unsigned dated tag in GHCR. Flavors whose builds pass still publish the update. That is the
-accepted cost of the faster merge (#744, #769).
+The required checks are not the build. The ruleset on `main` requires only `Shell tests and
+coverage`, which does not build the image. So on the hive route **the image builds may still be
+running, and may later fail, after the update is already on `main`**. This is what happens in
+practice: #749, #757 and #762 merged within two minutes of that check passing, 14 to 21 minutes
+before their builds finished. All three builds passed. Each flavor builds and publishes on its
+own (`fail-fast: false`): if one flavor's build fails on `main`, nothing new reaches `latest`
+for that flavor, so hosts that follow it stay on the previous image until the update is fixed or
+reverted. A failure after the push step, such as in signing, can still leave an unsigned dated
+tag in GHCR. Flavors whose builds pass still publish the update. That is the accepted cost of
+the faster merge (#744, #769).
 
 For Renovate's own merge, the gate is the PR build, and it is worth knowing precisely what that
 proves and what it does not:
@@ -296,16 +296,15 @@ ShellCheck, has no such line, so a subsection for it fails that check. Do not ad
 reason, the held version and the date in the `description` of its `packageRules` hold entry, or,
 if it has no entry, in a comment on the red PR.
 
-The hive route is the exception. It can merge a `hive-review` PR before its build has
-finished (see [What merges automatically](#what-merges-automatically)), so an update whose
-build then fails is already on `main`, not held. Revert it. Renovate may then raise the same
-update again, and the general rule would label that PR `hive-review`, so the hive could merge it
-before its build goes red. So in the revert PR, also add a `packageRules` entry for that package,
-placed after the automerge rule, with `matchPackageNames` and `"labels": []` and nothing else
-but an optional `description`; `tests/check-invariants.sh` rejects any other rule naming a
-package no custom manager produces, such as the base image or an action. Leave the new
-Renovate PR open if it goes red, write the hold up (where is described above), and remove the entry
-when the hold clears.
+The hive route is the exception. It can merge a `hive-review` PR before its build has finished
+(see [What merges automatically](#what-merges-automatically)), so an update whose build then
+fails is already on `main`, not held. Revert it. Renovate may then raise the same update again,
+and the general rule would label that PR `hive-review`, so the hive could merge it before its
+build goes red. So in the revert PR, also add a `packageRules` entry for that package, placed
+after the automerge rule, with `matchPackageNames` and `"labels": []` and nothing else but an
+optional `description`; `tests/check-invariants.sh` rejects any other rule naming a package no
+custom manager produces, such as the base image or an action. Leave the new Renovate PR open if
+it goes red, write the hold up as described above, and remove the entry when the hold clears.
 
 Nothing is held right now. The last hold was bootc, at v1.16.10 from 2026-09-03 to
 2026-09-26: v1.16.11 started linking libselinux, which Arch does not ship. It cleared when the
