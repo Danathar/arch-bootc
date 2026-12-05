@@ -233,8 +233,12 @@ must be described as such.
   the hook refuses it: comments, parameter expansions and escaped backticks can
   otherwise conceal the real end of the substitution. This also refuses a
   harmless substitution alongside a separate protected command; run them as
-  separate calls. A quoted substitution stays allowed only when the string names
-  no protected program and holds no other expansion, quoting escape or backtick.
+  separate calls. The settings-environment checks cannot see a hidden command
+  either, so the string is also refused when it names `HOME`, `PATH`,
+  `XDG_CONFIG_HOME` or a `GIT_CONFIG*` variable, or has `env` or `exec` with an
+  option anywhere after it. A quoted substitution stays allowed only when the
+  string has none of these, names no protected program and holds no other
+  expansion, quoting escape or backtick.
   A brace expansion (`g{i..i}t`, `g{i,x}t`) counts, and so does a bracket glob
   touching a name character or another glob (`g[!x]t`); brackets standing alone,
   as in `"[$(date)]"`, do not. The one substitution allowed may be written

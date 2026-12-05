@@ -157,6 +157,28 @@ t log --output=x -1)"; echo \'"'"''; do
     assert_hook_refuses_naming "quoted substitution rejects hidden command names" \
       "${quoted_command}" 'double-quoted substitution'
   done
+  # The same hiding place must not carry a change to the settings environment,
+  # which outlives the call. Each string wraps one change in the comment trick.
+  # shellcheck disable=SC2016
+  hidden_open='echo "$(true # )
+ echo '"'"'"'"'"')"; '
+  hidden_close='; echo "'"'"'" #"'
+  for settings_change in \
+    'unset GIT_CONFIG_COUNT' \
+    'export GIT_CONFIG_COUNT=0' \
+    'unset GIT_CONF""IG_COUNT' \
+    'HOME=planted' \
+    'PATH+=:planted' \
+    'XDG_CONFIG_HOME=planted' \
+    'printf -vHOME planted' \
+    'read -raGIT_CONFIG_COUNT < f' \
+    'env -i ls' \
+    'env >f -i ls' \
+    '/usr/bin/env --ignore-environment ls' \
+    'exec -c ls'; do
+    assert_hook_refuses_naming "quoted substitution cannot hide a settings change: ${settings_change}" \
+      "${hidden_open}${settings_change}${hidden_close}" 'double-quoted substitution'
+  done
   # shellcheck disable=SC2016
   assert_hook_refuses_naming "a separate protected command also triggers the conservative refusal" \
     'echo "$(date)"; git log -1' 'double-quoted substitution'
@@ -189,7 +211,9 @@ t log --output=x -1)"; echo \'"'"''; do
     'echo "$(date)"' \
     'echo "`date`"' \
     'echo "[$(date)]"' \
-    'echo "[`date`] {done}"'; do
+    'echo "[`date`] {done}"' \
+    'echo "$(date) MANPATH HOMEBREW .env -n"' \
+    'echo "$(date)"; env'; do
     assert_hook_permits "a quoted substitution without a protected command remains allowed: ${quoted_command}" \
       "${quoted_command}"
   done
