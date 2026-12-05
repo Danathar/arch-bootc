@@ -666,7 +666,16 @@ add_heredoc_substitutions() {
           break
         fi
       done
-      into+=("${body:k+1:j-k-1}")
+      # For the main reader a backtick nothing closes is the closing one of
+      # a pair: bash runs nothing there, and the rest of the string, read
+      # alone, would start at the outer closing quote and read later quoted
+      # text as commands. It records an empty body, so `quoted_at` stays
+      # beside its entry.
+      if [[ -n "${2-}" ]] && ((j >= n)); then
+        into+=('')
+      else
+        into+=("${body:k+1:j-k-1}")
+      fi
       [[ -n "${2-}" ]] && break
       k=$((j + 1))
     elif [[ "${body:k:2}" == '$(' ]]; then

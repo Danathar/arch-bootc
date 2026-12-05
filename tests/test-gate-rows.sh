@@ -444,6 +444,8 @@ if ((settings_readable)); then
     'cd tests && echo "$(git log -1)"' \
     'echo "$(git log -1)" '\''$(git log --output=x -1)'\''' \
     'echo "`date`" "`git log -1`"' \
+    'echo "built `date`"; git commit -m "docs: explain why git log --output=x is refused"' \
+    'echo "`date`"; echo "never run git diff /dev/null .env"' \
     'echo "`git log -1`" '\''`git log --output=x -1`'\''' \
     'echo "price: \$(git log --output=x -1)"' \
     $'gh pr create --title t --body "$(cat <<\'EOF\'\nit\'s done, see `notes` (here)\nEOF\n)"'; do

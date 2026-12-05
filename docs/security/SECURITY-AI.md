@@ -476,7 +476,9 @@ must be described as such.
   text. Every backtick inside double quotes starts a body, the closing one
   too, so a backtick that is text inside a quoted `$(...)`
   (`` "$(grep -c '`' f)" ``) cannot pair with the next real one and hide its
-  body. The end of a body is found without reading a here-document in it, so
+  body. A backtick with no later one to close it starts an empty body, so the
+  closing backtick of `` echo "`date`" `` does not turn quoted text after it
+  into commands. The end of a body is found without reading a here-document in it, so
   a body that holds one and an apostrophe runs to the end of the string; when
   that text names git, the reading refuses it. The array form `x=("$(git log
   -1)")` is refused for another reason: the `(` of the assignment reads as a
