@@ -235,6 +235,10 @@ must be described as such.
   harmless substitution alongside a separate protected command; run them as
   separate calls. A quoted substitution stays allowed only when the string names
   no protected program and holds no other expansion, quoting escape or backtick.
+  A brace expansion (`g{i..i}t`, `g{i,x}t`) counts, and so does a bracket glob
+  touching a name character or another glob (`g[!x]t`); brackets standing alone,
+  as in `"[$(date)]"`, do not. The one substitution allowed may be written
+  `$(date)` or in backticks.
 
   Knowing where a command ends also means knowing which text Bash does not
   run as commands. A `#` that begins a word starts a comment, which Bash drops

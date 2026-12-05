@@ -160,8 +160,39 @@ t log --output=x -1)"; echo \'"'"''; do
   # shellcheck disable=SC2016
   assert_hook_refuses_naming "a separate protected command also triggers the conservative refusal" \
     'echo "$(date)"; git log -1' 'double-quoted substitution'
+  # Names bash builds with no `$`, backtick or backslash: brace expansion, and
+  # a bracket glob the name check splits apart. One row for each side a glob
+  # can touch its brackets on.
   # shellcheck disable=SC2016
-  assert_hook_permits "a quoted substitution without a protected command remains allowed" 'echo "$(date)"'
+  for quoted_command in \
+    'echo "$(g{i..i}t log --output=x -1)"' \
+    'echo "$(g{i,x}t log --output=x -1)"' \
+    'echo "$(true # )
+ echo '"'"'"'"'"')"; {g..g}it log --output=x -1; echo "'"'"'" #"' \
+    'echo "$(/usr/bin/gi[!x] log --output=x -1)"' \
+    'echo "$(/usr/bin/[!x]it log --output=x -1)"' \
+    'echo "$(/usr/bin/[!x][!x][!x] log --output=x -1)"' \
+    'echo "$(/usr/bin/g'"'"''"'"'[[:lower:]]'"'"''"'"'t log --output=x -1)"'; do
+    assert_hook_refuses_naming "quoted substitution rejects names built by braces or globs" \
+      "${quoted_command}" 'double-quoted substitution'
+  done
+  # A second substitution is another expansion, in either spelling.
+  # shellcheck disable=SC2016
+  for quoted_command in \
+    'echo "`true`" "`true`"' \
+    'echo "$(true)" "`true`"'; do
+    assert_hook_refuses_naming "a second substitution is refused beside a quoted one" \
+      "${quoted_command}" 'double-quoted substitution'
+  done
+  # shellcheck disable=SC2016
+  for quoted_command in \
+    'echo "$(date)"' \
+    'echo "`date`"' \
+    'echo "[$(date)]"' \
+    'echo "[`date`] {done}"'; do
+    assert_hook_permits "a quoted substitution without a protected command remains allowed: ${quoted_command}" \
+      "${quoted_command}"
+  done
 
   # The settings pass at the end of the hook: the spellings the shared corpus
   # has no row for. Dropping any one of the branches they reach leaves every

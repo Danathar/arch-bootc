@@ -3457,10 +3457,24 @@ check_settings_env_segment "${segment_words[@]}"
 # can contain `)`, and backticks unescape their bodies. Refuse if a protected
 # program occurs anywhere, or another expansion or escape could build its name.
 # A harmless separate command can also be refused; split the calls instead.
+#
+# `quoted_rest` is the string without one substitution's own delimiters: its
+# `$(`, or, in a string with no `$(`, one pair of backticks. Besides `$`, a
+# backtick and a backslash, a brace expansion builds a name (`g{i..i}t`,
+# `g{i,x}t`), and so does a bracket glob (`g[!x]t`, which the name check
+# splits at the `!`). A glob is read as one when a name character or another
+# glob touches its brackets, with quote marks removed; `[$(date)]` standing
+# alone matches a single character and spells no protected program.
 quoted_rest="${command_string/\$(/}"
+[[ "${quoted_rest}" != "${command_string}" ]] ||
+  { quoted_rest="${command_string/\`/}" && quoted_rest="${quoted_rest/\`/}"; }
+unmarked_rest="${quoted_rest//[\"\']/}"
 if ((quoted_substitution)) && { mentions_gated_command "${command_string}" ||
-  [[ "${quoted_rest}" == *[\$\`\\]* ]]; }; then
-  refuse 'blocked: a double-quoted substitution cannot be checked reliably in a string that also names a protected program or holds another $, backtick or backslash. Run the pieces as separate calls, or remove the extra expansion or escape.'
+  [[ "${quoted_rest}" == *[\$\`\\]* ]] ||
+  [[ "${quoted_rest}" == *'{'*,*'}'* || "${quoted_rest}" == *'{'*..*'}'* ]] ||
+  [[ "${unmarked_rest}" == *[A-Za-z0-9_?*]'['*']'* ]] ||
+  [[ "${unmarked_rest}" == *'['*']'[A-Za-z0-9_?*[]* ]]; }; then
+  refuse 'blocked: a double-quoted substitution cannot be checked reliably in a string that also names a protected program or holds another $, backtick, backslash, brace expansion or bracket glob. Run the pieces as separate calls, or remove the extra expansion or escape.'
 fi
 
 exit 0
