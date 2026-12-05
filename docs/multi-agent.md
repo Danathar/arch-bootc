@@ -167,9 +167,10 @@ cannot approve their own pull request. Changes to boot, the security model,
 provenance or published artifacts (T3 in [risk tiers](risk-tiers.md)) never
 merge on a green check alone.
 
-Renovate is separate. Most of its updates merge on their own once the build is
-green, and `renovate.json` turns that off for a major `bootc-dev/bootc` bump.
-See [Renovate](renovate.md).
+Renovate is separate. Most of its updates merge on their own, through Renovate
+once the build is green or through the hive once the required check passes,
+which can be before the build has finished. `renovate.json` turns that off for
+a major `bootc-dev/bootc` bump. See [Renovate](renovate.md).
 
 ## What every agent shares
 

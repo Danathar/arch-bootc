@@ -192,8 +192,9 @@ builds may still be running, and may later fail, after the update is already on 
 is what happens in practice: #749, #757 and #762 merged within two minutes of that check
 passing, 14 to 21 minutes before their builds finished. All three builds passed. Each flavor
 builds and publishes on its own (`fail-fast: false`): if one flavor's build fails on `main`,
-nothing is pushed or signed for that flavor, and its published image stays where it was until
-the update is fixed or reverted. Flavors whose builds pass still publish the update. That is the
+nothing new reaches `latest` for that flavor, so hosts that follow it stay on the previous image
+until the update is fixed or reverted. A failure after the push step, such as in signing, can
+still leave an unsigned dated tag in GHCR. Flavors whose builds pass still publish the update. That is the
 accepted cost of the faster merge (#744, #769).
 
 For Renovate's own merge, the gate is the PR build, and it is worth knowing precisely what that
@@ -237,8 +238,10 @@ Renovate's own documentation warns about the extreme case of this:
 > automerge PRs with failing tests!
 
 With `platformAutomerge: false`, Renovate performs the merge and checks branch status first,
-so a red or still-running build holds the PR. The cost is latency: merges land on Renovate's
-run cadence rather than the instant CI turns green.
+so a red or still-running build holds the PR against Renovate's merge. The cost is latency:
+Renovate's merges land on its run cadence rather than the instant CI turns green. None of this
+holds back the hive, which can merge a `hive-review` PR while its builds are still running (see
+[What merges automatically](#what-merges-automatically)).
 
 The repo setting `allow_auto_merge` is also **off**, which blocks the same path independently.
 Both guards must stay in place, or be replaced together — see below.
@@ -279,8 +282,12 @@ goes green.
 
 The hive route is the exception. It can merge a `hive-review` PR before its build has
 finished (see [What merges automatically](#what-merges-automatically)), so an update whose
-build then fails is already on `main`, not held. Revert it, and if the next Renovate PR for it
-goes red, leave that one open and write the hold up here.
+build then fails is already on `main`, not held. Revert it. Renovate may then raise the same
+update again, and the general rule would label that PR `hive-review`, so the hive could merge it
+before its build goes red. So in the revert PR, also add a `packageRules` entry for that package,
+placed after the automerge rule, with `matchPackageNames` and `"labels": []`. Leave the new
+Renovate PR open if it goes red, write the hold up here, and remove the entry when the hold
+clears.
 
 The cost is that a red PR sitting open is meaningless unless the reason is written down. So
 write it here.

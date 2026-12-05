@@ -72,8 +72,9 @@ gh pr list --state merged --limit 1000 --json createdAt,mergedAt \
         {count: length, median: .[length/2|floor], p90: .[length*0.9|floor]}'
 ```
 
-Bot PRs automerge on a green build, so their time-to-merge is really a measure
-of CI duration. Filter them out to measure review latency instead:
+Bot PRs automerge on green checks (a green build for Renovate's own merge, only
+the required check for the hive's), so their time-to-merge mostly measures CI
+duration and merge cadence. Filter them out to measure review latency instead:
 
 ```bash
 gh pr list --state merged --limit 1000 --json createdAt,mergedAt,author \

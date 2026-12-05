@@ -287,7 +287,7 @@ boots only what is already published.
 | `docs-tests.yml` | Runs the build workflow's shell tests on any change touching `**/*.md` or `docs/**`; for T0 it is the only check |
 | zizmor | Runs only when `.github/workflows/**` changes |
 | Ruleset on `main` | Every tier merges through a pull request that passed `Shell tests and coverage` |
-| Renovate automerge | On for digest/pin/pinDigest/patch/minor/major updates once the build is green |
+| Renovate automerge | On for digest/pin/pinDigest/patch/minor/major updates, by Renovate once the build is green or by the hive once the required check passes, possibly before the build finishes |
 | Renovate carve-out | **Major `bootc-dev/bootc` bumps never automerge** — they are T3, and a green build does not boot-test the image |
 
 The ruleset and the Renovate carve-out are this table's two real enforcement

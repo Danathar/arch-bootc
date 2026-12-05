@@ -820,7 +820,8 @@ makes its contents unpinnable — and it is why `PACMAN_CACHE_BUST` exists. See
 packages come from: adding a third-party pacman repository or signing key is a
 change to the trust model and is out of scope for it.
 
-Renovate automerges most updates once the build is green. That is an accepted
+Renovate automerges most updates once the build is green, and the hive can merge
+them before the build has finished. That is an accepted
 risk with one carve-out: **major `bootc-dev/bootc` bumps never automerge**,
 because a green build does not boot-test the image. Do not broaden the automerge
 scope or remove a carve-out.

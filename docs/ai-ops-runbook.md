@@ -275,7 +275,8 @@ gaps is a blind spot, not a pass.
 
 ## Renovate automerge went wrong
 
-Renovate merges most updates itself once the build is green, and a bad one
+Renovate merges most updates itself once the build is green, and the hive can
+merge one before its build has finished. A bad one
 surfaces as a red build on `main` or on the next `bootc upgrade`
 ([renovate.md](renovate.md#what-merges-automatically)).
 

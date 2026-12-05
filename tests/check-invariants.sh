@@ -2214,14 +2214,16 @@ if ((renovate_readable)); then
       fail "the automerge rule description says the hive can merge before the image builds finish" \
         "the general automerge rule's description in ${RENOVATE} must say the builds 'may still be running' at a hive merge, and must not claim a broken bump never reaches main"
     fi
-    renovate_merge_section="$(awk '/^## What merges automatically/ { grab = 1; next } /^## / { grab = 0 } grab' docs/renovate.md)"
+    renovate_merge_section="$(awk '/^## What merges automatically/ { grab = 1; next } /^## / { grab = 0 } grab' docs/renovate.md |
+      tr '\n' ' ' | tr -s ' ')"
     if grep -Eq 'may still be running' <<<"${renovate_merge_section}"; then
       pass "docs/renovate.md says the hive can merge before the image builds finish"
     else
       fail "docs/renovate.md says the hive can merge before the image builds finish" \
         "'What merges automatically' must say the image builds 'may still be running' after a hive merge"
     fi
-    renovate_held_section="$(awk '/^## Known blocked updates/ { grab = 1; next } /^## / { grab = 0 } grab' docs/renovate.md)"
+    renovate_held_section="$(awk '/^## Known blocked updates/ { grab = 1; next } /^## / { grab = 0 } grab' docs/renovate.md |
+      tr '\n' ' ' | tr -s ' ')"
     if grep -Eq 'A red PR never automerges' <<<"${renovate_held_section}" ||
       ! grep -Eq 'hive route' <<<"${renovate_held_section}"; then
       fail "docs/renovate.md does not promise a red update is always held" \

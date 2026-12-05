@@ -107,6 +107,7 @@ This is where reviews most often need to push back.
 "Ready for PR" is not "ready to merge," and neither is unanimous review plus
 green CI. A merge is a separate, explicit decision by the repository owner.
 
-Renovate automerges most dependency updates once the build is green, with
+Renovate automerges most dependency updates once the build is green, and the hive
+can merge them before the build has finished, with
 deliberate carve-outs (notably major `bootc` bumps). Do not broaden that scope
 or remove a carve-out as part of an unrelated review.

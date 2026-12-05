@@ -275,7 +275,8 @@ for this repository's published images. A signature proves the image came
 from this pipeline; it says nothing about whether the contents are correct.
 
 **Renovate.** Keeps `bootc`, the base image digest, the pinned actions, and the
-cosign/chunkah/zizmor versions current, automerging once the PR build is green.
+cosign/chunkah/zizmor versions current, automerging once the PR build is green;
+the hive can merge those updates before the build has finished.
 The carve-outs matter: major `bootc-dev/bootc` bumps never automerge, because a
 green build does not boot-test the image and a breaking change to bootc's
 on-disk format or upgrade behavior would otherwise merge unattended. See
