@@ -470,7 +470,13 @@ must be described as such.
   comment, a here-document or `${x:-(}` in it). So the string is read once
   more with the first such body taken out: `echo "$(echo '"') $(git log
   --output=x -1)"` is refused by that reading, and a command after the
-  substitution is still read by the main one.
+  substitution is still read by the main one. No marker inside the quotes is
+  skipped, not even one inside a body already taken: skipping to an end found
+  too late (`echo "$(echo ${x:-(}) # $(git diff /dev/null .env)"`) lost the
+  second substitution, and the oversized body's own reading hid it behind its
+  `#`. The cost is that a `$(` or backtick in literal text inside a quoted
+  body is read as a command too, so `echo "$(echo '$(git log
+  --output=x -1)')"` is refused.
 
   *Operands the command string does not hold.* `xargs` appends the words it
   reads from standard input, or from the file its `-a` option names, to the

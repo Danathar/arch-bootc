@@ -245,13 +245,35 @@ if ((settings_readable)); then
     assert_hook_permits "a quote mark in a harmless quoted substitution is allowed: ${quoted_command}" \
       "${quoted_command}"
   done
-  # A substitution marker inside the body already taken (here in single quotes
-  # within it) is part of that body, not the start of another reading.
+  # The end found for a quoted body can lie past its real `)` (a `(` in
+  # `${x:-(}`, after a `#`, or in a backtick), so no marker after a body's
+  # start is skipped: skipping to that end lost the next substitution, and the
+  # oversized body's own reading hid it behind a `#`.
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
+  for quoted_command in \
+    'echo "$(echo ${x:-(}) # $(git diff /dev/null .env)"' \
+    'echo "$(echo ${x:-(}) # `git diff /dev/null .env`"' \
+    'echo "$(echo ${x:-(}) $(git log --output=x -1)"' \
+    $'echo "$(true #(\n) # $(git diff /dev/null .env)"' \
+    'echo "$(echo `echo (`) # $(git log --output=x -1)"'; do
+    assert_hook_refuses_naming "a later quoted substitution is read past a body whose end was found too late: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # The cost: a marker inside a body already taken (here in single quotes
+  # within it) is read as one more substitution, so literal text naming a
+  # refused command is refused. Literal text naming a harmless one is not.
   # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
   for quoted_command in \
     'echo "$(echo '\''$(git log --output=x -1)'\'')"' \
     'echo "$(echo '\''`git log --output=x -1`'\'')"'; do
-    assert_hook_permits "text inside a quoted substitution's body is not read twice: ${quoted_command}" \
+    assert_hook_refuses_naming "a marker inside a quoted substitution's body is read again: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
+  for quoted_command in \
+    'echo "$(echo '\''$(date)'\'')"' \
+    'echo "$(echo $(date)) ok"'; do
+    assert_hook_permits "a harmless marker inside a quoted substitution's body is allowed: ${quoted_command}" \
       "${quoted_command}"
   done
   # The list of bodies starts empty, whatever the environment holds.

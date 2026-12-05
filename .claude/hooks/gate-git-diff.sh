@@ -796,9 +796,13 @@ for ((i = 0; i < ${#command_string}; i++)); do
   fi
   if [[ -n "${raw_quote}" ]]; then
     # A substitution inside double quotes runs. Take its body from here,
-    # where comments and here-documents are already accounted for.
+    # where comments and here-documents are already accounted for. Every
+    # marker is taken, also one inside a body already taken: the end found
+    # for a body can lie past its real `)` (a `(` in `${x:-(}` or after a
+    # `#`), and skipping to that end lost the next substitution, which the
+    # body's own reading then hid behind its `#`.
     # shellcheck disable=SC2016 # the literal `$(` is the text matched
-    if [[ "${raw_quote}" == '"' ]] && ((i >= quoted_subst_end)) &&
+    if [[ "${raw_quote}" == '"' ]] &&
       [[ "${ch}" == '`' || "${ch}${next}" == '$(' ]]; then
       add_heredoc_substitutions "${command_string:i}" 1
       quoted_substs+=("${heredoc_rereads[-1]}")
