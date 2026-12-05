@@ -130,6 +130,25 @@ if ((settings_readable)); then
     fi
   }
 
+  # The strings are inspected, not executed: comments, parameter expansions
+  # and backtick escapes can conceal a protected command in quoted text.
+  # shellcheck disable=SC2016
+  for quoted_command in \
+    'echo "$(echo ${x:-)} '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
+    'echo "$(true # )
+ echo '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
+    'echo "`echo \"it'"'"'s\"; git log --output=x -1`"' \
+    'echo "`echo \`git log --output=x -1\``"' \
+    'x="`echo \"'"'"'\"; git diff /dev/null .env`"'; do
+    assert_hook_refuses_naming "quoted substitution cannot hide a protected command" \
+      "${quoted_command}" 'double-quoted substitution'
+  done
+  # shellcheck disable=SC2016
+  assert_hook_refuses_naming "a separate protected command also triggers the conservative refusal" \
+    'echo "$(date)"; git log -1' 'double-quoted substitution'
+  # shellcheck disable=SC2016
+  assert_hook_permits "a quoted substitution without a protected command remains allowed" 'echo "$(date)"'
+
   # The settings pass at the end of the hook: the spellings the shared corpus
   # has no row for. Dropping any one of the branches they reach leaves every
   # corpus row passing.

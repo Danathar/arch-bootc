@@ -228,6 +228,13 @@ must be described as such.
   belonging to some later non-git command in the same string, and the
   alternative is a bypass spelled with one pipe.
 
+  A substitution inside double quotes is not parsed as an independent shell
+  command by this reader. If the same command string names a protected program,
+  the hook refuses it: comments, parameter expansions and escaped backticks can
+  otherwise conceal the real end of the substitution. This also refuses a
+  harmless substitution alongside a separate protected command; run them as
+  separate calls. A quoted substitution with no protected program stays allowed.
+
   Knowing where a command ends also means knowing which text Bash does not
   run as commands. A `#` that begins a word starts a comment, which Bash drops
   through the end of the line; the hook drops it the same way and reads the
