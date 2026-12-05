@@ -767,7 +767,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
   if [[ -n "${raw_quote}" ]]; then
     # Inner quotes and comments can hide the true end of a substitution.
     opener_next="${next}"
-    if [[ "${ch}" == '$' && "${next}" == $'\\' ]]; then
+    if [[ "${ch}${next}" == \$\\ ]]; then
       opener_next="${command_string:i+1}"
       while [[ "${opener_next}" == $'\\\n'* ]]; do opener_next="${opener_next:2}"; done
     fi
@@ -3459,9 +3459,8 @@ check_settings_env_segment "${segment_words[@]}"
 # A harmless separate command can also be refused; split the calls instead.
 quoted_rest="${command_string/\$(/}"
 if ((quoted_substitution)) && { mentions_gated_command "${command_string}" ||
-  mentions_gated_command "${command_string//$'\\\n'/}" ||
   [[ "${quoted_rest}" == *[\$\`\\]* ]]; }; then
-  refuse 'blocked: a double-quoted substitution in this command string cannot be checked reliably. Run the substitution and other commands separately.'
+  refuse 'blocked: a double-quoted substitution cannot be checked reliably in a string that also names a protected program or holds another $, backtick or backslash. Run the pieces as separate calls, or remove the extra expansion or escape.'
 fi
 
 exit 0

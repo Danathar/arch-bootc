@@ -33,6 +33,3 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # reset_command runs right after these declarations and sets cmd_env_chdir=0
 # itself, so the first command starts from 0 either way.
 .claude/hooks/gate-git-diff.sh	delete	cmd_env_chdir=0 # an env -C / --chdir option before the name moves the command
-# With $ and no backslash, the assignment retains the same next character;
-# with any other character, the later comparison cannot match the $( opener.
-.claude/hooks/gate-git-diff.sh	&&	if [[ "${ch}" == '$' && "${next}" == $'\\' ]]; then
