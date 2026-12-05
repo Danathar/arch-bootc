@@ -469,8 +469,17 @@ must be described as such.
   outer double quotes, since the end found for the body can be wrong (a
   comment, a here-document or `${x:-(}` in it). So the string is read once
   more with the first such body taken out: `echo "$(echo '"') $(git log
-  --output=x -1)"` is refused by that reading, and a command after the
-  substitution is still read by the main one. No marker inside the quotes is
+  --output=x -1)"` is refused by that reading. Neither reading covers a body
+  that holds a quote mark and whose end is found too late: the main reading
+  loses a later command behind the mark, and the string with the body taken
+  out is cut at the late end and loses it too, so `echo "$(echo '"' ${x:-(})";
+  git diff /dev/null .env; echo ")"` printed `.env`. A quoted body holding a
+  quote mark together with a comment `#`, a `${`, a `<<` or a backtick is
+  therefore refused outright; `git commit -F FILE` takes a message from a
+  file instead of `-m "$(cat <<'EOF' ...)"`. A backtick body inside double
+  quotes is also read with the backslash dropped from `\"`, `` \` ``, `\$`
+  and `\\`, as bash runs it, so `` echo "`echo \"it's\"; git log
+  --output=x -1`" `` is refused. No marker inside the quotes is
   skipped, not even one inside a body already taken: skipping to an end found
   too late (`echo "$(echo ${x:-(}) # $(git diff /dev/null .env)"`) lost the
   second substitution, and the oversized body's own reading hid it behind its

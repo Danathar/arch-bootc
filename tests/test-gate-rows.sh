@@ -252,10 +252,38 @@ if ((settings_readable)); then
   # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
   for quoted_command in \
     'echo "$(echo '\''"'\'')"' \
-    $'x="$(cat <<\'EOF\'\nit\'s done\nEOF\n)"' \
-    'echo "$(echo '\''"'\'')" "$(git log -1)"'; do
+    'echo "$(echo '\''"'\'')" "$(git log -1)"' \
+    "echo \"\$(git log -1 --format='%h#%s')\"" \
+    'echo "$(echo ${HOME})"' \
+    'echo "`echo \"hi\"`"' \
+    'echo "`echo \`date\``"'; do
     assert_hook_permits "a quote mark in a harmless quoted substitution is allowed: ${quoted_command}" \
       "${quoted_command}"
+  done
+  # A quoted `$(...)` body whose end can be found too late -- it holds a
+  # comment, a `${...}`, a here-document or a backtick -- and that also holds
+  # a quote mark is refused: the mark hides a command after the real `)` from
+  # the walk, and the string read with the body taken out is cut at the late
+  # end and loses it too. Bash runs the `git` command in each of these.
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
+  for quoted_command in \
+    $'echo "$(echo \'"\' #(\n)"; git diff /dev/null .env; echo ")"' \
+    $'echo "$(echo \'"\' ${x:-(})"; git diff /dev/null .env; echo ")"' \
+    $'echo "$(echo \'"\' `echo (`)"; git log --output=x -1; echo ")"' \
+    $'echo "$(cat <<\'EOF\'\n\'"(\nEOF\n)"; git diff /dev/null .env; echo ")"' \
+    $'x="$(cat <<\'EOF\'\nit\'s done\nEOF\n)"'; do
+    assert_hook_refuses_naming "a quoted body with a quote mark and a late end is refused: ${quoted_command}" \
+      "${quoted_command}" 'quote mark and also a comment'
+  done
+  # Bash drops the backslash from \", \` and \$ in a backtick body inside
+  # double quotes before it runs it, so the body is also read that way.
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
+  for quoted_command in \
+    'echo "`echo \"it'\''s\"; git log --output=x -1`"' \
+    'echo "`echo \`git log --output=x -1\``"' \
+    'x="`echo \"'\''\"; git diff /dev/null .env`"'; do
+    assert_hook_refuses_naming "an escaped backtick body in double quotes is read as bash runs it: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
   done
   # The end found for a quoted body can lie past its real `)` (a `(` in
   # `${x:-(}`, after a `#`, or in a backtick), so no marker after a body's

@@ -351,6 +351,9 @@ TILDE_MSG='blocked: an unquoted leading ~ is $HOME to bash and a literal directo
 # shellcheck disable=SC2016 # the literal $(...) and backticks are what the reader has to see
 EXTGLOB_SUBST_MSG='blocked: a command substitution (`$(...)`, a backtick) or a process substitution (`<(...)`, `>(...)`) is written inside an extended glob (`@(...)`, `?(...)`, `*(...)`, `+(...)`, `!(...)`). Bash runs that command before it matches the pattern -- with `shopt -s extglob`, `echo x@(a|$(cat .env))` prints the file -- and this gate reads the whole pattern as one word, so it never checks the command inside. Run the command on its own line, outside the pattern, or quote the pattern in single quotes if it is meant literally.'
 
+# shellcheck disable=SC2016 # the backticks quote shell spellings for the reader
+QUOTED_SUBST_MSG='blocked: a command substitution inside double quotes holds a quote mark and also a comment (`#`), a `${...}`, a here-document (`<<`) or a backtick. This gate finds where such a body ends without reading those, so the end it finds can lie past the real `)`, and the quote mark then hides from it a command written after the substitution: `echo "$(echo '"'"'"'"'"' #(` and a newline, then `)"; git diff /dev/null .env` printed .env. Run the command in the substitution on its own line and keep its output in a variable or a file, or drop the quote mark or the comment, `${...}` or here-document from it. `git commit -F FILE` takes a message from a file.'
+
 # shellcheck disable=SC2016 # the literal $G and $(...) are what the reader has to see
 CMD_MSG='blocked: the name of a command in this string is not spelled literally -- it is built by an expansion (`$G diff ...`, `$(printf git) diff ...`, a backtick in command position), by a brace (`{,git} diff ...`), or by a glob (`g?t`, `/usr/bin/g[i]t`) -- so neither this gate nor the allow rule that matched the string'"'"'s literal prefix can tell which command bash will run, and `G=git; $G diff /dev/null ./cosign.key` runs the plain-file read this gate exists to refuse. Spell every command name literally, and drop a variable assignment that only exists to build one. After a wrapper such as command, env, exec, timeout or xargs the same holds for every word of that command, since the wrapper'"'"'s own options are not modelled here. A literal name after an assignment is not what this rule refuses -- the assignment has a refusal of its own -- and a literal path to git (`/usr/bin/git diff`) is read as git. env -S (--split-string) splits a quoted string into a command this gate never sees and is refused outright.'
 
@@ -693,6 +696,22 @@ add_heredoc_substitutions() {
   subst_length=${k}
 }
 
+# The body of a backtick substitution written inside double quotes, as bash
+# runs it: a backslash before ", `, $ or another backslash is dropped there,
+# and every other backslash is kept. Sets `unescaped_body`.
+unescape_backtick_body() {
+  local body="$1" k c bs=$'\\'
+  unescaped_body=''
+  for ((k = 0; k < ${#body}; k++)); do
+    c="${body:k:1}"
+    if [[ "${c}" == "${bs}" && "${body:k+1:1}" == [\"\`\$\\] ]]; then
+      k=$((k + 1))
+      c="${body:k:1}"
+    fi
+    unescaped_body+="${c}"
+  done
+}
+
 # Finds where the bodies of the here-documents opened on the line just read
 # end, with `i` at the newline that ends the line. Bash reads a body as text:
 # an apostrophe there opens no quote, and with an unquoted delimiter a `#`
@@ -808,12 +827,33 @@ for ((i = 0; i < ${#command_string}; i++)); do
       quoted_substs+=("${heredoc_rereads[-1]}")
       unset 'heredoc_rereads[-1]'
       quoted_subst_end=$((i + subst_length))
+      # The end is found without reading a comment, a `${...}`, a
+      # here-document or a backtick in the body, so with one of those it can
+      # lie past the real `)`. A quote mark in the body then hides a command
+      # after it both from the walk below (the mark closes or opens the outer
+      # quotes) and from the string read with the body taken out (cut at the
+      # late end, it loses the command). `echo "$(echo '"' #(` and a newline,
+      # then `)"; git diff /dev/null .env` printed .env. That pair is refused.
+      if [[ "${quoted_substs[-1]}" == *[\'\"]* ]] &&
+        [[ "${quoted_substs[-1]}" =~ (^|[[:space:]\;\&\|\(\)\<\>])# ||
+          "${quoted_substs[-1]}" == *'${'* || "${quoted_substs[-1]}" == *'<<'* ||
+          "${quoted_substs[-1]}" == *'`'* ]]; then
+        refuse "${QUOTED_SUBST_MSG}"
+      fi
+      # Inside double quotes bash drops the backslash from \", \`, \$ and \\
+      # in a backtick body before it runs it, so `"`echo \"it's\"; cmd`"`
+      # runs `echo "it's"; cmd`. The body as written is read, and so is this
+      # copy, since only the copy has the quotes and backticks bash sees.
+      if [[ "${ch}" == '`' && "${quoted_substs[-1]}" == *$'\\'* ]]; then
+        unescape_backtick_body "${quoted_substs[-1]}"
+        quoted_substs+=("${unescaped_body}")
+      fi
       # The body's own quote marks belong to the command inside, but the
       # walk below reads them under the outer double quotes: the `"` of
       # `"$(echo '"') $(git log --output=x)"` closes them and hides the
-      # second substitution. The walk is kept, since the end found above
-      # can be wrong (a comment, a here-document or `${x:-(}` in the body),
-      # and the string is also read with this body taken out.
+      # second substitution. The walk is kept, and the string is also read
+      # with this body taken out. That covers a body whose end is right; one
+      # whose end can be wrong was refused above.
       if [[ -z "${quoted_rest}" && "${quoted_substs[-1]}" == *[\'\"]* ]]; then
         quoted_rest="${command_string:0:i}${command_string:quoted_subst_end}"
       fi
