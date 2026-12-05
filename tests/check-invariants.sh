@@ -2167,7 +2167,8 @@ if ((renovate_readable)); then
     "$(jq -r 'if has("platformAutomerge") then (.platformAutomerge | tostring) else "unset" end' "${RENOVATE}")" "false"
 
   # docs/renovate.md, "What merges automatically": every action update
-  # automerges once the PR build is green, and sigstore/cosign-installer is
+  # automerges (Renovate's own merge waits for the PR build to be green, the
+  # hive's only for the required check), and sigstore/cosign-installer is
   # not run by that build at all -- it first runs on main, in the job that
   # pushes and signs the image. The three-day wait is what gives a
   # compromised action release time to be found and pulled before Renovate
@@ -3947,7 +3948,7 @@ else
     "docs/metrics.md: 'no scheduled job writing numbers anywhere', but: ${metrics_writers//$'\n'/ | }"
 fi
 
-# "Bot PRs automerge on a green build" -- the reason the document tells a
+# "Bot PRs automerge on green checks" -- the reason the document tells a
 # reader to filter them out before calling the median a review latency.
 assert_present "Renovate still automerges, which is why docs/metrics.md reads bot time-to-merge as CI duration" \
   "renovate.json" '"automerge": true'
@@ -6133,9 +6134,10 @@ fi
 
 # --- Merging ------------------------------------------------------------------
 
-# "Renovate automerges most dependency updates once the build is green, with
-# deliberate carve-outs (notably major bootc bumps). Do not broaden that scope
-# or remove a carve-out." That is the one paragraph in the rubric that describes
+# "Renovate automerges most dependency updates once the build is green, and the
+# hive can merge them before the build has finished, with deliberate carve-outs
+# (notably major bootc bumps). Do not broaden that scope or remove a
+# carve-out." That is the one paragraph in the rubric that describes
 # a configuration file rather than a diff, so it is the one that can be
 # contradicted by a merged PR without anybody editing the rubric.
 rubric_merge_section="$(awk '/^## Merging/ { grab = 1; next } grab' "${RUBRIC}")"

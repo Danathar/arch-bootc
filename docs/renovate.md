@@ -269,7 +269,8 @@ So the rule here is: **leave the PR open and red.** Renovate reuses one branch p
 range (`renovate/bootc-dev-bootc-1.x`), so when a newer version appears it updates that same
 branch and rebuilds. Either the build fails again and nothing moves, or upstream fixed it, the
 build goes green, and Renovate merges it on its own. The update clears itself; nobody has to
-remember to go and check.
+remember to go and check. (The hive route below is the exception: an update it merged early
+has to be reverted by hand.)
 
 One limit on that. This repo sets `rebaseWhen: "conflicted"`, so Renovate refreshes the branch
 when the *dependency* gains a new version, but does **not** rebase it onto a moved `main` unless
@@ -279,17 +280,6 @@ Renovate itself rebases, not when GitHub allows the merge.) So the self-clearing
 here: if the blocker is resolved on our side instead — say by building the missing library in
 the image — the open PR may still be testing the old base and need a manual rebase before it
 goes green.
-
-The hive route is the exception. It can merge a `hive-review` PR before its build has
-finished (see [What merges automatically](#what-merges-automatically)), so an update whose
-build then fails is already on `main`, not held. Revert it. Renovate may then raise the same
-update again, and the general rule would label that PR `hive-review`, so the hive could merge it
-before its build goes red. So in the revert PR, also add a `packageRules` entry for that package,
-placed after the automerge rule, with `matchPackageNames` and `"labels": []` and nothing else
-but an optional `description`; `tests/check-invariants.sh` rejects any other rule naming a
-package no custom manager produces, such as the base image or an action. Leave the new
-Renovate PR open if it goes red, write the hold up (see below for where), and remove the entry
-when the hold clears.
 
 The cost is that a red PR sitting open is meaningless unless the reason is written down. So
 write it down.
@@ -305,6 +295,17 @@ Any other package, such as the `archlinux` base image, an action, cosign, zizmor
 ShellCheck, has no such line, so a subsection for it fails that check. Do not add one. Put the
 reason, the held version and the date in the `description` of its `packageRules` hold entry, or,
 if it has no entry, in a comment on the red PR.
+
+The hive route is the exception. It can merge a `hive-review` PR before its build has
+finished (see [What merges automatically](#what-merges-automatically)), so an update whose
+build then fails is already on `main`, not held. Revert it. Renovate may then raise the same
+update again, and the general rule would label that PR `hive-review`, so the hive could merge it
+before its build goes red. So in the revert PR, also add a `packageRules` entry for that package,
+placed after the automerge rule, with `matchPackageNames` and `"labels": []` and nothing else
+but an optional `description`; `tests/check-invariants.sh` rejects any other rule naming a
+package no custom manager produces, such as the base image or an action. Leave the new
+Renovate PR open if it goes red, write the hold up (where is described above), and remove the entry
+when the hold clears.
 
 Nothing is held right now. The last hold was bootc, at v1.16.10 from 2026-09-03 to
 2026-09-26: v1.16.11 started linking libselinux, which Arch does not ship. It cleared when the
