@@ -222,6 +222,29 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "a quote mark inside a quoted substitution hides no later one: ${quoted_command}" \
       "${quoted_command}" 'blocked:'
   done
+  # The end of a quoted substitution is found without reading comments,
+  # here-document bodies or `${...}` in it, so it can be found past the real
+  # `)`. The string is still walked character by character, so a command
+  # after the substitution is read whatever end was found.
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
+  for quoted_command in \
+    $'x="$(cat <<\'EOF\'\nit\'s done\nEOF\n)"; git log --output=x -1' \
+    $'echo "$(true # it\'s\n)"; git diff /dev/null .env' \
+    $'echo "$(true # (\n)"; git log --output=x -1; echo ")"' \
+    'echo "$(echo ${x:-(})"; git log --output=x -1; echo ")"'; do
+    assert_hook_refuses_naming "a command after a quoted substitution is read: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # The string read with a quoted body taken out reads only what is left:
+  # a harmless command whose body holds a quote mark stays allowed.
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
+  for quoted_command in \
+    'echo "$(echo '\''"'\'')"' \
+    $'x="$(cat <<\'EOF\'\nit\'s done\nEOF\n)"' \
+    'echo "$(echo '\''"'\'')" "$(git log -1)"'; do
+    assert_hook_permits "a quote mark in a harmless quoted substitution is allowed: ${quoted_command}" \
+      "${quoted_command}"
+  done
   # A substitution marker inside the body already taken (here in single quotes
   # within it) is part of that body, not the start of another reading.
   # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
@@ -234,6 +257,8 @@ if ((settings_readable)); then
   # The list of bodies starts empty, whatever the environment holds.
   quoted_substs='git log --output=x -1' \
     assert_hook_permits "an inherited quoted_substs variable is not read as a command" 'git status'
+  quoted_rest='git log --output=x -1' \
+    assert_hook_permits "an inherited quoted_rest variable is not read as a command" 'git status'
 
   # The settings pass at the end of the hook: the spellings the shared corpus
   # has no row for. Dropping any one of the branches they reach leaves every

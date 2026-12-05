@@ -464,7 +464,13 @@ must be described as such.
   reading, where comments and here-document bodies are already accounted for,
   so an apostrophe or `#` inside the quotes (`echo "it's $(...)"`) or in an
   earlier comment cannot hide it, and every substitution in the string is
-  read, not only the last.
+  read, not only the last. A quote mark inside a quoted substitution's body
+  belongs to the command in it, but the main reading still walks it under the
+  outer double quotes, since the end found for the body can be wrong (a
+  comment, a here-document or `${x:-(}` in it). So the string is read once
+  more with the first such body taken out: `echo "$(echo '"') $(git log
+  --output=x -1)"` is refused by that reading, and a command after the
+  substitution is still read by the main one.
 
   *Operands the command string does not hold.* `xargs` appends the words it
   reads from standard input, or from the file its `-a` option names, to the

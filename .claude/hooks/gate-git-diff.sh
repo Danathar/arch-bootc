@@ -530,7 +530,7 @@ heredoc_rereads=() # text read as plain text that is read again with its quotes
 quoted_substs=()   # bodies of substitutions written inside double quotes
 quoted_subst_end=0 # index just past the last of those
 subst_length=0     # characters add_heredoc_substitutions walked
-subst_stop=0       # where the reader resumes past a quoted substitution
+quoted_rest=''     # the string with the first quoted body holding a quote mark taken out
 arith_depth=0      # open `((` pairs, where `<<` is a shift and opens no here-document
 backtick_open=0    # 1 between a backtick and the one that closes it
 param_depth=0      # open `${` expansions, where a `#` after a blank is a pattern
@@ -804,17 +804,15 @@ for ((i = 0; i < ${#command_string}; i++)); do
       quoted_substs+=("${heredoc_rereads[-1]}")
       unset 'heredoc_rereads[-1]'
       quoted_subst_end=$((i + subst_length))
-      # Step over the body: its quote marks belong to the command inside,
-      # not to the double quotes around it. Walked here, the `"` of
-      # `"$(echo '"') $(git log --output=x)"` closed the outer quote and
-      # hid the second substitution. Stop at the end of a here-document
-      # body, where the quote state is reset.
-      subst_stop="${quoted_subst_end}"
-      ((subst_stop > ${#command_string})) && subst_stop=${#command_string}
-      ((heredoc_end > i && heredoc_end < subst_stop)) && subst_stop="${heredoc_end}"
-      raw_word+="${command_string:i:subst_stop-i}"
-      i=$((subst_stop - 1))
-      continue
+      # The body's own quote marks belong to the command inside, but the
+      # walk below reads them under the outer double quotes: the `"` of
+      # `"$(echo '"') $(git log --output=x)"` closes them and hides the
+      # second substitution. The walk is kept, since the end found above
+      # can be wrong (a comment, a here-document or `${x:-(}` in the body),
+      # and the string is also read with this body taken out.
+      if [[ -z "${quoted_rest}" && "${quoted_substs[-1]}" == *[\'\"]* ]]; then
+        quoted_rest="${command_string:0:i}${command_string:quoted_subst_end}"
+      fi
     fi
     raw_word+="${ch}"
     if [[ "${ch}" == "${raw_quote}" ]]; then
@@ -2989,6 +2987,15 @@ for text in "${quoted_substs[@]}"; do
     CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
     refuse "${reason:-blocked: reading a quoted substitution failed}"
 done
+
+# The string with the first quoted substitution whose body holds a quote mark
+# taken out, so a later command or substitution that the walk lost to that
+# mark is read. Taking out one body per reading keeps the readings linear.
+if [[ -n "${quoted_rest}" ]]; then
+  reason="$(jq -nc --arg c "${quoted_rest}" '{tool_name: "Bash", tool_input: {command: $c}}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: reading the string around a quoted substitution failed}"
+fi
 
 # Whether the command given as word indices moves the program it runs to
 # another directory: `env -C DIR` (marked while the words were read),

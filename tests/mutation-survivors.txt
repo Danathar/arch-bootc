@@ -40,3 +40,9 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # here-document pass, by the same gate as the quoted_substs pass, so the
 # verdict is the same; only the work is repeated.
 .claude/hooks/gate-git-diff.sh	delete	unset 'heredoc_rereads[-1]'
+# With || the string is also read with a body that holds no quote mark taken
+# out, which reads its quotes the same as the main reading, and a later body
+# that holds one replaces the first. The reading of that string still holds
+# the first body, so its own reading takes that one out next: the same
+# reading is reached one level down, and only the work is repeated.
+.claude/hooks/gate-git-diff.sh	&&	if [[ -z "${quoted_rest}" && "${quoted_substs[-1]}" == *[\'\"]* ]]; then
