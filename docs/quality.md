@@ -435,7 +435,9 @@ Stated plainly so nobody mistakes silence for coverage:
   steps a published signature is split across —
   `Log in to GHCR for the build cache and image signing`,
   `Rechunk image with chunkah`, `Push To GHCR`, `Sign container image`,
-  `Verify the signature as hosts read it` and `Move latest to the signed image`;
+  `Verify the signature as hosts read it` and `Move latest to the signed image`,
+  and the `lint` job's `Pull the ShellCheck image`, whose retries keep one
+  failed registry request from turning the required check red;
   `tests/test-pr-review-state.sh` runs `ai-fix.yml`'s
   `Build and post the work order`, which is that script's only caller in CI,
   and `labeler.yml`'s `Ensure every configured label exists` catalog drift
