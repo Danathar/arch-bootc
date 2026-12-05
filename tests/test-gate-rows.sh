@@ -222,6 +222,18 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "a quote mark inside a quoted substitution hides no later one: ${quoted_command}" \
       "${quoted_command}" 'blocked:'
   done
+  # Here only the string read with the body taken out sees the command after
+  # it: the walk loses it behind the `'` that follows the body's `"`. That
+  # string ends where the body ends, so the command is in it, and the start
+  # of the string is not read a second time in front of it.
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects this command
+  assert_hook_refuses_naming "a command after a quoted body that holds a quote mark is read" \
+    'echo "$(echo '\''"'\'')"; git log --output=x -1' 'blocked:'
+  # The body read for a quoted backtick is the first one from that backtick,
+  # not the last substitution anywhere after it in the string.
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects this command
+  assert_hook_refuses_naming "the first backtick body in double quotes is read, not a later one" \
+    'echo "`git log --output=x -1`" `true`' 'blocked:'
   # The end of a quoted substitution is found without reading comments,
   # here-document bodies or `${...}` in it, so it can be found past the real
   # `)`. The string is still walked character by character, so a command

@@ -36,6 +36,9 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # add_heredoc_substitutions sets subst_length on every call, and it is read
 # only right after such a call, so the starting value is never read.
 .claude/hooks/gate-git-diff.sh	delete	subst_length=0     # characters add_heredoc_substitutions walked
+# The main reader sets quoted_subst_end right after each add_heredoc_substitutions
+# call and reads it only below that, so the starting value is never read.
+.claude/hooks/gate-git-diff.sh	delete	quoted_subst_end=0 # index just past the last of those
 # A quoted substitution's body left in heredoc_rereads is read once more by the
 # here-document pass, by the same gate as the quoted_substs pass, so the
 # verdict is the same; only the work is repeated.
