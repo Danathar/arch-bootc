@@ -529,6 +529,7 @@ heredoc_end=-1     # index just past the bodies being read, or -1
 heredoc_literal=0  # in a body whose quote marks and `#` are plain text
 heredoc_rereads=() # text read as plain text that is read again with its quotes
 quoted_substs=()   # bodies of substitutions written inside double quotes
+quoted_at=()       # beside each, the index the word holding it gets in `words`
 quoted_backtick=0  # 1 between two backticks inside double quotes
 arith_depth=0      # open `((` pairs, where `<<` is a shift and opens no here-document
 backtick_open=0    # 1 between a backtick and the one that closes it
@@ -771,6 +772,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
     extglob_depth=0
     heredoc_literal=0
     heredoc_end=-1
+    quoted_backtick=0 # a lone backtick after a `"` in a body pairs with nothing
     heredoc_delims=() # a `<<` in a body is text of it
     heredoc_strips=()
   fi
@@ -809,9 +811,13 @@ for ((i = 0; i < ${#command_string}; i++)); do
     # shellcheck disable=SC2016 # the literal `$(` is the text matched
     if [[ "${raw_quote}" == '"' ]]; then
       if [[ "${ch}" == '`' ]]; then
-        ((quoted_backtick ^= 1)) && add_heredoc_substitutions "${command_string:i}" quoted_substs
+        if ((quoted_backtick ^= 1)); then
+          add_heredoc_substitutions "${command_string:i}" quoted_substs
+          quoted_at+=("${#words[@]}")
+        fi
       elif [[ "${ch}${next}" == '$(' ]]; then
         add_heredoc_substitutions "${command_string:i}" quoted_substs
+        quoted_at+=("${#words[@]}")
       fi
     fi
     if [[ "${ch}" == "${raw_quote}" ]]; then
@@ -2985,8 +2991,16 @@ done
 # here-document in it, so the body of `--body "$(cat <<'EOF'` and a line
 # with an apostrophe runs to the end of the string; read as a command, that
 # text would refuse a pull request body that names nothing this gate covers.
-for text in "${quoted_substs[@]}"; do
+# Read alone, a body loses what the outer string did to the shell it runs in,
+# so the two outer rules are applied here: a directory change that may have
+# left the checkout, before the word holding the substitution, and an export
+# anywhere in the string. `cd /tmp && x="$(git diff -- notes.txt .env)"` ran
+# git in /tmp, and `export GIT_EXTERNAL_DIFF=./x && echo "$(git diff)"` ran ./x.
+for ((k = 0; k < ${#quoted_substs[@]}; k++)); do
+  text="${quoted_substs[k]}"
   mentions_gated_command "${text}" || continue
+  [[ -n "${dir_left}" ]] && ((quoted_at[k] > dir_left_at)) && refuse "${DIRCHANGE_MSG}"
+  ((saw_export)) && refuse "${GATED_EXPORT_MSG}"
   reason="$(jq -nc --arg c "${text}" '{tool_name: "Bash", tool_input: {command: $c}}' |
     CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
     refuse "${reason:-blocked: reading a substitution inside double quotes failed}"

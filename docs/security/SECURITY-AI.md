@@ -466,7 +466,9 @@ must be described as such.
   --output=x -1)"` writes the file the unquoted spelling is refused for. Each
   `$(...)` or backtick body inside double quotes that names a command this
   gate covers is therefore read as a command of its own, and refused when it
-  would be refused standing alone. Only the substitution the quoted `$(` or
+  would be refused standing alone. It is also refused after a directory change
+  that may leave the checkout, as in `cd /tmp && x="$(git diff -- a .env)"`,
+  and in a string that holds an export. Only the substitution the quoted `$(` or
   backtick starts is taken, so a single-quoted `'$(...)'` after it stays
   text. The end of a body is found without reading a here-document in it, so
   a body that holds one and an apostrophe runs to the end of the string; when

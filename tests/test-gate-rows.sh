@@ -392,6 +392,26 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "a substitution inside double quotes is read: ${quoted_command}" \
       "${quoted_command}" 'blocked:'
   done
+  # Read alone, a body would lose the outer string's `cd` and export, so both
+  # rules are applied to it. A quoted-delimiter here-document body may leave a
+  # lone backtick after a double quote, which must not swallow the next pair.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'cd /tmp && x="$(git diff -- notes.txt .env)"' \
+    'cd /tmp && echo "`git diff -- notes.txt .env`"'; do
+    assert_hook_refuses_naming "a quoted substitution after a cd out of the checkout is refused: ${quoted_command}" \
+      "${quoted_command}" 'blocked: a directory change'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'export GIT_EXTERNAL_DIFF=./x && echo "$(git diff)"' \
+    'echo "$(git diff)"; export GIT_EXTERNAL_DIFF=./x'; do
+    assert_hook_refuses_naming "a quoted substitution in a string that exports is refused: ${quoted_command}" \
+      "${quoted_command}" 'blocked: an export'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  assert_hook_refuses_naming "a lone backtick in a here-document body does not hide a later quoted pair" \
+    $'cat <<\'EOF\'\nsay "`\nEOF\nx="`git log --output=x -1`"' 'blocked:'
   # Only the substitution a quoted `$(` or backtick starts is taken: a
   # single-quoted `$(...)` after it is text bash never runs. A body that
   # names no gated command is not read, so a pull request body written as a
@@ -399,6 +419,8 @@ if ((settings_readable)); then
   # is left alone.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for quoted_command in \
+    'echo "$(git log -1)" && cd /tmp' \
+    'cd tests && echo "$(git log -1)"' \
     'echo "$(git log -1)" '\''$(git log --output=x -1)'\''' \
     'echo "`date`" "`git log -1`"' \
     'echo "`git log -1`" '\''`git log --output=x -1`'\''' \
