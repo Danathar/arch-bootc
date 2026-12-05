@@ -2192,6 +2192,45 @@ if ((renovate_readable)); then
   assert_equal "a major bootc-dev/bootc update ends up with no hive-review label" \
     "$(jq -r '[.packageRules[]? | select(.automerge == false and .matchPackageNames == ["bootc-dev/bootc"] and .matchUpdateTypes == ["major"]) | .labels | tostring] | first // "unset"' "${RENOVATE}")" "[]"
 
+  # The hive merges a hive-review PR once the ruleset's required checks pass,
+  # and the ruleset does not require the image builds. So on that route an
+  # update can reach main while its builds are still running, and a build
+  # that later fails is not held (#769; observed on #749, #757, #762). While
+  # both of those hold, the rule description and docs/renovate.md must say
+  # so, and must not promise that a broken bump never reaches main. If the
+  # builds ever become required checks, this stops applying and passes.
+  hive_route_ungated="no"
+  if [[ "$(jq -r '[.packageRules[]? | select(.automerge == true and (has("matchPackageNames") | not)) | .labels // [] | index("hive-review")] | first // null' "${RENOVATE}")" != "null" ]] &&
+    ! jq -e '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | any(startswith("Build and push image"))' \
+      .github/rulesets/main.json >/dev/null 2>&1; then
+    hive_route_ungated="yes"
+  fi
+  if [[ "${hive_route_ungated}" == "yes" ]]; then
+    hive_rule_description="$(jq -r '[.packageRules[]? | select(.automerge == true and (has("matchPackageNames") | not)) | .description] | first // ""' "${RENOVATE}")"
+    if grep -Eq 'may still be running' <<<"${hive_rule_description}" &&
+      ! grep -Eq 'same green-build rule|rather than reaching main' <<<"${hive_rule_description}"; then
+      pass "the automerge rule description says the hive can merge before the image builds finish"
+    else
+      fail "the automerge rule description says the hive can merge before the image builds finish" \
+        "the general automerge rule's description in ${RENOVATE} must say the builds 'may still be running' at a hive merge, and must not claim a broken bump never reaches main"
+    fi
+    renovate_merge_section="$(awk '/^## What merges automatically/ { grab = 1; next } /^## / { grab = 0 } grab' docs/renovate.md)"
+    if grep -Eq 'may still be running' <<<"${renovate_merge_section}"; then
+      pass "docs/renovate.md says the hive can merge before the image builds finish"
+    else
+      fail "docs/renovate.md says the hive can merge before the image builds finish" \
+        "'What merges automatically' must say the image builds 'may still be running' after a hive merge"
+    fi
+    renovate_held_section="$(awk '/^## Known blocked updates/ { grab = 1; next } /^## / { grab = 0 } grab' docs/renovate.md)"
+    if grep -Eq 'A red PR never automerges' <<<"${renovate_held_section}" ||
+      ! grep -Eq 'hive route' <<<"${renovate_held_section}"; then
+      fail "docs/renovate.md does not promise a red update is always held" \
+        "'Known blocked updates' must name the hive route as the exception, not say a red PR never automerges"
+    else
+      pass "docs/renovate.md does not promise a red update is always held"
+    fi
+  fi
+
   manager_count="$(jq -r '.customManagers | length' "${RENOVATE}")"
   if ((manager_count == 0)); then
     fail "${RENOVATE} still declares custom regex managers" \

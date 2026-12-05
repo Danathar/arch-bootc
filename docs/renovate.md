@@ -3,7 +3,9 @@
 This repo keeps its build tooling up to date with [Renovate](https://docs.renovatebot.com/).
 Renovate watches the pinned versions in `Containerfile` and under `.github/workflows/` —
 every workflow there pins at least one action — opens a PR when something newer exists, and
-merges that PR itself once the build passes.
+merges that PR itself once the build passes. Most of those PRs can also be merged by the hive
+earlier, before the build has finished (see
+[What merges automatically](#what-merges-automatically)).
 
 Everything is configured in [`renovate.json`](../renovate.json) at the repo root.
 
@@ -162,7 +164,9 @@ repointing the remote or its key changes what every desktop install trusts.
    build → rechunk with chunkah → push to GHCR → sign with cosign.
 
 Step 5 is the important one: **Renovate does the merging, not GitHub.** See
-[Why merging is Renovate's job](#why-merging-is-renovates-job).
+[Why merging is Renovate's job](#why-merging-is-renovates-job). A PR with the `hive-review`
+label may not wait for steps 4 and 5: the hive can merge it once `Shell tests and coverage`
+passes, while the three builds are still running.
 
 ## What merges automatically
 
@@ -182,8 +186,17 @@ Renovate's own automerge stays as the fallback. The major `bootc-dev/bootc` rule
 `"labels": []`, because a later rule's `labels` replaces the earlier value, so that PR gets no
 label and the hive leaves it alone.
 
-The gate is the PR build, and it is worth knowing precisely what that proves and what it does
-not:
+The required checks are not the build. The ruleset on `main` requires only
+`Shell tests and coverage`, which does not build the image. So on the hive route **the image
+builds may still be running, and may later fail, after the update is already on `main`**. This
+is what happens in practice: #749, #757 and #762 merged within two minutes of that check
+passing, 14 to 21 minutes before their builds finished. All three builds passed. If one fails,
+the build on `main` fails too, nothing is pushed or signed, and the published image stays where
+it was until the update is fixed or reverted. That is the accepted cost of the faster merge
+(#744, #769).
+
+For Renovate's own merge, the gate is the PR build, and it is worth knowing precisely what that
+proves and what it does not:
 
 - ✅ The image **compiles** for all three flavors.
 - ❌ It is **not boot-tested**. A change that builds cleanly but breaks first boot or
@@ -240,8 +253,9 @@ the ruleset requires only `Shell tests and coverage` today.
 
 ## Known blocked updates
 
-An update whose build fails is **already held**: `platformAutomerge` is off, so Renovate does
-the merging itself and waits for every branch check to pass. A red PR never automerges. That
+An update whose build fails is **already held** by Renovate: `platformAutomerge` is off, so
+Renovate does the merging itself and waits for every branch check to pass. Renovate never
+merges a red PR. That
 matters, because it means a broken upstream release needs **no `allowedVersions` pin** to keep
 it out — and adding one would be actively harmful. A version pin stops Renovate opening PRs at
 all, which removes the only signal that would tell you when the problem is fixed. That is how a
@@ -261,6 +275,11 @@ Renovate itself rebases, not when GitHub allows the merge.) So the self-clearing
 here: if the blocker is resolved on our side instead — say by building the missing library in
 the image — the open PR may still be testing the old base and need a manual rebase before it
 goes green.
+
+The hive route is the exception. It can merge a `hive-review` PR before its build has
+finished (see [What merges automatically](#what-merges-automatically)), so an update whose
+build then fails is already on `main`, not held. Revert it, and if the next Renovate PR for it
+goes red, leave that one open and write the hold up here.
 
 The cost is that a red PR sitting open is meaningless unless the reason is written down. So
 write it here.
