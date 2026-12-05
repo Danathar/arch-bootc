@@ -530,7 +530,10 @@ heredoc_literal=0  # in a body whose quote marks and `#` are plain text
 heredoc_rereads=() # text read as plain text that is read again with its quotes
 quoted_substs=()   # bodies of substitutions written inside double quotes
 quoted_at=()       # beside each, the index the word holding it gets in `words`
-quoted_backtick=0  # 1 between two backticks inside double quotes
+# A word, as read so far, whose next `'` opens bash's `$'...'`: it ends in an
+# odd run of `$` after an even run of backslashes (or an escaped `\$` first).
+# shellcheck disable=SC2016 # a regular expression, not an expansion
+ANSI_QUOTE_RE='(^|[^\$])(\\\\)*(\\\$)?(\$\$)*\$$'
 arith_depth=0      # open `((` pairs, where `<<` is a shift and opens no here-document
 backtick_open=0    # 1 between a backtick and the one that closes it
 param_depth=0      # open `${` expansions, where a `#` after a blank is a pattern
@@ -772,7 +775,6 @@ for ((i = 0; i < ${#command_string}; i++)); do
     extglob_depth=0
     heredoc_literal=0
     heredoc_end=-1
-    quoted_backtick=0 # a lone backtick after a `"` in a body pairs with nothing
     heredoc_delims=() # a `<<` in a body is text of it
     heredoc_strips=()
   fi
@@ -807,22 +809,20 @@ for ((i = 0; i < ${#command_string}; i++)); do
     # here as letters of one word, so its body is taken from here and read
     # as a command of its own (see `quoted_substs` below): `x="$(git log
     # --output=x -1)"` wrote the file the unquoted spelling is refused for
-    # (#763). The backtick that closes one opens nothing.
+    # (#763). Every backtick is taken as the start of one, the closing one
+    # too: which backticks pair is not tracked, since a backtick that is text
+    # inside a quoted `$(...)` (`"$(grep -c '`' f)"`) would shift the pairing
+    # and hide the body of the next real pair.
     # shellcheck disable=SC2016 # the literal `$(` is the text matched
-    if [[ "${raw_quote}" == '"' ]]; then
-      if [[ "${ch}" == '`' ]]; then
-        if ((quoted_backtick ^= 1)); then
-          add_heredoc_substitutions "${command_string:i}" quoted_substs
-          quoted_at+=("${#words[@]}")
-        fi
-      elif [[ "${ch}${next}" == '$(' ]]; then
-        add_heredoc_substitutions "${command_string:i}" quoted_substs
-        quoted_at+=("${#words[@]}")
-      fi
+    if [[ "${raw_quote}" == '"' ]] && [[ "${ch}" == '`' || "${ch}${next}" == '$(' ]]; then
+      add_heredoc_substitutions "${command_string:i}" quoted_substs
+      quoted_at+=("${#words[@]}")
     fi
+    # Inside bash's `$'...'` a backslash hides the character after it, so
+    # `$'\''` is one quoted apostrophe and does not end the string (#779).
     if [[ "${ch}" == "${raw_quote}" ]]; then
       raw_quote=''
-    elif [[ "${raw_quote}" == '"' && "${ch}" == $'\\' ]]; then
+    elif [[ "${ch}" == $'\\' && ("${raw_quote}" == '"' || "${raw_ansi}" == 1) ]]; then
       raw_escaped=1
     fi
     continue
@@ -863,8 +863,12 @@ for ((i = 0; i < ${#command_string}; i++)); do
     ;;
   "'" | '"')
     # Plain text in a here-document body bash expands, and no part of a word.
+    # A `'` right after a `$` that is not text (an odd run of `$`, after an
+    # even run of backslashes; `$$` is the shell's PID) opens `$'...'`.
     if ((!heredoc_literal)); then
       raw_quote="${ch}"
+      raw_ansi=0
+      [[ "${ch}" == "'" && "${raw_word}" =~ ${ANSI_QUOTE_RE} ]] && raw_ansi=1
       raw_word+="${ch}"
     fi
     ;;

@@ -380,15 +380,20 @@ if ((settings_readable)); then
   rm -rf "${session_outside}"
 
   # A substitution inside double quotes is read as a command of its own, each
-  # one, in both spellings. The second of two backticks closes the first and
-  # opens nothing, so a harmful pair after a harmless one is still read.
+  # one, in both spellings. Every backtick starts a body, so a harmful pair
+  # after a harmless one, or after a backtick that is text inside a quoted
+  # `$(...)` (single-quoted or in a comment), is still read.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for quoted_command in \
     'echo "$(git log --output=x -1)"' \
     'echo "$(git log -1)" "$(git log --output=x -1)"' \
     'echo "`git log --output=x -1`"' \
     'echo "`date`" "`git log --output=x -1`"' \
-    'x="it is $(git diff /dev/null .env)"'; do
+    'x="it is $(git diff /dev/null .env)"' \
+    'n="$(grep -c '\''`'\'' README.md)"; v="`git log --output=x -1`"' \
+    'echo "$(echo '\''`'\'')" "`git log --output=x -1`"' \
+    $'echo "$(true # `\n)"; x="`git log --output=x -1`"' \
+    'cd /tmp; echo "$(echo '\''`'\'')" "`git diff -- notes.txt .env`"'; do
     assert_hook_refuses_naming "a substitution inside double quotes is read: ${quoted_command}" \
       "${quoted_command}" 'blocked:'
   done
@@ -398,7 +403,9 @@ if ((settings_readable)); then
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for quoted_command in \
     'cd /tmp && x="$(git diff -- notes.txt .env)"' \
-    'cd /tmp && echo "`git diff -- notes.txt .env`"'; do
+    'cd /tmp && echo "`git diff -- notes.txt .env`"' \
+    'cd /tmp && x="$(git log -p -1)"' \
+    'cd /tmp; echo "$(git diff)"'; do
     assert_hook_refuses_naming "a quoted substitution after a cd out of the checkout is refused: ${quoted_command}" \
       "${quoted_command}" 'blocked: a directory change'
   done
@@ -408,6 +415,20 @@ if ((settings_readable)); then
     'echo "$(git diff)"; export GIT_EXTERNAL_DIFF=./x'; do
     assert_hook_refuses_naming "a quoted substitution in a string that exports is refused: ${quoted_command}" \
       "${quoted_command}" 'blocked: an export'
+  done
+  # Inside $'...' a backslash hides the next character, so an escaped
+  # apostrophe does not end the string and hide what follows it (#779). A `'`
+  # after an escaped `$`, after `$$` or after an ended $'...' opens a plain
+  # quote, where a backslash is text.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    $'echo $\'\\\'\' ; git log --output=x -1' \
+    $'echo $\'\\\'\' "$(git log --output=x -1)"' \
+    $'echo \\$\'\\\'; git log --output=x -1' \
+    $'echo $$\'\\\'; git log --output=x -1' \
+    $'echo $\'a\' \'\\\'; git log --output=x -1'; do
+    assert_hook_refuses_naming "an ANSI-C quoted string is read as bash reads it: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
   done
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   assert_hook_refuses_naming "a lone backtick in a here-document body does not hide a later quoted pair" \

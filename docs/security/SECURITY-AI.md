@@ -233,8 +233,11 @@ must be described as such.
   through the end of the line; the hook drops it the same way and reads the
   next line as commands again. An apostrophe in a comment (`git log -1 # it's
   the last one`) opens no quote, so it cannot hide a `git log --output=x -1`
-  on the line after it. A `#` inside a word or straight after an operator
-  (`((#))`) is kept as a word, one inside `${...}` is a pattern (`${x# #}`),
+  on the line after it. Inside Bash's `$'...'` a backslash hides the
+  character after it, so `echo $'\'' ; git log --output=x -1` holds one
+  quoted apostrophe and the git command after it is read (#779). A `#`
+  inside a word or straight after an operator (`((#))`) is kept as a word,
+  one inside `${...}` is a pattern (`${x# #}`),
   and a comment inside backticks ends at the closing backtick, so the command
   after each of them is still read. A here-document body is text as well. The
   hook finds where each body ends by its delimiter line, so an apostrophe in
@@ -470,7 +473,10 @@ must be described as such.
   that may leave the checkout, as in `cd /tmp && x="$(git diff -- a .env)"`,
   and in a string that holds an export. Only the substitution the quoted `$(` or
   backtick starts is taken, so a single-quoted `'$(...)'` after it stays
-  text. The end of a body is found without reading a here-document in it, so
+  text. Every backtick inside double quotes starts a body, the closing one
+  too, so a backtick that is text inside a quoted `$(...)`
+  (`` "$(grep -c '`' f)" ``) cannot pair with the next real one and hide its
+  body. The end of a body is found without reading a here-document in it, so
   a body that holds one and an apostrophe runs to the end of the string; when
   that text names git, the reading refuses it. The array form `x=("$(git log
   -1)")` is refused for another reason: the `(` of the assignment reads as a
