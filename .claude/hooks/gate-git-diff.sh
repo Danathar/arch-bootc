@@ -503,6 +503,8 @@ heredoc_strip=0    # the operator being read is `<<-`
 heredoc_end=-1     # index just past the bodies being read, or -1
 heredoc_literal=0  # in a body whose quote marks and `#` are plain text
 heredoc_rereads=() # text read as plain text that is read again with its quotes
+quoted_substitutions=() # bodies of live substitutions inside double quotes
+quoted_substitution_words=() # word index when each substitution starts
 arith_depth=0      # open `((` pairs, where `<<` is a shift and opens no here-document
 backtick_open=0    # 1 between a backtick and the one that closes it
 param_depth=0      # open `${` expansions, where a `#` after a blank is a pattern
@@ -605,57 +607,69 @@ push_sep() {
   heredoc_await=0
 }
 
-# The command substitutions in the body of a here-document bash expands, each
-# added to `heredoc_rereads` as the text between its parentheses or backticks.
-# The body is plain text to bash, but a substitution in it runs, and inside it
-# quote marks are quotes again, so `x $(git diff --src-prefix='x|' /dev/null
-# .env)` runs git on both operands while a quote opened by an apostrophe in
-# the text around it (`it's`) pairs with the wrong mark when the whole body is
-# read as shell. A backslash hides the character after it.
+# Find the closing delimiter of a substitution starting at offset $2.
+# Quotes inside the parentheses belong to the inner command. The caller
+# keeps the spelling intact and passes the body to the ordinary gate reader.
+# shellcheck disable=SC2016 # the literal ANSI-C quote marker is matched
+find_substitution_end() {
+  local body="$1" start="$2" j c quote='' depth=1 bs=$'\\'
+  local n="${#body}"
+  if [[ "${body:start:1}" == '`' ]]; then
+    for ((j = start + 1; j < n; j++)); do
+      if [[ "${body:j:1}" == "${bs}" ]]; then
+        j=$((j + 1))
+      elif [[ "${body:j:1}" == '`' ]]; then
+        break
+      fi
+    done
+  else
+    for ((j = start + 2; j < n; j++)); do
+      c="${body:j:1}"
+      if [[ -n "${quote}" ]]; then
+        if [[ "${c}" == "${bs}" && "${quote}" != "'" ]]; then
+          j=$((j + 1))
+        elif [[ "${c}" == "${quote: -1}" ]]; then
+          quote=''
+        fi
+      else
+        case "${c}" in
+        '$')
+          if [[ "${body:j+1:1}" == "'" ]]; then
+            quote="\$'"
+            j=$((j + 1))
+          fi
+          ;;
+        "'" | '"') quote="${c}" ;;
+        "${bs}") j=$((j + 1)) ;;
+        '(') depth=$((depth + 1)) ;;
+        ')')
+          depth=$((depth - 1))
+          ((depth)) || break
+          ;;
+        *) ;;
+        esac
+      fi
+    done
+  fi
+  substitution_end=${j}
+  ((j < n))
+}
+
+# In an expanding here-document the surrounding text has no shell quotes.
+# Read each substitution separately so its own quotes take effect.
 # shellcheck disable=SC2016 # the literal `$(` is the text matched
 add_heredoc_substitutions() {
-  local body="$1" k=0 j c quote depth bs=$'\\'
-  local n="${#body}"
-  while ((k < n)); do
+  local body="$1" k=0 c opener_length substitution_end bs=$'\\'
+  while ((k < ${#body})); do
     c="${body:k:1}"
     if [[ "${c}" == "${bs}" ]]; then
       k=$((k + 2))
-    elif [[ "${c}" == '`' ]]; then
-      for ((j = k + 1; j < n; j++)); do
-        if [[ "${body:j:1}" == "${bs}" ]]; then
-          j=$((j + 1))
-        elif [[ "${body:j:1}" == '`' ]]; then
-          break
-        fi
-      done
-      heredoc_rereads+=("${body:k+1:j-k-1}")
-      k=$((j + 1))
-    elif [[ "${body:k:2}" == '$(' ]]; then
-      depth=1
-      quote=''
-      for ((j = k + 2; j < n; j++)); do
-        c="${body:j:1}"
-        if [[ -n "${quote}" ]]; then
-          if [[ "${c}" == "${quote}" ]]; then
-            quote=''
-          elif [[ "${quote}" == '"' && "${c}" == "${bs}" ]]; then
-            j=$((j + 1))
-          fi
-        else
-          case "${c}" in
-          "'" | '"') quote="${c}" ;;
-          "${bs}") j=$((j + 1)) ;;
-          '(') depth=$((depth + 1)) ;;
-          ')')
-            depth=$((depth - 1))
-            ((depth)) || break
-            ;;
-          *) ;;
-          esac
-        fi
-      done
-      heredoc_rereads+=("${body:k+2:j-k-2}")
-      k=$((j + 1))
+    elif [[ "${c}" == '`' || "${body:k:2}" == '$(' ]]; then
+      opener_length=1
+      [[ "${c}" == '$' ]] && opener_length=2
+      find_substitution_end "${body}" "${k}"
+      heredoc_rereads+=("${body:k+opener_length:substitution_end-k-opener_length}")
+      k=$((substitution_end + 1))
     else
       k=$((k + 1))
     fi
@@ -756,12 +770,42 @@ for ((i = 0; i < ${#command_string}; i++)); do
   # so none of these reaches the separators that split its body as a command
   # of its own. They are refused rather than split: a command inside a glob
   # has no use worth a second reader.
-  if ((extglob_depth)) && [[ "${raw_quote}" != "'" ]]; then
+  if ((extglob_depth)) && [[ -z "${raw_quote}" || "${raw_quote}" == '"' ]]; then
     # shellcheck disable=SC2016 # the literal `$(` is the text matched
     if [[ "${ch}" == '`' || "${ch}${next}" == '$(' ]] ||
       [[ -z "${raw_quote}" && "${ch}" == [\<\>] && "${next}" == '(' ]]; then
       refuse "${EXTGLOB_SUBST_MSG}"
     fi
+  fi
+  # ANSI-C strings can escape a closing quote. Preserve the raw spelling
+  # for the expansion checks, but keep their contents inside a single word.
+  if [[ "${raw_quote}" == "\$'" ]]; then
+    raw_word+="${ch}"
+    if [[ "${ch}" == $'\\' && -n "${next}" ]]; then
+      raw_word+="${next}"
+      ((i++))
+    elif [[ "${ch}" == "'" ]]; then
+      raw_quote=''
+    fi
+    continue
+  elif [[ -z "${raw_quote}" && "${ch}" == '$' && "${next}" == "'" ]] && ((!heredoc_literal)); then
+    raw_quote="\$'"
+    raw_word+="${ch}${next}"
+    ((i++))
+    continue
+  fi
+  # A live substitution inside double quotes needs its own read. Keep it
+  # in the outer word too so checks on the enclosing command still see it.
+  # shellcheck disable=SC2016 # the literal `$(` is the text matched
+  if [[ "${raw_quote}" == '"' && ( "${ch}${next}" == '$(' || "${ch}" == '`' ) ]] &&
+    find_substitution_end "${command_string}" "${i}"; then
+    opener_length=1
+    [[ "${ch}" == '$' ]] && opener_length=2
+    quoted_substitutions+=("${command_string:i+opener_length:substitution_end-i-opener_length}")
+    quoted_substitution_words+=("${#words[@]}")
+    raw_word+="${command_string:i:substitution_end-i+1}"
+    i=${substitution_end}
+    continue
   fi
   if [[ -n "${raw_quote}" ]]; then
     raw_word+="${ch}"
@@ -2921,6 +2965,18 @@ refuse_if_refused_alone() {
   ((status == 0)) && return 0
   refuse "${UNLISTED_PROGRAM_MSG} Here ${program} runs \`${inner}\`, and on its own that command is refused: ${reason:-the reading exited ${status}}"
 }
+
+# The directory scan above records where it first lost the checkout.
+# Inherit that state only for substitutions after that point. The extra
+# input sets the state in the reader. The hook never runs the input.
+for ((k = 0; k < ${#quoted_substitutions[@]}; k++)); do
+  text="${quoted_substitutions[k]}"
+  mentions_gated_command "${text}" || continue
+  if [[ -n "${dir_left}" ]] && ((quoted_substitution_words[k] > dir_left_at)); then
+    text="cd /; ${text}"
+  fi
+  refuse_if_refused_alone 'a quoted substitution' "${text}"
+done
 
 # The text `open_heredocs` had read as plain text, read with its quotes. Text
 # with no quote mark reads the same both ways.

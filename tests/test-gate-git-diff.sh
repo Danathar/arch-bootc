@@ -410,6 +410,25 @@ if ((settings_readable)); then
     assert_hook_payload_permits "${description}" "${payload}"
   }
 
+  # Use a read-only Git command. The hook sees these strings as input, and
+  # the harness checks the directory rule without running the strings.
+  assert_hook_refuses_naming "an ANSI-C quoted apostrophe ends before the next command" \
+    "cd /; printf '%s' \$'name\\'s'; git log -1" \
+    'a directory change in this string'
+  # shellcheck disable=SC2016 # pass the substitutions to the hook as text
+  assert_hook_refuses_naming "a double-quoted substitution inherits the earlier directory change" \
+    'cd /; message="$(git log -1)"' \
+    'a directory change in this string'
+  # shellcheck disable=SC2016
+  assert_hook_permits "an earlier substitution keeps the checkout as its directory" \
+    'message="$(git log -1)"; cd /'
+  # shellcheck disable=SC2016
+  assert_hook_permits "an escaped substitution is literal despite an earlier directory change" \
+    'cd /; printf "%s" "\$(git log -1)"'
+  # shellcheck disable=SC2016
+  assert_hook_permits "a quoted substitution after returning to the project root can read Git history" \
+    'cd "$CLAUDE_PROJECT_DIR"; printf "%s" "$(git log -1)"'
+
   # The spelling the allow rule admits today, plus the orderings a prefix deny
   # would miss.
   assert_hook_refuses "the hook refuses git diff --no-index against ./cosign.key" \
