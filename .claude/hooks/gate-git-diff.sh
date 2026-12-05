@@ -530,6 +530,7 @@ heredoc_rereads=() # text read as plain text that is read again with its quotes
 quoted_substs=()   # bodies of substitutions written inside double quotes
 quoted_subst_end=0 # index just past the last of those
 subst_length=0     # characters add_heredoc_substitutions walked
+subst_stop=0       # where the reader resumes past a quoted substitution
 arith_depth=0      # open `((` pairs, where `<<` is a shift and opens no here-document
 backtick_open=0    # 1 between a backtick and the one that closes it
 param_depth=0      # open `${` expansions, where a `#` after a blank is a pattern
@@ -803,6 +804,17 @@ for ((i = 0; i < ${#command_string}; i++)); do
       quoted_substs+=("${heredoc_rereads[-1]}")
       unset 'heredoc_rereads[-1]'
       quoted_subst_end=$((i + subst_length))
+      # Step over the body: its quote marks belong to the command inside,
+      # not to the double quotes around it. Walked here, the `"` of
+      # `"$(echo '"') $(git log --output=x)"` closed the outer quote and
+      # hid the second substitution. Stop at the end of a here-document
+      # body, where the quote state is reset.
+      subst_stop="${quoted_subst_end}"
+      ((subst_stop > ${#command_string})) && subst_stop=${#command_string}
+      ((heredoc_end > i && heredoc_end < subst_stop)) && subst_stop="${heredoc_end}"
+      raw_word+="${command_string:i:subst_stop-i}"
+      i=$((subst_stop - 1))
+      continue
     fi
     raw_word+="${ch}"
     if [[ "${ch}" == "${raw_quote}" ]]; then

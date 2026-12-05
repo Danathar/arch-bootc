@@ -209,6 +209,19 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "each quoted substitution is read, not only the last: ${quoted_command}" \
       "${quoted_command}" 'blocked:'
   done
+  # A quote mark inside a quoted substitution's body belongs to the command
+  # in it: the `"` of `$(echo '"')` does not close the outer double quotes
+  # and hide the substitution after it.
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
+  for quoted_command in \
+    'echo "$(echo '\''"'\'')" "$(git log --output=x -1)"' \
+    'echo "$(echo '\''"'\'') $(git log --output=x -1)"' \
+    'x="$(echo '\''"'\'') $(git log --output=x -1)"' \
+    'echo "`echo '\''"'\''` `git log --output=x -1`"' \
+    'echo "$(echo '\''"'\'') $(cd /tmp && git log -p -1)"'; do
+    assert_hook_refuses_naming "a quote mark inside a quoted substitution hides no later one: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
   # A substitution marker inside the body already taken (here in single quotes
   # within it) is part of that body, not the start of another reading.
   # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
