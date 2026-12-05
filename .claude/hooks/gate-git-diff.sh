@@ -766,8 +766,13 @@ for ((i = 0; i < ${#command_string}; i++)); do
   fi
   if [[ -n "${raw_quote}" ]]; then
     # Inner quotes and comments can hide the true end of a substitution.
+    opener_next="${next}"
+    if [[ "${ch}" == '$' && "${next}" == $'\\' ]]; then
+      opener_next="${command_string:i+1}"
+      while [[ "${opener_next}" == $'\\\n'* ]]; do opener_next="${opener_next:2}"; done
+    fi
     # shellcheck disable=SC2016 # match the literal substitution opener
-    if [[ "${raw_quote}" == '"' && ( "${ch}${next}" == '$(' || "${ch}" == '`' ) ]]; then
+    if [[ "${raw_quote}" == '"' && ( "${ch}${opener_next:0:1}" == '$(' || "${ch}" == '`' ) ]]; then
       quoted_substitution=1
     fi
     raw_word+="${ch}"
@@ -3450,10 +3455,13 @@ check_settings_env_segment "${segment_words[@]}"
 # The reader treats a double-quoted substitution as an opaque word. Counting
 # parentheses cannot find its end reliably: comments and parameter expansions
 # can contain `)`, and backticks unescape their bodies. Refuse if a protected
-# program occurs anywhere in the string. A harmless separate command can also
-# be refused; splitting the calls makes their scope clear.
-if ((quoted_substitution)) && mentions_gated_command "${command_string}"; then
-  refuse 'blocked: a double-quoted substitution in a command string naming a protected program cannot be checked reliably. Run the substitution and protected command separately.'
+# program occurs anywhere, or another expansion or escape could build its name.
+# A harmless separate command can also be refused; split the calls instead.
+quoted_rest="${command_string/\$(/}"
+if ((quoted_substitution)) && { mentions_gated_command "${command_string}" ||
+  mentions_gated_command "${command_string//$'\\\n'/}" ||
+  [[ "${quoted_rest}" == *[\$\`\\]* ]]; }; then
+  refuse 'blocked: a double-quoted substitution in this command string cannot be checked reliably. Run the substitution and other commands separately.'
 fi
 
 exit 0

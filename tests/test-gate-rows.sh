@@ -143,6 +143,20 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "quoted substitution cannot hide a protected command" \
       "${quoted_command}" 'double-quoted substitution'
   done
+  # shellcheck disable=SC2016,SC1003
+  for quoted_command in \
+    'echo "$(${G:-git} log --output=x -1)"' \
+    'echo "$($'"'"'\147it'"'"' log --output=x -1)"' \
+    'echo "$(g$()it log --output=x -1)"' \
+    'echo "$\
+(true # )
+ echo '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
+    'echo "$(true # )
+ echo '"'"'"'"'"') $(gi\
+t log --output=x -1)"; echo \'"'"''; do
+    assert_hook_refuses_naming "quoted substitution rejects hidden command names" \
+      "${quoted_command}" 'double-quoted substitution'
+  done
   # shellcheck disable=SC2016
   assert_hook_refuses_naming "a separate protected command also triggers the conservative refusal" \
     'echo "$(date)"; git log -1' 'double-quoted substitution'
