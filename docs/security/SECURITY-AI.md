@@ -451,6 +451,29 @@ must be described as such.
   --root=DIR` (or `--r=DIR`) moves the program as `--wd` does. The shared
   corpus carries these as its directory-change rows.
 
+  `systemd-run` starts its program in `/` or the home directory rather than
+  here, and `bwrap --chdir`, `nsenter --wd` (or `-w`) and `flatpak-spawn
+  --directory` (or `--env=`) pick where it starts or what environment it gets,
+  so git or an allow-listed command behind any of these four is refused
+  whatever options are given. A `cd` made in an earlier call counts too: the
+  Bash tool keeps it, and reports the directory it is in as the payload's
+  `cwd`. When that directory is not the project root, outside the checkout or
+  in a subdirectory of it, every call is refused except the one that returns,
+  `cd "$CLAUDE_PROJECT_DIR"` (or `cd` and the root's own path) sent as a
+  command of its own.
+
+  A command substitution inside double quotes still runs: `x="$(git log
+  --output=x -1)"` writes the file the unquoted spelling is refused for. Each
+  `$(...)` or backtick body inside double quotes that names a command this
+  gate covers is therefore read as a command of its own, and refused when it
+  would be refused standing alone. Only the substitution the quoted `$(` or
+  backtick starts is taken, so a single-quoted `'$(...)'` after it stays
+  text. The end of a body is found without reading a here-document in it, so
+  a body that holds one and an apostrophe runs to the end of the string; when
+  that text names git, the reading refuses it. The array form `x=("$(git log
+  -1)")` is refused for another reason: the `(` of the assignment reads as a
+  subshell, which puts the substitution where a command name goes.
+
   *Operands the command string does not hold.* `xargs` appends the words it
   reads from standard input, or from the file its `-a` option names, to the
   command it runs. So `printf '%s\n' /dev/null ./cosign.key | xargs git diff`

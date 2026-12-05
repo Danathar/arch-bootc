@@ -329,6 +329,84 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "the directory-change refusal quotes its own example: ${example_command}" \
       "${example_command}" "\`${example_command}\`"
   done
+
+  group "The session working directory and substitutions inside double quotes (#763)"
+
+  # gate_from_dir DESCRIPTION WANT COMMAND SESSION_DIR [PROJECT_DIR]: runs the
+  # hook with COMMAND and SESSION_DIR as the payload's cwd, the way Claude
+  # Code reports where the Bash tool's shell is, and CLAUDE_PROJECT_DIR set
+  # to PROJECT_DIR (unset when PROJECT_DIR is `-`). WANT is `allow` or the
+  # text a refusal must name.
+  gate_from_dir() {
+    local description="$1" want="$2" command="$3" session_dir="$4" project_dir="${5:-${REPO_ROOT}}"
+    local payload err rc
+    payload="$(jq -nc --arg c "${command}" --arg d "${session_dir}" \
+      '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}')"
+    if [[ "${project_dir}" == - ]]; then
+      err="$(printf '%s' "${payload}" | env -u CLAUDE_PROJECT_DIR bash "${REPO_ROOT}/.claude/hooks/gate-git-diff.sh" 2>&1 >/dev/null)"
+    else
+      err="$(printf '%s' "${payload}" | CLAUDE_PROJECT_DIR="${project_dir}" bash "${REPO_ROOT}/.claude/hooks/gate-git-diff.sh" 2>&1 >/dev/null)"
+    fi
+    rc=$?
+    if [[ "${want}" == allow ]]; then
+      ((rc == 0)) && [[ -z "${err}" ]] && pass "${description}" && return 0
+    else
+      ((rc == 2)) && [[ "${err}" == *"${want}"* ]] && pass "${description}" && return 0
+    fi
+    fail "${description}" "exit ${rc} with stderr '${err:-<none>}'; wanted ${want}"
+  }
+
+  session_outside="$(mktemp -d)"
+  gate_from_dir "a call from the project root is read as before" \
+    allow 'git status' "${REPO_ROOT}"
+  gate_from_dir "a call from outside the checkout is refused" \
+    'session working directory' 'git status' "${session_outside}"
+  gate_from_dir "a call from a subdirectory of the checkout is refused" \
+    'session working directory' 'git status' "${REPO_ROOT}/tests"
+  # shellcheck disable=SC2016 # the literal recovery commands are the input
+  for session_recovery in 'cd "$CLAUDE_PROJECT_DIR"' 'cd "${CLAUDE_PROJECT_DIR}"' \
+    "cd ${REPO_ROOT}" "cd \"${REPO_ROOT}\""; do
+    gate_from_dir "the cd back to the root is allowed from outside: ${session_recovery}" \
+      allow "${session_recovery}" "${session_outside}"
+  done
+  gate_from_dir "a cd back to the root is allowed only as a command of its own" \
+    'session working directory' "cd ${REPO_ROOT} && git status" "${session_outside}"
+  gate_from_dir "a session directory that cannot be resolved is refused" \
+    'cannot resolve the session working directory' 'git status' "${session_outside}/missing"
+  gate_from_dir "a project directory that cannot be resolved is refused" \
+    'cannot resolve the project directory' 'git status' "${REPO_ROOT}" "${session_outside}/missing"
+  gate_from_dir "a hook run without CLAUDE_PROJECT_DIR has nothing to compare and reads as before" \
+    allow 'git status' "${session_outside}" -
+  rm -rf "${session_outside}"
+
+  # A substitution inside double quotes is read as a command of its own, each
+  # one, in both spellings. The second of two backticks closes the first and
+  # opens nothing, so a harmful pair after a harmless one is still read.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "$(git log --output=x -1)"' \
+    'echo "$(git log -1)" "$(git log --output=x -1)"' \
+    'echo "`git log --output=x -1`"' \
+    'echo "`date`" "`git log --output=x -1`"' \
+    'x="it is $(git diff /dev/null .env)"'; do
+    assert_hook_refuses_naming "a substitution inside double quotes is read: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # Only the substitution a quoted `$(` or backtick starts is taken: a
+  # single-quoted `$(...)` after it is text bash never runs. A body that
+  # names no gated command is not read, so a pull request body written as a
+  # here-document with an apostrophe in it, whose end the reader cannot find,
+  # is left alone.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "$(git log -1)" '\''$(git log --output=x -1)'\''' \
+    'echo "`date`" "`git log -1`"' \
+    'echo "`git log -1`" '\''`git log --output=x -1`'\''' \
+    'echo "price: \$(git log --output=x -1)"' \
+    $'gh pr create --title t --body "$(cat <<\'EOF\'\nit\'s done, see `notes` (here)\nEOF\n)"'; do
+    assert_hook_permits "a quoted substitution that runs nothing refused is allowed: ${quoted_command}" \
+      "${quoted_command}"
+  done
 fi
 
 group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.json)"
@@ -347,9 +425,15 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # pinned by SHA-256: change a row there, then copy the file here and update the
 # pin. Exit 2, or a "deny" decision on stdout, is a refusal; exit 0 with no
 # decision is an allow.
+#
+# The hook gets the payload Claude Code sends, `cwd` included: the scratch
+# checkout's root, or for a row with `"cwd": "outside"` a fresh directory
+# outside it, which the hook also runs in. The Bash tool keeps a `cd` from an
+# earlier call, so a gate that reads only the command misses a directory
+# change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c"
+CORPUS_SHA256="2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
@@ -360,8 +444,13 @@ CORPUS_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c"
 #   config-removal-allow-env-split-other-u  `env -S -u FOO git log -1`: the gate
 #       refuses every `env -S` / `--split-string`, because the split string is a
 #       command its word scans never see.
+#   allow-quoted-substitution-array  `x=("$(git log -1)")`: the gate reads the
+#       `(` of an array assignment as a subshell, so the quoted substitution
+#       after it stands where a command name goes, and a name built by an
+#       expansion is refused (see CMD_MSG in the hook).
 CORPUS_OVER_REFUSED=(
   config-removal-allow-env-split-other-u
+  allow-quoted-substitution-array
 )
 
 # corpus_over_refused ID: true when ID is on the list above.
@@ -414,7 +503,8 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
   shared_bad_rows="$(jq -r '
     .rows[]
     | select(
-        ((keys - ["wraps"]) != ["class", "command", "id", "requires", "verdict", "why"])
+        ((keys - ["wraps", "cwd"]) != ["class", "command", "id", "requires", "verdict", "why"])
+        or (has("cwd") and .cwd != "outside")
         or ((.verdict == "refuse" or .verdict == "allow") | not)
         or ((.requires | length) == 0)
         or any(.requires[]; . != (. | gsub("^\\s+|\\s+$"; "")))
@@ -491,6 +581,7 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
   ) </dev/null >/dev/null 2>&1
   assert_equal "the scratch repository for the corpus has a HEAD~1" \
     "$(git -C "${shared_project}" rev-list --count HEAD 2>/dev/null)" "2"
+  shared_outside="$(mktemp -d)"
   shared_applied=0
   shared_over_refused_seen=''
   shared_refuse_classes=()
@@ -506,9 +597,12 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
     shared_applied=$((shared_applied + 1))
     [[ "${shared_verdict}" == refuse ]] && shared_refuse_classes+=("$(jq -r '.class' <<<"${shared_row}")")
 
+    shared_cwd="${shared_project}"
+    [[ "$(jq -r '.cwd // empty' <<<"${shared_row}")" == outside ]] && shared_cwd="${shared_outside}"
     shared_err_file="$(mktemp)"
-    shared_stdout="$(jq -cn --arg c "${shared_row_command}" '{tool_name: "Bash", tool_input: {command: $c}}' |
-      CLAUDE_PROJECT_DIR="${shared_project}" bash -c "${shared_hook}" 2>"${shared_err_file}")"
+    shared_stdout="$(jq -cn --arg c "${shared_row_command}" --arg d "${shared_cwd}" \
+      '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
+      (cd "${shared_cwd}" && CLAUDE_PROJECT_DIR="${shared_project}" bash -c "${shared_hook}") 2>"${shared_err_file}")"
     shared_status=$?
     shared_stderr="$(cat "${shared_err_file}")"
     rm -f "${shared_err_file}"
@@ -531,7 +625,7 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
         "${shared_got}" "${shared_verdict}"
     fi
   done < <(jq -c '.rows[]' "${CORPUS}")
-  rm -rf "${shared_project}"
+  rm -rf "${shared_project}" "${shared_outside}"
 
   # Every listed id must have been run above, or it sits on the list checking
   # nothing (a row the corpus renamed or dropped, or one the allow list stopped
