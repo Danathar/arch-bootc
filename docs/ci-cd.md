@@ -334,7 +334,10 @@ fail. The job also runs the `lint` job's `ShellCheck` step, because it is the
 check the ruleset on `main` requires and `lint` is not: a pull request with a
 ShellCheck finding cannot merge. The job needs only the checkout and the pinned
 ShellCheck container, and finishes well before the build would, so it costs no
-meaningful wall-clock time.
+meaningful wall-clock time. Both jobs pull that container in a step of its own
+first, with a two-minute limit on each of four attempts, so one stalled or
+refused request to Docker Hub does not turn the check red. Four failed attempts
+still do.
 
 One step now runs ahead of it, for the tests that run a shipped script as a
 program rather than sourcing its helpers. `ostree-pkg-diff` is the case in

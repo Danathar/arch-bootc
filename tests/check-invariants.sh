@@ -1879,9 +1879,9 @@ fi
 # covers the operands, the flags and anything that would swallow a failure.
 # The branch protection group holds docs-tests.yml's `test` job to this one,
 # but only job lines, so the image its copy runs is compared here too.
-shellcheck_step() { # job
-  cicd_job "${BUILD_WORKFLOW}" "$1" | awk '
-    /^      - / { grab = ($0 == "      - name: ShellCheck") }
+shellcheck_step() { # job [step name]
+  cicd_job "${BUILD_WORKFLOW}" "$1" | awk -v want="      - name: ${2:-ShellCheck}" '
+    /^      - / { grab = ($0 == want) }
     grab && !/^[[:space:]]*(#|$)/
   '
 }
@@ -1897,6 +1897,27 @@ assert_equal "the required test job runs the same ShellCheck step as the lint jo
 assert_equal "docs-tests.yml pins the ShellCheck image build.yml pins" \
   "$(grep -E '^  SHELLCHECK_IMAGE:' .github/workflows/docs-tests.yml)" \
   "$(grep -E '^  SHELLCHECK_IMAGE:' "${BUILD_WORKFLOW}")"
+
+# `docker run` pulls a missing image once and waits as long as the registry
+# makes it (#770), so each of those jobs pulls it first, in a step whose
+# retries tests/test-nightly-compliance.sh runs. The step has to come directly
+# before the one that uses the image, and the two copies have to stay one.
+SHELLCHECK_PULL_STEP="Pull the ShellCheck image"
+lint_pull="$(shellcheck_step lint "${SHELLCHECK_PULL_STEP}")"
+if grep -q 'docker pull' <<<"${lint_pull}"; then
+  pass "the lint job's image pull step was read"
+else
+  fail "the lint job's image pull step was read" \
+    "no '${SHELLCHECK_PULL_STEP}' step running docker pull in the lint job"
+fi
+assert_equal "the required test job pulls the ShellCheck image the way the lint job does" \
+  "$(shellcheck_step test "${SHELLCHECK_PULL_STEP}")" "${lint_pull}"
+for pull_job in lint test; do
+  assert_equal "the ${pull_job} job pulls the ShellCheck image directly before running it" \
+    "$(cicd_job "${BUILD_WORKFLOW}" "${pull_job}" | sed -n 's/^      - name: //p' |
+      awk -v pull="${SHELLCHECK_PULL_STEP}" 'previous == pull { print } { previous = $0 }')" \
+    ShellCheck
+done
 
 # ---------------------------------------------------------------------------
 group "Test execution allow-list (.claude/settings.json allows ./tests/run-tests.sh unprompted)"
