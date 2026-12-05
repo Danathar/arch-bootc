@@ -171,7 +171,7 @@ passes, while the three builds are still running.
 ## What merges automatically
 
 Almost all of it — `digest`, `pin`, `pinDigest`, `patch`, `minor` and `major` — squash-merged
-once the build is green.
+once the build is green by Renovate, or earlier by the hive (see below).
 
 The one exception: a **major** version bump of `bootc-dev/bootc` never automerges, regardless
 of build status. The PR build only proves the Containerfile still compiles bootc and passes
@@ -190,10 +190,11 @@ The required checks are not the build. The ruleset on `main` requires only
 `Shell tests and coverage`, which does not build the image. So on the hive route **the image
 builds may still be running, and may later fail, after the update is already on `main`**. This
 is what happens in practice: #749, #757 and #762 merged within two minutes of that check
-passing, 14 to 21 minutes before their builds finished. All three builds passed. If one fails,
-the build on `main` fails too, nothing is pushed or signed, and the published image stays where
-it was until the update is fixed or reverted. That is the accepted cost of the faster merge
-(#744, #769).
+passing, 14 to 21 minutes before their builds finished. All three builds passed. Each flavor
+builds and publishes on its own (`fail-fast: false`): if one flavor's build fails on `main`,
+nothing is pushed or signed for that flavor, and its published image stays where it was until
+the update is fixed or reverted. Flavors whose builds pass still publish the update. That is the
+accepted cost of the faster merge (#744, #769).
 
 For Renovate's own merge, the gate is the PR build, and it is worth knowing precisely what that
 proves and what it does not:
