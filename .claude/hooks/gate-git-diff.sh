@@ -441,33 +441,6 @@ fi
 
 
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || true
-# The lexer keeps double-quoted words together, but substitutions inside them
-# execute as commands. Re-read without double quotes as an additional,
-# conservative check; the original reading still handles the actual quoting.
-quote='' escaped=0 quoted_substitution=0
-for ((quote_i = 0; quote_i < ${#command_string}; quote_i++)); do
-  quote_ch="${command_string:quote_i:1}"
-  # shellcheck disable=SC2016 # match a literal substitution marker
-  if ((escaped)); then
-    escaped=0
-  elif [[ "${quote_ch}" == $'\\' && "${quote}" != "'" ]]; then
-    escaped=1
-  elif [[ -z "${quote}" && ( "${quote_ch}" == "'" || "${quote_ch}" == '"' ) ]]; then
-    quote="${quote_ch}"
-  elif [[ "${quote_ch}" == "${quote}" ]]; then
-    quote=''
-  elif [[ "${quote}" == '"' ]] &&
-    [[ "${quote_ch}" == '`' || "${command_string:quote_i:2}" == '$(' ]]; then
-    quoted_substitution=1
-    break
-  fi
-done
-if ((quoted_substitution)); then
-  unquoted_command="${command_string//\"/}"
-  reason="$(jq -nc --arg c "${unquoted_command}" '{tool_name: "Bash", tool_input: {command: $c}}' |
-    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
-    refuse "${reason:-blocked: reading a quoted substitution failed}"
-fi
 
 
 # The shape of every brace expansion bash performs: a `{`, then a `,` or a
@@ -823,6 +796,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
   if [[ -n "${raw_quote}" ]]; then
     # A substitution inside double quotes runs. Take its body from here,
     # where comments and here-documents are already accounted for.
+    # shellcheck disable=SC2016 # the literal `$(` is the text matched
     if [[ "${raw_quote}" == '"' ]] && ((i >= quoted_subst_end)) &&
       [[ "${ch}" == '`' || "${ch}${next}" == '$(' ]]; then
       add_heredoc_substitutions "${command_string:i}" 1

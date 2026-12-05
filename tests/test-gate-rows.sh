@@ -200,6 +200,27 @@ if ((settings_readable)); then
   # shellcheck disable=SC2016 # the hook, not this test shell, inspects this command
   assert_hook_permits "an apostrophe before a harmless quoted substitution is still allowed" \
     'echo "it'\''s $(git log -1)"'
+  # Each quoted substitution is read by itself: a harmful first one is not
+  # traded for a harmless one after it, in either spelling.
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
+  for quoted_command in \
+    'echo "$(git log --output=x -1)" "$(true)"' \
+    'echo "`git log --output=x -1`" "`true`"'; do
+    assert_hook_refuses_naming "each quoted substitution is read, not only the last: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # A substitution marker inside the body already taken (here in single quotes
+  # within it) is part of that body, not the start of another reading.
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects these commands
+  for quoted_command in \
+    'echo "$(echo '\''$(git log --output=x -1)'\'')"' \
+    'echo "$(echo '\''`git log --output=x -1`'\'')"'; do
+    assert_hook_permits "text inside a quoted substitution's body is not read twice: ${quoted_command}" \
+      "${quoted_command}"
+  done
+  # The list of bodies starts empty, whatever the environment holds.
+  quoted_substs='git log --output=x -1' \
+    assert_hook_permits "an inherited quoted_substs variable is not read as a command" 'git status'
 
   # The settings pass at the end of the hook: the spellings the shared corpus
   # has no row for. Dropping any one of the branches they reach leaves every

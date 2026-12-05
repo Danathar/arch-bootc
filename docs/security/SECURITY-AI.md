@@ -459,13 +459,12 @@ must be described as such.
   starts its program in a different working directory by default, so a gated
   command behind it is refused too.
 
-  A double-quoted command substitution is checked again without double quotes
-  as well as in its original form. This conservative second reading can refuse
-  some harmless quoted text, but catches commands executed inside the quotes.
-  Each such substitution is also read as a command of its own, taken from the
-  main reading where comments and here-document bodies are already accounted
-  for, so an apostrophe or `#` inside the quotes (`echo "it's $(...)"`) or in
-  an earlier comment cannot hide it.
+  A double-quoted command substitution runs, so each one is read as a command
+  of its own as well as in its original form. Its body is taken from the main
+  reading, where comments and here-document bodies are already accounted for,
+  so an apostrophe or `#` inside the quotes (`echo "it's $(...)"`) or in an
+  earlier comment cannot hide it, and every substitution in the string is
+  read, not only the last.
 
   *Operands the command string does not hold.* `xargs` appends the words it
   reads from standard input, or from the file its `-a` option names, to the
