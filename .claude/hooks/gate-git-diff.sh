@@ -490,6 +490,8 @@ globs=()     # 1 when the word carries a `*`, `?` or `[` bash would expand
 raw_word=''
 raw_glob=0
 raw_quote=''
+raw_ansi=0 # single quote opened by an unquoted $; backslashes escape within it
+quoted_substitution=0 # double-quoted substitutions are opaque to the main reader
 raw_escaped=0
 redirect_pending=0 # the next word is the target of a redirection
 redirect_op=''     # the operator of that redirection, as typed
@@ -732,6 +734,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
   next="${command_string:i+1:1}"
   if ((i == heredoc_end)); then
     raw_quote=''
+    raw_ansi=0
     extglob_depth=0
     heredoc_literal=0
     heredoc_end=-1
@@ -742,7 +745,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
   after_redirect=0
   if ((raw_escaped)); then
     raw_escaped=0
-    if [[ "${ch}" == $'\n' ]]; then
+    if [[ "${ch}" == $'\n' ]] && ((!raw_ansi)); then
       raw_word="${raw_word%\\}"
     else
       raw_word+="${ch}"
@@ -764,10 +767,17 @@ for ((i = 0; i < ${#command_string}; i++)); do
     fi
   fi
   if [[ -n "${raw_quote}" ]]; then
+    # A quoted substitution can contain its own quotes and shell syntax, so
+    # this reader cannot safely use the outer quote to delimit its command.
+    # shellcheck disable=SC2016 # literal substitution opener
+    if [[ "${raw_quote}" == '"' && ( "${ch}${next}" == '$(' || "${ch}" == '`' ) ]]; then
+      quoted_substitution=1
+    fi
     raw_word+="${ch}"
     if [[ "${ch}" == "${raw_quote}" ]]; then
       raw_quote=''
-    elif [[ "${raw_quote}" == '"' && "${ch}" == $'\\' ]]; then
+      raw_ansi=0
+    elif [[ ( "${raw_quote}" == '"' || ${raw_ansi} == 1 ) && "${ch}" == $'\\' ]]; then
       raw_escaped=1
     fi
     continue
@@ -805,6 +815,18 @@ for ((i = 0; i < ${#command_string}; i++)); do
   $'\\')
     raw_escaped=1
     raw_word+="${ch}"
+    ;;
+  '$')
+    # Only an unescaped dollar opens ANSI-C quoting. Consume the quote here
+    # so an escaped dollar followed by an ordinary quote cannot open it.
+    if ((!heredoc_literal)) && [[ "${next}" == "'" ]]; then
+      raw_word+="$'"
+      raw_quote="'"
+      raw_ansi=1
+      ((i++))
+    else
+      raw_word+="${ch}"
+    fi
     ;;
   "'" | '"')
     # Plain text in a here-document body bash expands, and no part of a word.
@@ -3440,5 +3462,13 @@ check_settings_env_segment "${segment_words[@]}"
 
 # env -C in front of git or an allow-listed command (see `check_gated_command`).
 ((saw_env_chdir)) && refuse "${DIRCHANGE_MSG}"
+
+# An opaque double-quoted substitution may run in a directory changed by an
+# earlier command, or hide a protected command behind its own quotes. Refuse
+# conservatively when the string names a protected command; separating calls
+# avoids guessing where the substitution ends or which directory it inherits.
+if ((quoted_substitution)) && mentions_gated_command "${command_string}"; then
+  refuse 'blocked: a double-quoted substitution alongside a protected command cannot be checked reliably. Run them as separate commands.'
+fi
 
 exit 0

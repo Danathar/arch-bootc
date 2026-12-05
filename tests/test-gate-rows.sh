@@ -130,6 +130,28 @@ if ((settings_readable)); then
     fi
   }
 
+  # ANSI-C quotes let a backslash escape a quote; the next command must not
+  # disappear into a single quote that Bash already closed.
+  # shellcheck disable=SC2016 # these strings are input to the hook
+  for ansi_command in \
+    'echo $'"'"'\'"'"''"'"' ; git log --output=x -1' \
+    'echo $'"'"'\'"'"''"'"' "$(git log --output=x -1)"'; do
+    assert_hook_refuses_naming "escaped ANSI quote does not hide a later command" \
+      "${ansi_command}" 'blocked:'
+  done
+  # shellcheck disable=SC2016 # these substitutions are input to the hook
+  for quoted_command in \
+    'cd /tmp && x="$(git log -p -1)"' \
+    'cd /tmp; echo "$(git diff)"' \
+    'cd /tmp; echo "`git log -1`"'; do
+    assert_hook_refuses_naming "a quoted substitution cannot hide a protected command after cd" \
+      "${quoted_command}" 'blocked:'
+  done
+  # shellcheck disable=SC2016 # input is not executed by this test
+  assert_hook_permits "a harmless ANSI-C quote remains allowed" 'echo $'"'"'\'"'"''"'"''
+  # shellcheck disable=SC2016 # input is not executed by this test
+  assert_hook_permits "a harmless quoted substitution remains allowed" 'echo "$(printf hello)"'
+
   # The settings pass at the end of the hook: the spellings the shared corpus
   # has no row for. Dropping any one of the branches they reach leaves every
   # corpus row passing.
