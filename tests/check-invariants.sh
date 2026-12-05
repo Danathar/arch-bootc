@@ -2392,14 +2392,42 @@ if ((renovate_readable)); then
   # that matches nothing. Renovate does not warn about it, and the two rules
   # here that carry a safety decision -- never digest-pin shellcheck,
   # never automerge a major bootc -- would both fail open that way.
-  unmatched_rule_deps=""
-  while IFS= read -r ruled_dep; do
-    [[ -z "${ruled_dep}" ]] && continue
-    contains_exactly "${ruled_dep}" "${manager_deps[@]}" \
-      || unmatched_rule_deps+="${ruled_dep} "
-  done < <(jq -r '[.packageRules[] | (.matchPackageNames // [])[]] | unique[]' "${RENOVATE}")
+  #
+  # A hold is the exception: matchPackageNames plus `labels: []` and nothing
+  # else (a description aside), which docs/renovate.md adds in a revert PR to
+  # keep the hive off a reverted update. That package is often one a built-in
+  # manager tracks (the archlinux base image, an action), so no custom manager
+  # produces its name.
+  unmatched_rule_deps() {
+    local config="$1" ruled_dep unmatched=""
+    while IFS= read -r ruled_dep; do
+      [[ -z "${ruled_dep}" ]] && continue
+      contains_exactly "${ruled_dep}" "${manager_deps[@]}" \
+        || unmatched+="${ruled_dep} "
+    done < <(jq -r '
+      [ .packageRules[]
+        | select((.labels == [] and (keys - ["description", "labels", "matchPackageNames"]) == []) | not)
+        | (.matchPackageNames // [])[] ] | unique[]' "${config}")
+    printf '%s' "${unmatched}"
+  }
   assert_equal "every packageRule names a dependency some manager produces" \
-    "${unmatched_rule_deps}" ""
+    "$(unmatched_rule_deps "${RENOVATE}")" ""
+
+  # The tree normally carries no hold, so the exemption is exercised on a copy.
+  hold_config="$(mktemp)"
+  jq '.packageRules += [{"matchPackageNames": ["docker.io/archlinux/archlinux"], "labels": []}]' \
+    "${RENOVATE}" >"${hold_config}"
+  assert_equal "a hold on the archlinux base image is accepted" \
+    "$(unmatched_rule_deps "${hold_config}")" ""
+  jq '.packageRules += [
+      {"matchPackageNames": ["example/with-effect"], "labels": [], "enabled": false},
+      {"matchPackageNames": ["example/with-label"], "labels": ["hive-review"]},
+      {"matchPackageNames": ["example/no-labels"]}]' \
+    "${RENOVATE}" >"${hold_config}"
+  assert_equal "any other unmatched packageRule is still reported" \
+    "$(unmatched_rule_deps "${hold_config}")" \
+    "example/no-labels example/with-effect example/with-label "
+  rm -f -- "${hold_config}"
 
   digest_disabled=()
   while IFS= read -r disabled_dep; do

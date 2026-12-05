@@ -285,7 +285,9 @@ finished (see [What merges automatically](#what-merges-automatically)), so an up
 build then fails is already on `main`, not held. Revert it. Renovate may then raise the same
 update again, and the general rule would label that PR `hive-review`, so the hive could merge it
 before its build goes red. So in the revert PR, also add a `packageRules` entry for that package,
-placed after the automerge rule, with `matchPackageNames` and `"labels": []`. Leave the new
+placed after the automerge rule, with `matchPackageNames` and `"labels": []` and nothing else
+but an optional `description`; `tests/check-invariants.sh` rejects any other rule naming a
+package no custom manager produces, such as the base image or an action. Leave the new
 Renovate PR open if it goes red, write the hold up here, and remove the entry when the hold
 clears.
 
