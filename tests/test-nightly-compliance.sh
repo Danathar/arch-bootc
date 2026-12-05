@@ -21,6 +21,9 @@ set -uo pipefail
 # and formats the sign step chooses are only correct relative to what this
 # job's verify step can still read, and the assertions tying the two together
 # were already here before either body was executed.
+#
+# Last, build.yml's `Pull the ShellCheck image`, the other registry request a
+# red check has come down to.
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
@@ -1734,6 +1737,126 @@ output="$(
 status=$?
 assert_status "an unset digest fails the move step" 1 "${status}"
 assert_equal "an unset digest never moves latest" "" "$(cat "${MOVE_CALL_LOG}")"
+
+# --- the pull ahead of ShellCheck -------------------------------------------
+#
+# `Shell tests and coverage` went red on main because the one pull `docker run`
+# makes sat for eight minutes and then lost its connection to Docker Hub's token
+# endpoint (#770). The step run here pulls first, bounds each attempt and
+# retries. check-invariants.sh holds the `test` job's copies to this one.
+#
+# No container runtime, no root and no waiting: `sudo`, `timeout`, `docker` and
+# `sleep` are shadowed on PATH. The `timeout` stub records the limits and runs
+# the command, and `docker` fails as many times as a case asks.
+
+PULL_STEP="Pull the ShellCheck image"
+pull_run="$(workflow_step_run "${BUILD_WORKFLOW}" lint "${PULL_STEP}")"
+assert_extracted "the image pull step's body is still where this test expects it" \
+  "${pull_run}"
+# shellcheck disable=SC2016
+assert_absent "the image pull step's body is plain shell" "${pull_run}" '${{'
+
+PULL_DIR="${WORK_DIR}/pull"
+PULL_STUBS="${PULL_DIR}/bin"
+PULL_CALL_LOG="${PULL_DIR}/calls"
+PULL_SLEEP_LOG="${PULL_DIR}/sleeps"
+PULL_IMAGE="docker.io/example/shellcheck:v0.0.0"
+mkdir -p "${PULL_STUBS}"
+
+cat >"${PULL_STUBS}/sudo" <<'STUB'
+#!/usr/bin/env bash
+exec "$@"
+STUB
+
+cat >"${PULL_STUBS}/timeout" <<'STUB'
+#!/usr/bin/env bash
+set -uo pipefail
+printf '%s\n' "$*" >>"${PULL_CALL_LOG}"
+while [[ "${1:-}" == -* ]]; do shift; done
+shift
+exec "$@"
+STUB
+
+cat >"${PULL_STUBS}/docker" <<'STUB'
+#!/usr/bin/env bash
+set -uo pipefail
+if (($(wc -l <"${PULL_CALL_LOG}") <= PULL_FAILURES)); then
+  printf 'failed to fetch anonymous token: connection reset by peer\n' >&2
+  exit "${PULL_FAILURE_STATUS}"
+fi
+STUB
+
+cat >"${PULL_STUBS}/sleep" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >>"${PULL_SLEEP_LOG}"
+STUB
+chmod +x "${PULL_STUBS}/sudo" "${PULL_STUBS}/timeout" "${PULL_STUBS}/docker" \
+  "${PULL_STUBS}/sleep"
+
+run_pull() { # failures [exit status of a failed attempt]
+  : >"${PULL_CALL_LOG}"
+  : >"${PULL_SLEEP_LOG}"
+  PATH="${PULL_STUBS}:${PATH}" \
+    PULL_CALL_LOG="${PULL_CALL_LOG}" \
+    PULL_SLEEP_LOG="${PULL_SLEEP_LOG}" \
+    PULL_FAILURES="$1" \
+    PULL_FAILURE_STATUS="${2:-1}" \
+    SHELLCHECK_IMAGE="${PULL_IMAGE}" \
+    "${BASH}" --noprofile --norc -c "${pull_run}"
+}
+
+pull_attempt="--kill-after=10 120 docker pull --quiet ${PULL_IMAGE}"
+
+output="$(run_pull 0 2>&1)"
+status=$?
+assert_status "a pull that works first time passes" 0 "${status}"
+assert_equal "it is tried once, with a limit on the attempt" \
+  "${pull_attempt}" "$(cat -- "${PULL_CALL_LOG}")"
+assert_equal "a pull that works first time waits for nothing" \
+  "" "$(cat -- "${PULL_SLEEP_LOG}")"
+
+output="$(run_pull 3 2>&1)"
+status=$?
+assert_status "a pull that works on the fourth attempt passes" 0 "${status}"
+assert_equal "every attempt asks for the same image under the same limit" \
+  "$(printf '%s\n' "${pull_attempt}" "${pull_attempt}" "${pull_attempt}" "${pull_attempt}")" \
+  "$(cat -- "${PULL_CALL_LOG}")"
+assert_equal "the waits between attempts grow" \
+  "15 30 60" "$(tr '\n' ' ' <"${PULL_SLEEP_LOG}" | sed 's/ $//')"
+
+# 124 is what `timeout` exits with when it cuts a stalled attempt off.
+output="$(run_pull 1 124 2>&1)"
+status=$?
+assert_status "an attempt that timed out is retried" 0 "${status}"
+assert_equal "one timed-out attempt costs one more" "2" \
+  "$(wc -l <"${PULL_CALL_LOG}" | tr -d ' ')"
+
+output="$(run_pull 99 2>&1)"
+status=$?
+assert_status "a pull that never works fails the step" 1 "${status}"
+assert_equal "the attempts are bounded at four" "4" \
+  "$(wc -l <"${PULL_CALL_LOG}" | tr -d ' ')"
+assert_contains "the failure names the image" "${output}" \
+  "error: could not pull ${PULL_IMAGE} in 4 attempts"
+
+# A job cut off by its own timeout-minutes reports no reason, so the longest
+# the step can take has to leave room for the rest of each job: four minutes
+# in `lint`, eight in `test`, which also runs the suite.
+pull_worst=$((4 * (120 + 10)))
+while IFS= read -r pull_delay; do
+  pull_worst=$((pull_worst + pull_delay))
+done <"${PULL_SLEEP_LOG}"
+for pull_budget in lint:240 test:480; do
+  pull_job="${pull_budget%:*}"
+  pull_minutes="$(workflow_job_block "${BUILD_WORKFLOW}" "${pull_job}" |
+    sed -n 's/^    timeout-minutes: //p')"
+  if ((pull_worst + ${pull_budget#*:} <= ${pull_minutes:-0} * 60)); then
+    check "the slowest failing pull fits the ${pull_job} job's timeout" 0
+  else
+    check "the slowest failing pull fits the ${pull_job} job's timeout" 1 \
+      "${pull_worst}s of pulling does not leave ${pull_budget#*:}s of ${pull_minutes:-no} minutes"
+  fi
+done
 
 printf '1..%d\n' "${tests_run}"
 if ((failures > 0)); then

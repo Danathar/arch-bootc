@@ -48,6 +48,30 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # Pulled in a step of its own because `docker run` pulls a missing image
+      # once, with no time limit: on 2026-12-03 such a pull sat for eight
+      # minutes, lost its connection to Docker Hub's token endpoint and turned
+      # the required check on `main` red (#770). Each attempt here is cut off
+      # after two minutes and retried, and the ShellCheck step then runs the
+      # image already on the runner. The worst case, four attempts of 130
+      # seconds plus 105 seconds of waiting, stays inside this job's and the
+      # `test` job's timeout-minutes. Four failures still fail the job.
+      # tests/test-nightly-compliance.sh runs this body.
+      - name: Pull the ShellCheck image
+        run: |
+          set -euo pipefail
+          delays=(15 30 60)
+          for ((i = 0; i <= ${#delays[@]}; i++)); do
+            if sudo timeout --kill-after=10 120 docker pull --quiet "${SHELLCHECK_IMAGE}"; then
+              exit 0
+            fi
+            if ((i < ${#delays[@]})); then
+              echo "Pull failed, retrying in ${delays[i]}s..."
+              sleep "${delays[i]}"
+            fi
+          done
+          echo "error: could not pull ${SHELLCHECK_IMAGE} in $((${#delays[@]} + 1)) attempts" >&2
+          exit 1
       - name: ShellCheck
         run: |
           set -euo pipefail
@@ -102,6 +126,25 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The `lint` job's image pull again, for the copy of its ShellCheck step
+      # below. The rationale is on the `lint` copy, and
+      # tests/check-invariants.sh fails if the two copies' active lines differ.
+      - name: Pull the ShellCheck image
+        run: |
+          set -euo pipefail
+          delays=(15 30 60)
+          for ((i = 0; i <= ${#delays[@]}; i++)); do
+            if sudo timeout --kill-after=10 120 docker pull --quiet "${SHELLCHECK_IMAGE}"; then
+              exit 0
+            fi
+            if ((i < ${#delays[@]})); then
+              echo "Pull failed, retrying in ${delays[i]}s..."
+              sleep "${delays[i]}"
+            fi
+          done
+          echo "error: could not pull ${SHELLCHECK_IMAGE} in $((${#delays[@]} + 1)) attempts" >&2
+          exit 1
+
       # The `lint` job's ShellCheck step again. This job is the one check the
       # ruleset on `main` requires and `lint` is not, while build_push waits on
       # both: a pull request with a red `lint` could be merged and then stop
