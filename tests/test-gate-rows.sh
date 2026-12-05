@@ -132,7 +132,7 @@ if ((settings_readable)); then
 
   # The strings are inspected, not executed: comments, parameter expansions
   # and backtick escapes can conceal a protected command in quoted text.
-  # shellcheck disable=SC2016
+  # shellcheck disable=SC2016,SC1003 # literal shell text, including backslashes
   for quoted_command in \
     'echo "$(echo ${x:-)} '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
     'echo "$(true # )

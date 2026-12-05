@@ -766,6 +766,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
   fi
   if [[ -n "${raw_quote}" ]]; then
     # Inner quotes and comments can hide the true end of a substitution.
+    # shellcheck disable=SC2016 # match the literal substitution opener
     if [[ "${raw_quote}" == '"' && ( "${ch}${next}" == '$(' || "${ch}" == '`' ) ]]; then
       quoted_substitution=1
     fi
@@ -2927,15 +2928,6 @@ refuse_if_refused_alone() {
   refuse "${UNLISTED_PROGRAM_MSG} Here ${program} runs \`${inner}\`, and on its own that command is refused: ${reason:-the reading exited ${status}}"
 }
 
-# The reader treats a double-quoted substitution as an opaque word. Counting
-# parentheses cannot find its end reliably: comments and parameter expansions
-# can contain `)`, and backticks unescape their bodies. Refuse if a protected
-# program occurs anywhere in the string. A harmless separate command can also
-# be refused; splitting the calls makes their scope clear.
-if ((quoted_substitution)) && mentions_gated_command "${command_string}"; then
-  refuse 'blocked: a double-quoted substitution in a command string naming a protected program cannot be checked reliably. Run the substitution and protected command separately.'
-fi
-
 # The text `open_heredocs` had read as plain text, read with its quotes. Text
 # with no quote mark reads the same both ways.
 for text in "${heredoc_rereads[@]}"; do
@@ -3454,5 +3446,14 @@ check_settings_env_segment "${segment_words[@]}"
 
 # env -C in front of git or an allow-listed command (see `check_gated_command`).
 ((saw_env_chdir)) && refuse "${DIRCHANGE_MSG}"
+
+# The reader treats a double-quoted substitution as an opaque word. Counting
+# parentheses cannot find its end reliably: comments and parameter expansions
+# can contain `)`, and backticks unescape their bodies. Refuse if a protected
+# program occurs anywhere in the string. A harmless separate command can also
+# be refused; splitting the calls makes their scope clear.
+if ((quoted_substitution)) && mentions_gated_command "${command_string}"; then
+  refuse 'blocked: a double-quoted substitution in a command string naming a protected program cannot be checked reliably. Run the substitution and protected command separately.'
+fi
 
 exit 0
