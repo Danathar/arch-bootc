@@ -288,17 +288,23 @@ before its build goes red. So in the revert PR, also add a `packageRules` entry 
 placed after the automerge rule, with `matchPackageNames` and `"labels": []` and nothing else
 but an optional `description`; `tests/check-invariants.sh` rejects any other rule naming a
 package no custom manager produces, such as the base image or an action. Leave the new
-Renovate PR open if it goes red, write the hold up here, and remove the entry when the hold
-clears.
+Renovate PR open if it goes red, write the hold up (see below for where), and remove the entry
+when the hold clears.
 
 The cost is that a red PR sitting open is meaningless unless the reason is written down. So
-write it here.
+write it down.
 
-Write each hold as its own `###` subsection headed `<package>, held at <version> since
+For a package pinned on a `Containerfile` `ARG ..._VERSION=` line (bootc and libselinux), write
+each hold here as its own `###` subsection headed `<package>, held at <version> since
 <date>`, where `<version>` is the version the tree is still pinned to. `tests/check-invariants.sh`
 fails when that version no longer appears in a `Containerfile` `ARG ..._VERSION=` line, so a
 hold that has cleared cannot stay written up as live. Delete the subsection in the change that
 clears it.
+
+Any other package, such as the `archlinux` base image, an action, cosign, zizmor, chunkah or
+ShellCheck, has no such line, so a subsection for it fails that check. Do not add one. Put the
+reason, the held version and the date in the `description` of its `packageRules` hold entry, or,
+if it has no entry, in a comment on the red PR.
 
 Nothing is held right now. The last hold was bootc, at v1.16.10 from 2026-09-03 to
 2026-09-26: v1.16.11 started linking libselinux, which Arch does not ship. It cleared when the
