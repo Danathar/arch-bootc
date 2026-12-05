@@ -405,7 +405,8 @@ if ((settings_readable)); then
     'cd /tmp && x="$(git diff -- notes.txt .env)"' \
     'cd /tmp && echo "`git diff -- notes.txt .env`"' \
     'cd /tmp && x="$(git log -p -1)"' \
-    'cd /tmp; echo "$(git diff)"'; do
+    'cd /tmp; echo "$(git diff)"' \
+    'echo "`date`"; cd /tmp; x="$(git diff -- notes.txt .env)"'; do
     assert_hook_refuses_naming "a quoted substitution after a cd out of the checkout is refused: ${quoted_command}" \
       "${quoted_command}" 'blocked: a directory change'
   done
