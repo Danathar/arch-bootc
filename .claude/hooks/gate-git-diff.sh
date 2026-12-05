@@ -367,7 +367,7 @@ GIT_GLOBAL_MSG='blocked: a git global option written before the subcommand reach
 SETTINGS_ENV_MSG='blocked: this command takes git'"'"'s settings environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) away from git or overwrites it. .claude/settings.json sets safe.bareRepository=explicit through those variables so git refuses a bare repository a branch commits; without them git falls back to safe.bareRepository=all, and `git log -p` loads the planted folder'"'"'s config and runs the diff textconv program it names. `unset GIT_CONFIG_COUNT`, `export -n`, `declare +x` / `typeset +x` / `local +x`, `env -u GIT_CONFIG_COUNT` (or --unset), a bare `GIT_CONFIG_COUNT=0` statement, a statement of its own that assigns HOME or PATH (both already exported, so it reaches the git after it), `env -a NAME` / `--argv0 NAME` followed by any of these (the NAME is not the command), a builtin that stores a value in one of those variables or in HOME or PATH (`read`, `mapfile` / `readarray`, `printf -v`, the name of a `for` / `select` loop, a `let` expression), and the two that empty the whole environment -- `env -i` (or a lone -, or --ignore-environment) and bash'"'"'s `exec -c` -- each made the planted program run, so they are refused wherever they stand in the string, behind any wrapper, whatever command follows. Run the command without touching those variables; removing or un-exporting any other variable is not affected.'
 
 # shellcheck disable=SC2016 # the option spellings are what the reader has to see
-DIRCHANGE_MSG='blocked: a directory change in this string -- an earlier cd, pushd or popd, or env -C / --chdir in front of the command -- may move git or an allow-listed command out of this checkout, and every operand check here resolves paths against the checkout: `cd /some/dir && git diff -- a.env b` passed as two in-tree operands, then git ran outside any repository, fell back to --no-index on its own and printed both files, and `env -C /some/dir git diff -- a.env b` did the same. cd is the shell'"'"'s spelling of `git -C DIR`, which is refused for the same reason, and env -C in front of git or an allow-listed command is refused wherever DIR points, as git -C is. cd, pushd and popd stay allowed when the target is the project root (`cd "$CLAUDE_PROJECT_DIR"`) or a literal relative path with no .. whose real path is inside the checkout (`cd tests`). A bare cd, `cd -`, a ~, a $, a backtick or a glob in the target, an option, every popd, and a relative name while CDPATH is set all count as leaving. Run the command from the checkout and name the paths instead.'
+DIRCHANGE_MSG='blocked: a directory change in this string -- an earlier cd, pushd or popd, or env -C / --chdir in front of the command -- may move git or an allow-listed command out of this checkout, and every operand check here resolves paths against the checkout: `cd /some/dir && git diff -- a.env b` passed as two in-tree operands, then git ran outside any repository, fell back to --no-index on its own and printed both files, and `env -C /some/dir git diff -- a.env b` did the same. cd is the shell'"'"'s spelling of `git -C DIR`, which is refused for the same reason, and env -C in front of git or an allow-listed command is refused wherever DIR points, as git -C is. cd, pushd and popd stay allowed when the target is the project root (`cd "$CLAUDE_PROJECT_DIR"`) or a literal relative path with no .. whose real path is inside the checkout (`cd tests`); the Bash tool keeps that directory for later calls, which are then refused until the session returns with `cd "$CLAUDE_PROJECT_DIR"`. A bare cd, `cd -`, a ~, a $, a backtick or a glob in the target, an option, every popd, and a relative name while CDPATH is set all count as leaving. Run the command from the checkout and name the paths instead.'
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 SHALLOW_FILE_MSG='blocked: `git --shallow-file FILE` (and `--shallow-file=FILE`) makes git read FILE as the list of shallow commits before any subcommand runs, and the error it prints for a line it cannot parse quotes that line: `git --shallow-file .env log -1` prints the first NAME=value line of .env past the Read(./.env) deny rule, under the Bash(git log:*) allow row. It is a read of a file this gate cannot hold to the operand scan, so the option is refused whatever it names. Run git without it.'
 
@@ -425,10 +425,16 @@ if [[ -n "${session_cwd}" && -n "${CLAUDE_PROJECT_DIR:-}" ]]; then
   session_root="$(cd "${session_cwd}" 2>/dev/null && pwd -P)" ||
     refuse 'blocked: cannot resolve the session working directory.'
   if [[ "${session_root}" != "${project_root}" ]]; then
+    # A subdirectory of the checkout is refused as well: the operand checks
+    # would still resolve against the root, not where the shell runs. The
+    # recovery is accepted spelled with the variable or with the root's path,
+    # since the Bash tool's shell may not have CLAUDE_PROJECT_DIR set.
     # shellcheck disable=SC2016 # match the literal recovery command
     case "${command_string}" in
-      'cd "$CLAUDE_PROJECT_DIR"' | 'cd "${CLAUDE_PROJECT_DIR}"') exit 0 ;;
-      *) refuse 'blocked: the session working directory is not the project root; return with cd "$CLAUDE_PROJECT_DIR" before running commands.' ;;
+      'cd "$CLAUDE_PROJECT_DIR"' | 'cd "${CLAUDE_PROJECT_DIR}"' | \
+        "cd ${project_root}" | "cd \"${project_root}\"" | \
+        "cd ${CLAUDE_PROJECT_DIR}" | "cd \"${CLAUDE_PROJECT_DIR}\"") exit 0 ;;
+      *) refuse "blocked: the session working directory is not the project root, and every operand check here resolves paths against the root, so a subdirectory of the checkout counts too. Return with cd \"\$CLAUDE_PROJECT_DIR\" (or cd \"${project_root}\") as a command of its own before running anything else." ;;
     esac
   fi
 fi
@@ -548,6 +554,9 @@ heredoc_strip=0    # the operator being read is `<<-`
 heredoc_end=-1     # index just past the bodies being read, or -1
 heredoc_literal=0  # in a body whose quote marks and `#` are plain text
 heredoc_rereads=() # text read as plain text that is read again with its quotes
+quoted_substs=()   # bodies of substitutions written inside double quotes
+quoted_subst_end=0 # index just past the last of those
+subst_length=0     # characters add_heredoc_substitutions walked
 arith_depth=0      # open `((` pairs, where `<<` is a shift and opens no here-document
 backtick_open=0    # 1 between a backtick and the one that closes it
 param_depth=0      # open `${` expansions, where a `#` after a blank is a pattern
@@ -659,7 +668,7 @@ push_sep() {
 # read as shell. A backslash hides the character after it.
 # shellcheck disable=SC2016 # the literal `$(` is the text matched
 add_heredoc_substitutions() {
-  local body="$1" k=0 j c quote depth bs=$'\\'
+  local body="$1" first_only="${2-0}" k=0 j c quote depth bs=$'\\'
   local n="${#body}"
   while ((k < n)); do
     c="${body:k:1}"
@@ -675,6 +684,7 @@ add_heredoc_substitutions() {
       done
       heredoc_rereads+=("${body:k+1:j-k-1}")
       k=$((j + 1))
+      ((first_only)) && break
     elif [[ "${body:k:2}" == '$(' ]]; then
       depth=1
       quote=''
@@ -701,10 +711,12 @@ add_heredoc_substitutions() {
       done
       heredoc_rereads+=("${body:k+2:j-k-2}")
       k=$((j + 1))
+      ((first_only)) && break
     else
       k=$((k + 1))
     fi
   done
+  subst_length=${k}
 }
 
 # Finds where the bodies of the here-documents opened on the line just read
@@ -809,6 +821,15 @@ for ((i = 0; i < ${#command_string}; i++)); do
     fi
   fi
   if [[ -n "${raw_quote}" ]]; then
+    # A substitution inside double quotes runs. Take its body from here,
+    # where comments and here-documents are already accounted for.
+    if [[ "${raw_quote}" == '"' ]] && ((i >= quoted_subst_end)) &&
+      [[ "${ch}" == '`' || "${ch}${next}" == '$(' ]]; then
+      add_heredoc_substitutions "${command_string:i}" 1
+      quoted_substs+=("${heredoc_rereads[-1]}")
+      unset 'heredoc_rereads[-1]'
+      quoted_subst_end=$((i + subst_length))
+    fi
     raw_word+="${ch}"
     if [[ "${ch}" == "${raw_quote}" ]]; then
       raw_quote=''
@@ -2974,6 +2995,13 @@ for text in "${heredoc_rereads[@]}"; do
   reason="$(jq -nc --arg c "${text}" '{tool_name: "Bash", tool_input: {command: $c}}' |
     CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
     refuse "${reason:-blocked: reading the text after a here-document failed}"
+done
+
+# Each substitution found inside double quotes, read as a command of its own.
+for text in "${quoted_substs[@]}"; do
+  reason="$(jq -nc --arg c "${text}" '{tool_name: "Bash", tool_input: {command: $c}}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: reading a quoted substitution failed}"
 done
 
 # Whether the command given as word indices moves the program it runs to

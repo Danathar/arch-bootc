@@ -452,13 +452,20 @@ must be described as such.
   corpus carries these as its directory-change rows.
   The hook also refuses commands when the session's reported working directory
   is not the project root: a directory change from an earlier call otherwise
-  leaves relative paths checked against the wrong location. `systemd-run`
+  leaves relative paths checked against the wrong location. A subdirectory of
+  the checkout counts too, so after `cd tests` the next call is refused until
+  the session returns with `cd "$CLAUDE_PROJECT_DIR"` or `cd` followed by the
+  project root's path, sent as a command of its own. `systemd-run`
   starts its program in a different working directory by default, so a gated
   command behind it is refused too.
 
   A double-quoted command substitution is checked again without double quotes
   as well as in its original form. This conservative second reading can refuse
   some harmless quoted text, but catches commands executed inside the quotes.
+  Each such substitution is also read as a command of its own, taken from the
+  main reading where comments and here-document bodies are already accounted
+  for, so an apostrophe or `#` inside the quotes (`echo "it's $(...)"`) or in
+  an earlier comment cannot hide it.
 
   *Operands the command string does not hold.* `xargs` appends the words it
   reads from standard input, or from the file its `-a` option names, to the

@@ -150,7 +150,8 @@ if ((settings_readable)); then
     fi
   done
   # shellcheck disable=SC2016 # these are literal recovery commands for the hook
-  for recovery in 'cd "$CLAUDE_PROJECT_DIR"' 'cd "${CLAUDE_PROJECT_DIR}"'; do
+  for recovery in 'cd "$CLAUDE_PROJECT_DIR"' 'cd "${CLAUDE_PROJECT_DIR}"' \
+    "cd ${REPO_ROOT}" "cd \"${REPO_ROOT}\""; do
     payload="$(jq -nc --arg cwd / --arg c "${recovery}" '{cwd: $cwd, tool_input: {command: $c}}')"
     err="$(printf '%s' "${payload}" | CLAUDE_PROJECT_DIR="${REPO_ROOT}" bash "${gate}" 2>&1 >/dev/null)"
     rc=$?
@@ -179,7 +180,13 @@ if ((settings_readable)); then
     'echo "it'\''s'\'' $(git log --output=x -1)"' \
     'echo "safe \\ text $(git log --output=x -1)"' \
     'echo "safe" "text $(git log --output=x -1)"' \
-    'echo "text `git log --output=x -1`"'; do
+    'echo "text `git log --output=x -1`"' \
+    'echo "'\''$(git log --output=x -1)'\''"' \
+    'echo "it'\''s $(git log --output=x -1)"' \
+    'echo "# $(git log --output=x -1)"' \
+    'x="it'\''s $(git log --output=x -1)"' \
+    $'# it\'s fine\necho "$(git log --output=x -1)"' \
+    $'cat <<E\nit\'s\nE\necho "$(git log --output=x -1)"'; do
     assert_hook_refuses_naming "a substitution in double quotes is inspected: ${quoted_command}" \
       "${quoted_command}" 'blocked:'
   done
@@ -190,6 +197,9 @@ if ((settings_readable)); then
     assert_hook_permits "literal quoted text is not treated as a substitution: ${quoted_command}" \
       "${quoted_command}"
   done
+  # shellcheck disable=SC2016 # the hook, not this test shell, inspects this command
+  assert_hook_permits "an apostrophe before a harmless quoted substitution is still allowed" \
+    'echo "it'\''s $(git log -1)"'
 
   # The settings pass at the end of the hook: the spellings the shared corpus
   # has no row for. Dropping any one of the branches they reach leaves every
