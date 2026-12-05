@@ -236,13 +236,17 @@ must be described as such.
   separate calls. The settings-environment checks cannot see a hidden command
   either, so the string is also refused when it names `HOME`, `PATH`,
   `XDG_CONFIG_HOME` or a `GIT_CONFIG*` variable, or has `env` or `exec` with an
-  option anywhere after it. A quoted substitution stays allowed only when the
-  string has none of these, names no protected program and holds no other
-  expansion, quoting escape or backtick.
-  A brace expansion (`g{i..i}t`, `g{i,x}t`) counts, and so does a bracket glob
-  touching a name character or another glob (`g[!x]t`); brackets standing alone,
-  as in `"[$(date)]"`, do not. The one substitution allowed may be written
-  `$(date)` or in backticks.
+  option anywhere after it, whether the name is spelled out or as a pattern
+  that can expand to it (`/usr/bin/e?v`, `en*`); a later word starting with `?`
+  or `*` counts as an option, since it can expand to one. A quoted substitution
+  stays allowed only when the string has none of these, names no protected
+  program and holds no other expansion, quoting escape or backtick. A brace
+  expansion (`g{i..i}t`, `g{i,x}t`) counts, as does anything that opens an
+  extended glob (`g@(i)t`: `@`, `+`, `!`, `?` or `*` right before a `(`, so
+  `"$(date) (now?)"` passes but `"$(date) now?(yes)"` does not), and so does a
+  bracket glob touching a name character or another glob (`g[!x]t`); brackets
+  standing alone, as in `"[$(date)]"`, do not. The one substitution allowed may
+  be written `$(date)` or in backticks.
 
   Knowing where a command ends also means knowing which text Bash does not
   run as commands. A `#` that begins a word starts a comment, which Bash drops

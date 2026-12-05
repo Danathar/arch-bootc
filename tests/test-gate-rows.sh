@@ -175,7 +175,13 @@ t log --output=x -1)"; echo \'"'"''; do
     'env -i ls' \
     'env >f -i ls' \
     '/usr/bin/env --ignore-environment ls' \
-    'exec -c ls'; do
+    'exec -c ls' \
+    '/usr/bin/e?v -i ls' \
+    '/usr/bin/en* -i ls' \
+    'true&&e*v - ls' \
+    'e?ec -c ls' \
+    'env ?i ls' \
+    'env *i ls'; do
     assert_hook_refuses_naming "quoted substitution cannot hide a settings change: ${settings_change}" \
       "${hidden_open}${settings_change}${hidden_close}" 'double-quoted substitution'
   done
@@ -198,6 +204,13 @@ t log --output=x -1)"; echo \'"'"''; do
     assert_hook_refuses_naming "quoted substitution rejects names built by braces or globs" \
       "${quoted_command}" 'double-quoted substitution'
   done
+  # An extended glob builds a name too, and the name check does not see it
+  # behind the substitution's own `(`. One row for each operator.
+  # shellcheck disable=SC2016
+  for operator in '@' '+' '!' '?' '*'; do
+    assert_hook_refuses_naming "quoted substitution rejects an extended glob: ${operator}(" \
+      $'shopt -s extglob\necho "$(g'"${operator}"'(i)t log --output=x -1)"' 'double-quoted substitution'
+  done
   # A second substitution is another expansion, in either spelling.
   # shellcheck disable=SC2016
   for quoted_command in \
@@ -213,6 +226,10 @@ t log --output=x -1)"; echo \'"'"''; do
     'echo "[$(date)]"' \
     'echo "[`date`] {done}"' \
     'echo "$(date) MANPATH HOMEBREW .env -n"' \
+    'echo "$(date) ready?"' \
+    'echo "$(date)"; ls *.md' \
+    'echo "$((1+1)) (done)"' \
+    'echo "$(date)"; env printenv' \
     'echo "$(date)"; env'; do
     assert_hook_permits "a quoted substitution without a protected command remains allowed: ${quoted_command}" \
       "${quoted_command}"

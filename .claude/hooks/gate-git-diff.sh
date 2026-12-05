@@ -2845,6 +2845,22 @@ extglob_words() {
   return 0
 }
 
+# Whether a string, quote marks already removed, may run `env` or `exec` with
+# an option: a word that is or can expand to either name (`/usr/bin/env`,
+# `/usr/bin/e?v`, `en*`), and a later one that is or can expand to an option
+# (`-i`, or `?i` beside a file named `-i`). The part of a word after its last
+# `/` is matched as the pattern it is.
+names_env_with_option() {
+  local word cut found=0
+  read -r -a cut <<<"${1//[^A-Za-z0-9_.\/*?-]/ }"
+  for word in "${cut[@]}"; do
+    ((found)) && [[ "${word}" == [-?*]* ]] && return 0
+    # shellcheck disable=SC2053 # the word is matched as a pattern on purpose
+    [[ "env" == ${word##*/} || "exec" == ${word##*/} ]] && found=1
+  done
+  return 1
+}
+
 # Whether a glob spells no letter of a name: `*`, `!(foo)`. That is a list
 # of files, not a name someone typed. The letters inside a `!(...)` are the
 # names it excludes, so they do not count.
@@ -3461,28 +3477,31 @@ check_settings_env_segment "${segment_words[@]}"
 # `quoted_rest` is the string without one substitution's own delimiters: its
 # `$(`, or, in a string with no `$(`, one pair of backticks. Besides `$`, a
 # backtick and a backslash, a brace expansion builds a name (`g{i..i}t`,
-# `g{i,x}t`), and so does a bracket glob (`g[!x]t`, which the name check
-# splits at the `!`). A glob is read as one when a name character or another
-# glob touches its brackets, with quote marks removed; `[$(date)]` standing
-# alone matches a single character and spells no protected program.
+# `g{i,x}t`), so does an extended glob (`g@(i)t` once `shopt -s extglob` is
+# on; the name check keeps the substitution's `(` on that word), and so does a
+# bracket glob (`g[!x]t`, which the name check splits at the `!`). A bracket
+# glob is read as one when a name character or another glob touches its
+# brackets, with quote marks removed; `[$(date)]` standing alone matches a
+# single character and spells no protected program.
 quoted_rest="${command_string/\$(/}"
 [[ "${quoted_rest}" != "${command_string}" ]] ||
   { quoted_rest="${command_string/\`/}" && quoted_rest="${quoted_rest/\`/}"; }
 unmarked_rest="${quoted_rest//[\"\']/}"
 # The settings pass cannot see a command hidden this way either, so its names
 # count too, quote marks removed: a guarded variable, alone or joined to an
-# option (`printf -vHOME`), and `env` or `exec` with an option anywhere after
-# it (`env -i`, `exec -c` and `env >f -i` name no variable).
+# option (`printf -vHOME`), and `env` or `exec`, spelled out or as a `?` or `*`
+# pattern, with an option anywhere after it (`env -i`, `exec -c` and
+# `env >f -i` name no variable).
 unmarked="${command_string//[\"\']/}"
 HIDDEN_SETTINGS='(^|[^A-Za-z0-9_]|-[A-Za-z]+)(HOME|PATH|XDG_CONFIG_HOME|GIT_CONFIG[A-Za-z0-9_]*)([^A-Za-z0-9_]|$)'
-HIDDEN_ENV_OPTION='(^|[^A-Za-z0-9_.-])(env|exec)([^A-Za-z0-9_.-].*)?[[:space:]]-'
 if ((quoted_substitution)) && { mentions_gated_command "${command_string}" ||
-  [[ "${unmarked}" =~ ${HIDDEN_SETTINGS} || "${unmarked}" =~ ${HIDDEN_ENV_OPTION} ]] ||
+  [[ "${unmarked}" =~ ${HIDDEN_SETTINGS} ]] || names_env_with_option "${unmarked}" ||
   [[ "${quoted_rest}" == *[\$\`\\]* ]] ||
   [[ "${quoted_rest}" == *'{'*,*'}'* || "${quoted_rest}" == *'{'*..*'}'* ]] ||
+  [[ "${quoted_rest}" == *[@+!?*]'('* ]] ||
   [[ "${unmarked_rest}" == *[A-Za-z0-9_?*]'['*']'* ]] ||
   [[ "${unmarked_rest}" == *'['*']'[A-Za-z0-9_?*[]* ]]; }; then
-  refuse 'blocked: a double-quoted substitution cannot be checked reliably in a string that also names a protected program, HOME, PATH, XDG_CONFIG_HOME or a GIT_CONFIG variable, or env or exec with a later option, or holds another $, backtick, backslash, brace expansion or bracket glob. Run the pieces as separate calls, or remove the extra expansion or escape.'
+  refuse 'blocked: a double-quoted substitution cannot be checked reliably in a string that also names a protected program, HOME, PATH, XDG_CONFIG_HOME or a GIT_CONFIG variable, or env or exec (spelled out or as a ? or * pattern) with a later option, or holds another $, backtick, backslash, brace expansion, bracket glob or extended glob. Run the pieces as separate calls, or remove the extra expansion or escape.'
 fi
 
 exit 0
