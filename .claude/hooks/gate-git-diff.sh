@@ -3492,11 +3492,12 @@ unmarked_rest="${quoted_rest//[\"\']/}"
 # option (`printf -vHOME`), `SHELLCHECK_OPTS` among them since the linter
 # reads file operands out of it on a later call, and `env` or `exec`, spelled out or as a `?` or `*`
 # pattern, with an option anywhere after it (`env -i`, `exec -c` and
-# `env >f -i` name no variable).
+# `env >f -i` name no variable). Program names are matched lowercased, since
+# `shopt -s nocaseglob` lets `/usr/bin/GI?` expand to the lowercase program.
 unmarked="${command_string//[\"\']/}"
 HIDDEN_SETTINGS='(^|[^A-Za-z0-9_]|-[A-Za-z]+)(HOME|PATH|XDG_CONFIG_HOME|SHELLCHECK_OPTS|GIT_CONFIG[A-Za-z0-9_]*)([^A-Za-z0-9_]|$)'
-if ((quoted_substitution)) && { mentions_gated_command "${command_string}" ||
-  [[ "${unmarked}" =~ ${HIDDEN_SETTINGS} ]] || names_env_with_option "${unmarked}" ||
+if ((quoted_substitution)) && { mentions_gated_command "${command_string,,}" ||
+  [[ "${unmarked}" =~ ${HIDDEN_SETTINGS} ]] || names_env_with_option "${unmarked,,}" ||
   [[ "${quoted_rest}" == *[\$\`\\]* ]] ||
   [[ "${quoted_rest}" == *'{'*,*'}'* || "${quoted_rest}" == *'{'*..*'}'* ]] ||
   [[ "${quoted_rest}" == *[@+!?*]'('* ]] ||

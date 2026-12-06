@@ -187,6 +187,16 @@ t log --output=x -1)"; echo \'"'"''; do
     assert_hook_refuses_naming "quoted substitution cannot hide a settings change: ${settings_change}" \
       "${hidden_open}${settings_change}${hidden_close}" 'double-quoted substitution'
   done
+  # Case-insensitive globbing turns an uppercase pattern into the lowercase
+  # program, with no other expansion for the checks above to see.
+  for nocase_command in \
+    'shopt -s nocaseglob; /usr/lib/git-core/GI? diff /dev/null .env' \
+    'shopt -s nocaseglob; /usr/lib/git-core/GI? log --output=x -1' \
+    'shopt -s nocaseglob; /usr/bin/SHELLCHEC? .env' \
+    'shopt -s nocaseglob; /usr/bin/EN? -i ls'; do
+    assert_hook_refuses_naming "quoted substitution cannot hide a case-insensitive glob: ${nocase_command}" \
+      "${hidden_open}${nocase_command}${hidden_close}" 'double-quoted substitution'
+  done
   # shellcheck disable=SC2016
   assert_hook_refuses_naming "a separate protected command also triggers the conservative refusal" \
     'echo "$(date)"; git log -1' 'double-quoted substitution'
