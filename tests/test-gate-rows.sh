@@ -407,6 +407,26 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "a substitution inside double quotes is read: ${quoted_command}" \
       "${quoted_command}" 'blocked:'
   done
+  # Bash reads the body of a backtick substitution with each backslash-backtick
+  # turned into a plain backtick, so `\`git ...\`` inside one runs git. The
+  # body is read as bash runs it, and a backtick substitution nested in
+  # another one is refused wherever it is written, at any depth.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "`echo \`git log --output=x -1\``"' \
+    'echo "`git log \"--output=x\" -1`"' \
+    'x="`echo \`git diff /dev/null .env\``"'; do
+    assert_hook_refuses_naming "a nested or escaped quoted backtick body is read: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo `echo \`git log --output=x -1\``' \
+    'echo "`echo \`echo \\\`git log --output=x -1\\\`\``"' \
+    'echo `echo \`echo hi\``'; do
+    assert_hook_refuses_naming "a backtick substitution nested in another is refused: ${quoted_command}" \
+      "${quoted_command}" 'nested inside another one'
+  done
   # Read alone, a body would lose the outer string's `cd` and export, so both
   # rules are applied to it. A quoted-delimiter here-document body may leave a
   # lone backtick after a double quote, which must not swallow the next pair.
@@ -467,6 +487,10 @@ if ((settings_readable)); then
     'echo "$(grep -c '\''"'\'' README.md)"' \
     'echo "$(basename "$PWD")" "$(git log -1)"' \
     'echo "`grep -c '\''"'\'' README.md`" "`git log -1`"' \
+    'echo "`echo \"hi\"`" "`git log -1`"' \
+    'echo "`echo \"; git log --output=x -1; echo \"`"' \
+    'echo \`x' \
+    'echo `echo a\ b`' \
     $'cat <<\'EOF\'\nsay "`\nEOF\necho "x `date`" \'; git diff /dev/null .env\''; do
     assert_hook_permits "a quote mark inside a harmless quoted substitution is allowed: ${quoted_command}" \
       "${quoted_command}"

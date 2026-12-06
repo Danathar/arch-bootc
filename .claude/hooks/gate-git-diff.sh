@@ -352,6 +352,8 @@ TILDE_MSG='blocked: an unquoted leading ~ is $HOME to bash and a literal directo
 EXTGLOB_SUBST_MSG='blocked: a command substitution (`$(...)`, a backtick) or a process substitution (`<(...)`, `>(...)`) is written inside an extended glob (`@(...)`, `?(...)`, `*(...)`, `+(...)`, `!(...)`). Bash runs that command before it matches the pattern -- with `shopt -s extglob`, `echo x@(a|$(cat .env))` prints the file -- and this gate reads the whole pattern as one word, so it never checks the command inside. Run the command on its own line, outside the pattern, or quote the pattern in single quotes if it is meant literally.'
 
 # shellcheck disable=SC2016 # the literal $G and $(...) are what the reader has to see
+# shellcheck disable=SC2016 # the literal backticks are the command spelling quoted for the reader
+NESTED_BACKTICK_MSG='blocked: a backtick substitution is nested inside another one (`echo \`git log --output=x -1\``). Bash reads the outer body with each backslash-backtick turned into a plain backtick and runs the inner command, and this gate reads the inner text as part of the outer one, so a command written that way is never checked. Nesting more than one level deep this way has no use worth a reader of its own. Use $(...) for the outer command, or run the inner command on its own.'
 CMD_MSG='blocked: the name of a command in this string is not spelled literally -- it is built by an expansion (`$G diff ...`, `$(printf git) diff ...`, a backtick in command position), by a brace (`{,git} diff ...`), or by a glob (`g?t`, `/usr/bin/g[i]t`) -- so neither this gate nor the allow rule that matched the string'"'"'s literal prefix can tell which command bash will run, and `G=git; $G diff /dev/null ./cosign.key` runs the plain-file read this gate exists to refuse. Spell every command name literally, and drop a variable assignment that only exists to build one. After a wrapper such as command, env, exec, timeout or xargs the same holds for every word of that command, since the wrapper'"'"'s own options are not modelled here. A literal name after an assignment is not what this rule refuses -- the assignment has a refusal of its own -- and a literal path to git (`/usr/bin/git diff`) is read as git. env -S (--split-string) splits a quoted string into a command this gate never sees and is refused outright.'
 
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
@@ -537,6 +539,7 @@ heredoc_rereads=() # text read as plain text that is read again with its quotes
 quoted_substs=()   # bodies of substitutions written inside double quotes
 quoted_at=()       # beside each, the index the word holding it gets in `words`
 quoted_rest=''     # the string with one quoted body holding a `"` taken out
+quoted_body_len=0  # length in the string of the body `add_heredoc_substitutions` took last
 quoted_tick=-1     # index of the backtick closing the last quoted backtick body
 # A word, as read so far, whose next `'` opens bash's `$'...'`: it ends in an
 # odd run of `$` after an even run of backslashes (or an escaped `\$` first).
@@ -657,11 +660,34 @@ push_sep() {
 # the main reader passes the rest of the string from a `$(` or backtick it
 # found inside double quotes, and anything past that substitution is the
 # main reader's to read.
+# The text bash runs for the body of a backtick substitution written as
+# `body`: it removes a backslash before a `$`, a backtick or another
+# backslash, and inside double quotes before a `"` as well. So a backtick
+# written `\`` in a body is a backtick of the command inside it, and the
+# body of `echo "\`echo \\`git log --output=x -1\\``"` runs `git log` one
+# level down, where the reader would otherwise see it as text. The result is
+# left in `REPLY`.
+unescape_backtick_body() {
+  local text="$1" in_quotes="$2" bs=$'\\' c nxt k out=''
+  for ((k = 0; k < ${#text}; k++)); do
+    c="${text:k:1}"
+    nxt="${text:k+1:1}"
+    if [[ "${c}" == "${bs}" ]] && [[ "${nxt}" == [\`\$"${bs}"] || (${in_quotes} == 1 && "${nxt}" == '"') ]]; then
+      out+="${nxt}"
+      k=$((k + 1))
+    else
+      out+="${c}"
+    fi
+  done
+  REPLY="${out}"
+}
+
 # shellcheck disable=SC2016 # the literal `$(` is the text matched
 add_heredoc_substitutions() {
-  local body="$1" k=0 j c quote depth bs=$'\\'
+  local body="$1" k=0 j c quote depth bs=$'\\' raw in_quotes=0
   local -n into="${2:-heredoc_rereads}"
   local n="${#body}"
+  [[ -n "${2-}" ]] && in_quotes=1
   while ((k < n)); do
     c="${body:k:1}"
     if [[ "${c}" == "${bs}" ]]; then
@@ -679,11 +705,15 @@ add_heredoc_substitutions() {
       # alone, would start at the outer closing quote and read later quoted
       # text as commands. It records an empty body, so `quoted_at` stays
       # beside its entry.
-      if [[ -n "${2-}" ]] && ((j >= n)); then
-        into+=('')
-      else
-        into+=("${body:k+1:j-k-1}")
+      raw=''
+      if [[ -z "${2-}" ]] || ((j < n)); then
+        raw="${body:k+1:j-k-1}"
       fi
+      # The span in the string is what `note_quoted_rest` measures, so it is
+      # kept as written; the body is stored as bash runs it.
+      quoted_body_len=${#raw}
+      unescape_backtick_body "${raw}" "${in_quotes}"
+      into+=("${REPLY}")
       [[ -n "${2-}" ]] && break
       k=$((j + 1))
     elif [[ "${body:k:2}" == '$(' ]]; then
@@ -711,6 +741,7 @@ add_heredoc_substitutions() {
         fi
       done
       into+=("${body:k+2:j-k-2}")
+      quoted_body_len=$((j - k - 2))
       [[ -n "${2-}" ]] && break
       k=$((j + 1))
     else
@@ -729,14 +760,14 @@ add_heredoc_substitutions() {
 # the one taken out, and neither is one running past the end of the
 # here-document body it starts in.
 note_quoted_rest() {
-  local body="${quoted_substs[-1]}" backtick=0 end
+  local backtick=0 end
   [[ "${command_string:i:1}" == '`' ]] && backtick=1
   ((backtick && i == quoted_tick)) && return
   # Past the body and its delimiters: `$(` and `)`, or two backticks.
-  end=$((i + ${#body} + 3 - backtick))
+  end=$((i + quoted_body_len + 3 - backtick))
   ((heredoc_end > i && end > heredoc_end)) && return
   ((backtick)) && quoted_tick=$((end - 1))
-  if [[ -z "${quoted_rest}" && "${body}" == *'"'* ]]; then
+  if [[ -z "${quoted_rest}" && "${quoted_substs[-1]}" == *'"'* ]]; then
     quoted_rest="${command_string:0:i}${command_string:end}"
   fi
 }
@@ -898,6 +929,9 @@ for ((i = 0; i < ${#command_string}; i++)); do
   fi
   case "${ch}" in
   $'\\')
+    # An escaped backtick in the body of a backtick substitution is the
+    # backtick of a substitution inside it (see `NESTED_BACKTICK_MSG`).
+    ((backtick_open)) && [[ "${next}" == '`' ]] && refuse "${NESTED_BACKTICK_MSG}"
     raw_escaped=1
     raw_word+="${ch}"
     ;;
