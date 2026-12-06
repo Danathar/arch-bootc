@@ -130,6 +130,123 @@ if ((settings_readable)); then
     fi
   }
 
+  # The strings are inspected, not executed: comments, parameter expansions
+  # and backtick escapes can conceal a protected command in quoted text.
+  # shellcheck disable=SC2016,SC1003 # literal shell text, including backslashes
+  for quoted_command in \
+    'echo "$(echo ${x:-)} '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
+    'echo "$(true # )
+ echo '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
+    'echo "`echo \"it'"'"'s\"; git log --output=x -1`"' \
+    'echo "`echo \`git log --output=x -1\``"' \
+    'x="`echo \"'"'"'\"; git diff /dev/null .env`"'; do
+    assert_hook_refuses_naming "quoted substitution cannot hide a protected command" \
+      "${quoted_command}" 'double-quoted substitution'
+  done
+  # shellcheck disable=SC2016,SC1003
+  for quoted_command in \
+    'echo "$(${G:-git} log --output=x -1)"' \
+    'echo "$($'"'"'\147it'"'"' log --output=x -1)"' \
+    'echo "$(g$()it log --output=x -1)"' \
+    'echo "$\
+(true # )
+ echo '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
+    'echo "$(true # )
+ echo '"'"'"'"'"') $(gi\
+t log --output=x -1)"; echo \'"'"''; do
+    assert_hook_refuses_naming "quoted substitution rejects hidden command names" \
+      "${quoted_command}" 'double-quoted substitution'
+  done
+  # The same hiding place must not carry a change to the settings environment,
+  # which outlives the call. Each string wraps one change in the comment trick.
+  # shellcheck disable=SC2016
+  hidden_open='echo "$(true # )
+ echo '"'"'"'"'"')"; '
+  hidden_close='; echo "'"'"'" #"'
+  for settings_change in \
+    'unset GIT_CONFIG_COUNT' \
+    'export GIT_CONFIG_COUNT=0' \
+    'unset GIT_CONF""IG_COUNT' \
+    'HOME=planted' \
+    'PATH+=:planted' \
+    'XDG_CONFIG_HOME=planted' \
+    'export SHELLCHECK_OPTS=-a' \
+    'printf -vSHELLCHECK_OPTS .env' \
+    'printf -vHOME planted' \
+    'read -raGIT_CONFIG_COUNT < f' \
+    'env -i ls' \
+    'env >f -i ls' \
+    '/usr/bin/env --ignore-environment ls' \
+    'exec -c ls' \
+    '/usr/bin/e?v -i ls' \
+    '/usr/bin/en* -i ls' \
+    'true&&e*v - ls' \
+    'e?ec -c ls' \
+    'env ?i ls' \
+    'env *i ls'; do
+    assert_hook_refuses_naming "quoted substitution cannot hide a settings change: ${settings_change}" \
+      "${hidden_open}${settings_change}${hidden_close}" 'double-quoted substitution'
+  done
+  # Case-insensitive globbing turns an uppercase pattern into the lowercase
+  # program, with no other expansion for the checks above to see.
+  for nocase_command in \
+    'shopt -s nocaseglob; /usr/lib/git-core/GI? diff /dev/null .env' \
+    'shopt -s nocaseglob; /usr/lib/git-core/GI? log --output=x -1' \
+    'shopt -s nocaseglob; /usr/bin/SHELLCHEC? .env' \
+    'shopt -s nocaseglob; /usr/bin/EN? -i ls'; do
+    assert_hook_refuses_naming "quoted substitution cannot hide a case-insensitive glob: ${nocase_command}" \
+      "${hidden_open}${nocase_command}${hidden_close}" 'double-quoted substitution'
+  done
+  # shellcheck disable=SC2016
+  assert_hook_refuses_naming "a separate protected command also triggers the conservative refusal" \
+    'echo "$(date)"; git log -1' 'double-quoted substitution'
+  # Names bash builds with no `$`, backtick or backslash: brace expansion, and
+  # a bracket glob the name check splits apart. One row for each side a glob
+  # can touch its brackets on.
+  # shellcheck disable=SC2016
+  for quoted_command in \
+    'echo "$(g{i..i}t log --output=x -1)"' \
+    'echo "$(g{i,x}t log --output=x -1)"' \
+    'echo "$(true # )
+ echo '"'"'"'"'"')"; {g..g}it log --output=x -1; echo "'"'"'" #"' \
+    'echo "$(/usr/bin/gi[!x] log --output=x -1)"' \
+    'echo "$(/usr/bin/[!x]it log --output=x -1)"' \
+    'echo "$(/usr/bin/[!x][!x][!x] log --output=x -1)"' \
+    'echo "$(/usr/bin/g'"'"''"'"'[[:lower:]]'"'"''"'"'t log --output=x -1)"'; do
+    assert_hook_refuses_naming "quoted substitution rejects names built by braces or globs" \
+      "${quoted_command}" 'double-quoted substitution'
+  done
+  # An extended glob builds a name too, and the name check does not see it
+  # behind the substitution's own `(`. One row for each operator.
+  # shellcheck disable=SC2016
+  for operator in '@' '+' '!' '?' '*'; do
+    assert_hook_refuses_naming "quoted substitution rejects an extended glob: ${operator}(" \
+      $'shopt -s extglob\necho "$(g'"${operator}"'(i)t log --output=x -1)"' 'double-quoted substitution'
+  done
+  # A second substitution is another expansion, in either spelling.
+  # shellcheck disable=SC2016
+  for quoted_command in \
+    'echo "`true`" "`true`"' \
+    'echo "$(true)" "`true`"'; do
+    assert_hook_refuses_naming "a second substitution is refused beside a quoted one" \
+      "${quoted_command}" 'double-quoted substitution'
+  done
+  # shellcheck disable=SC2016
+  for quoted_command in \
+    'echo "$(date)"' \
+    'echo "`date`"' \
+    'echo "[$(date)]"' \
+    'echo "[`date`] {done}"' \
+    'echo "$(date) MANPATH HOMEBREW .env -n"' \
+    'echo "$(date) ready?"' \
+    'echo "$(date)"; ls *.md' \
+    'echo "$((1+1)) (done)"' \
+    'echo "$(date)"; env printenv' \
+    'echo "$(date)"; env'; do
+    assert_hook_permits "a quoted substitution without a protected command remains allowed: ${quoted_command}" \
+      "${quoted_command}"
+  done
+
   # The settings pass at the end of the hook: the spellings the shared corpus
   # has no row for. Dropping any one of the branches they reach leaves every
   # corpus row passing.

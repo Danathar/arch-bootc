@@ -490,6 +490,7 @@ globs=()     # 1 when the word carries a `*`, `?` or `[` bash would expand
 raw_word=''
 raw_glob=0
 raw_quote=''
+quoted_substitution=0 # an opaque substitution inside double quotes
 raw_escaped=0
 redirect_pending=0 # the next word is the target of a redirection
 redirect_op=''     # the operator of that redirection, as typed
@@ -764,6 +765,16 @@ for ((i = 0; i < ${#command_string}; i++)); do
     fi
   fi
   if [[ -n "${raw_quote}" ]]; then
+    # Inner quotes and comments can hide the true end of a substitution.
+    opener_next="${next}"
+    if [[ "${ch}${next}" == \$\\ ]]; then
+      opener_next="${command_string:i+1}"
+      while [[ "${opener_next}" == $'\\\n'* ]]; do opener_next="${opener_next:2}"; done
+    fi
+    # shellcheck disable=SC2016 # match the literal substitution opener
+    if [[ "${raw_quote}" == '"' && ( "${ch}${opener_next:0:1}" == '$(' || "${ch}" == '`' ) ]]; then
+      quoted_substitution=1
+    fi
     raw_word+="${ch}"
     if [[ "${ch}" == "${raw_quote}" ]]; then
       raw_quote=''
@@ -2834,6 +2845,22 @@ extglob_words() {
   return 0
 }
 
+# Whether a string, quote marks already removed, may run `env` or `exec` with
+# an option: a word that is or can expand to either name (`/usr/bin/env`,
+# `/usr/bin/e?v`, `en*`), and a later one that is or can expand to an option
+# (`-i`, or `?i` beside a file named `-i`). The part of a word after its last
+# `/` is matched as the pattern it is.
+names_env_with_option() {
+  local word cut found=0
+  read -r -a cut <<<"${1//[^A-Za-z0-9_.\/*?-]/ }"
+  for word in "${cut[@]}"; do
+    ((found)) && [[ "${word}" == [-?*]* ]] && return 0
+    # shellcheck disable=SC2053 # the word is matched as a pattern on purpose
+    [[ "env" == ${word##*/} || "exec" == ${word##*/} ]] && found=1
+  done
+  return 1
+}
+
 # Whether a glob spells no letter of a name: `*`, `!(foo)`. That is a list
 # of files, not a name someone typed. The letters inside a `!(...)` are the
 # names it excludes, so they do not count.
@@ -3440,5 +3467,43 @@ check_settings_env_segment "${segment_words[@]}"
 
 # env -C in front of git or an allow-listed command (see `check_gated_command`).
 ((saw_env_chdir)) && refuse "${DIRCHANGE_MSG}"
+
+# The reader treats a double-quoted substitution as an opaque word. Counting
+# parentheses cannot find its end reliably: comments and parameter expansions
+# can contain `)`, and backticks unescape their bodies. Refuse if a protected
+# program occurs anywhere, or another expansion or escape could build its name.
+# A harmless separate command can also be refused; split the calls instead.
+#
+# `quoted_rest` is the string without one substitution's own delimiters: its
+# `$(`, or, in a string with no `$(`, one pair of backticks. Besides `$`, a
+# backtick and a backslash, a brace expansion builds a name (`g{i..i}t`,
+# `g{i,x}t`), so does an extended glob (`g@(i)t` once `shopt -s extglob` is
+# on; the name check keeps the substitution's `(` on that word), and so does a
+# bracket glob (`g[!x]t`, which the name check splits at the `!`). A bracket
+# glob is read as one when a name character or another glob touches its
+# brackets, with quote marks removed; `[$(date)]` standing alone matches a
+# single character and spells no protected program.
+quoted_rest="${command_string/\$(/}"
+[[ "${quoted_rest}" != "${command_string}" ]] ||
+  { quoted_rest="${command_string/\`/}" && quoted_rest="${quoted_rest/\`/}"; }
+unmarked_rest="${quoted_rest//[\"\']/}"
+# The settings pass cannot see a command hidden this way either, so its names
+# count too, quote marks removed: a guarded variable, alone or joined to an
+# option (`printf -vHOME`), `SHELLCHECK_OPTS` among them since the linter
+# reads file operands out of it on a later call, and `env` or `exec`, spelled out or as a `?` or `*`
+# pattern, with an option anywhere after it (`env -i`, `exec -c` and
+# `env >f -i` name no variable). Program names are matched lowercased, since
+# `shopt -s nocaseglob` lets `/usr/bin/GI?` expand to the lowercase program.
+unmarked="${command_string//[\"\']/}"
+HIDDEN_SETTINGS='(^|[^A-Za-z0-9_]|-[A-Za-z]+)(HOME|PATH|XDG_CONFIG_HOME|SHELLCHECK_OPTS|GIT_CONFIG[A-Za-z0-9_]*)([^A-Za-z0-9_]|$)'
+if ((quoted_substitution)) && { mentions_gated_command "${command_string,,}" ||
+  [[ "${unmarked}" =~ ${HIDDEN_SETTINGS} ]] || names_env_with_option "${unmarked,,}" ||
+  [[ "${quoted_rest}" == *[\$\`\\]* ]] ||
+  [[ "${quoted_rest}" == *'{'*,*'}'* || "${quoted_rest}" == *'{'*..*'}'* ]] ||
+  [[ "${quoted_rest}" == *[@+!?*]'('* ]] ||
+  [[ "${unmarked_rest}" == *[A-Za-z0-9_?*]'['*']'* ]] ||
+  [[ "${unmarked_rest}" == *'['*']'[A-Za-z0-9_?*[]* ]]; }; then
+  refuse 'blocked: a double-quoted substitution cannot be checked reliably in a string that also names a protected program, HOME, PATH, XDG_CONFIG_HOME, SHELLCHECK_OPTS or a GIT_CONFIG variable, or env or exec (spelled out or as a ? or * pattern) with a later option, or holds another $, backtick, backslash, brace expansion, bracket glob or extended glob. Run the pieces as separate calls, or remove the extra expansion or escape.'
+fi
 
 exit 0
