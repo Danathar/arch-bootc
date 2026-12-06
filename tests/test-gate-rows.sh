@@ -655,6 +655,7 @@ t log --output=x -1)"; echo \'"'"''; do
     assert_hook_refuses_naming "a quoted substitution in a string that names git is refused: ${quoted_command}" \
       "${quoted_command}" 'blocked:'
   done
+  # shellcheck disable=SC2016 # literal shell text: the escaped $( must reach the hook unexpanded
   assert_hook_permits "an escaped substitution inside double quotes runs nothing and is allowed" \
     'echo "price: \$(git log --output=x -1)"'
 fi
