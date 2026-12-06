@@ -238,7 +238,10 @@ must be described as such.
   `XDG_CONFIG_HOME`, `SHELLCHECK_OPTS` or a `GIT_CONFIG*` variable, or has `env`
   or `exec` with an option anywhere after it, whether the name is spelled out or as a pattern
   that can expand to it (`/usr/bin/e?v`, `en*`); a later word starting with `?`
-  or `*` counts as an option, since it can expand to one. A quoted substitution
+  or `*` counts as an option, since it can expand to one. Protected program
+  names, `env` and `exec` are matched in any letter case, since after
+  `shopt -s nocaseglob` a pattern such as `/usr/bin/GI?` expands to the
+  lowercase program. A quoted substitution
   stays allowed only when the string has none of these, names no protected
   program and holds no other expansion, quoting escape or backtick. A brace
   expansion (`g{i..i}t`, `g{i,x}t`) counts, as does anything that opens an
