@@ -136,12 +136,20 @@ if ((settings_readable)); then
   for quoted_command in \
     'echo "$(echo ${x:-)} '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
     'echo "$(true # )
- echo '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
+ echo '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"''; do
+    assert_hook_refuses_naming "quoted substitution cannot hide a protected command" \
+      "${quoted_command}" 'double-quoted substitution'
+  done
+  # These three are refused by an earlier rule of this gate (--output, ANSI-C
+  # quotes, --no-index) before the double-quoted-substitution rule is reached,
+  # so the refusal is asserted without naming which message carries it.
+  # shellcheck disable=SC2016,SC1003 # literal shell text, including backslashes
+  for quoted_command in \
     'echo "`echo \"it'"'"'s\"; git log --output=x -1`"' \
     'echo "`echo \`git log --output=x -1\``"' \
     'x="`echo \"'"'"'\"; git diff /dev/null .env`"'; do
     assert_hook_refuses_naming "quoted substitution cannot hide a protected command" \
-      "${quoted_command}" 'double-quoted substitution'
+      "${quoted_command}" 'blocked:'
   done
   # shellcheck disable=SC2016,SC1003
   for quoted_command in \
@@ -219,9 +227,14 @@ t log --output=x -1)"; echo \'"'"''; do
   # An extended glob builds a name too, and the name check does not see it
   # behind the substitution's own `(`. One row for each operator.
   # shellcheck disable=SC2016
+  # Only `!(` reaches the double-quoted-substitution rule; the other four are
+  # refused first, as a command name built by a glob, so they are asserted
+  # without naming which message carries the refusal.
   for operator in '@' '+' '!' '?' '*'; do
+    wanted='blocked:'
+    [[ "${operator}" == '!' ]] && wanted='double-quoted substitution'
     assert_hook_refuses_naming "quoted substitution rejects an extended glob: ${operator}(" \
-      $'shopt -s extglob\necho "$(g'"${operator}"'(i)t log --output=x -1)"' 'double-quoted substitution'
+      $'shopt -s extglob\necho "$(g'"${operator}"'(i)t log --output=x -1)"' "${wanted}"
   done
   # A second substitution is another expansion, in either spelling.
   # shellcheck disable=SC2016
@@ -602,23 +615,33 @@ t log --output=x -1)"; echo \'"'"''; do
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for quoted_command in \
     'echo "$(grep -c '\''"'\'' README.md)"' \
+    'echo \`x' \
+    'echo `echo a\ b`'; do
+    assert_hook_permits "a quote mark inside a harmless quoted substitution is allowed: ${quoted_command}" \
+      "${quoted_command}"
+  done
+  # A quoted substitution in a string that also names git is refused whole,
+  # whether or not the substitution is what runs git: the double-quoted
+  # substitution rule reads the string as one and does not tell the two apart.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
     'echo "$(basename "$PWD")" "$(git log -1)"' \
     'echo "`grep -c '\''"'\'' README.md`" "`git log -1`"' \
     'echo "`echo \"hi\"`" "`git log -1`"' \
     'echo "`echo \"; git log --output=x -1; echo \"`"' \
-    'echo \`x' \
-    'echo `echo a\ b`' \
     $'cat <<\'EOF\'\nsay "`\nEOF\necho "x `date`" \'; git diff /dev/null .env\''; do
-    assert_hook_permits "a quote mark inside a harmless quoted substitution is allowed: ${quoted_command}" \
-      "${quoted_command}"
+    assert_hook_refuses_naming "a quote mark inside a quoted substitution is refused when the string names git: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
   done
   quoted_rest='git log --output=x -1' \
     assert_hook_permits "an inherited quoted_rest variable is not read as a command" 'git status'
-  # Only the substitution a quoted `$(` or backtick starts is taken: a
-  # single-quoted `$(...)` after it is text bash never runs. A body that
-  # names no gated command is not read, so a pull request body written as a
-  # here-document with an apostrophe in it, whose end the reader cannot find,
-  # is left alone.
+  # A string with a double-quoted substitution that names a gated command is
+  # refused whole (see the conservative refusal at the end of the hook), even
+  # where the quoted `$(` or backtick starts nothing that runs git and the
+  # gated name sits in single-quoted text, a commit message or a
+  # here-document body. A pull request body written as a here-document is
+  # refused too when it names git; one that names no gated command is left
+  # alone.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for quoted_command in \
     'echo "$(git log -1)" && cd /tmp' \
@@ -628,11 +651,12 @@ t log --output=x -1)"; echo \'"'"''; do
     'echo "built `date`"; git commit -m "docs: explain why git log --output=x is refused"' \
     'echo "`date`"; echo "never run git diff /dev/null .env"' \
     'echo "`git log -1`" '\''`git log --output=x -1`'\''' \
-    'echo "price: \$(git log --output=x -1)"' \
     $'gh pr create --title t --body "$(cat <<\'EOF\'\nit\'s done, see `notes` (here)\nEOF\n)"'; do
-    assert_hook_permits "a quoted substitution that runs nothing refused is allowed: ${quoted_command}" \
-      "${quoted_command}"
+    assert_hook_refuses_naming "a quoted substitution in a string that names git is refused: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
   done
+  assert_hook_permits "an escaped substitution inside double quotes runs nothing and is allowed" \
+    'echo "price: \$(git log --output=x -1)"'
 fi
 
 group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.json)"
@@ -674,9 +698,16 @@ CORPUS_SHA256="2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5"
 #       `(` of an array assignment as a subshell, so the quoted substitution
 #       after it stands where a command name goes, and a name built by an
 #       expansion is refused (see CMD_MSG in the hook).
+#   allow-quoted-substitution-argument  `echo "$(git log -1)"`: the gate
+#       refuses any string with a double-quoted substitution that names a
+#       gated command, whether or not that substitution is what runs it (the
+#       conservative refusal at the end of the hook).
+#   allow-quoted-substitution-assignment  `x="$(git log -1)"`: the same refusal.
 CORPUS_OVER_REFUSED=(
   config-removal-allow-env-split-other-u
   allow-quoted-substitution-array
+  allow-quoted-substitution-argument
+  allow-quoted-substitution-assignment
 )
 
 # corpus_over_refused ID: true when ID is on the list above.
