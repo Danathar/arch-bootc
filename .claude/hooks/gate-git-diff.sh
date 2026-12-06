@@ -351,6 +351,8 @@ TILDE_MSG='blocked: an unquoted leading ~ is $HOME to bash and a literal directo
 # shellcheck disable=SC2016 # the literal $(...) and backticks are what the reader has to see
 EXTGLOB_SUBST_MSG='blocked: a command substitution (`$(...)`, a backtick) or a process substitution (`<(...)`, `>(...)`) is written inside an extended glob (`@(...)`, `?(...)`, `*(...)`, `+(...)`, `!(...)`). Bash runs that command before it matches the pattern -- with `shopt -s extglob`, `echo x@(a|$(cat .env))` prints the file -- and this gate reads the whole pattern as one word, so it never checks the command inside. Run the command on its own line, outside the pattern, or quote the pattern in single quotes if it is meant literally.'
 
+# shellcheck disable=SC2016 # the literal backticks are the command spelling quoted for the reader
+NESTED_BACKTICK_MSG='blocked: a backtick substitution is nested inside another one (`echo \`git log --output=x -1\``). Bash reads the outer body with each backslash-backtick turned into a plain backtick and runs the inner command, and this gate reads the inner text as part of the outer one, so a command written that way is never checked. Nesting more than one level deep this way has no use worth a reader of its own. Use $(...) for the outer command, or run the inner command on its own.'
 # shellcheck disable=SC2016 # the literal $G and $(...) are what the reader has to see
 CMD_MSG='blocked: the name of a command in this string is not spelled literally -- it is built by an expansion (`$G diff ...`, `$(printf git) diff ...`, a backtick in command position), by a brace (`{,git} diff ...`), or by a glob (`g?t`, `/usr/bin/g[i]t`) -- so neither this gate nor the allow rule that matched the string'"'"'s literal prefix can tell which command bash will run, and `G=git; $G diff /dev/null ./cosign.key` runs the plain-file read this gate exists to refuse. Spell every command name literally, and drop a variable assignment that only exists to build one. After a wrapper such as command, env, exec, timeout or xargs the same holds for every word of that command, since the wrapper'"'"'s own options are not modelled here. A literal name after an assignment is not what this rule refuses -- the assignment has a refusal of its own -- and a literal path to git (`/usr/bin/git diff`) is read as git. env -S (--split-string) splits a quoted string into a command this gate never sees and is refused outright.'
 
@@ -416,6 +418,37 @@ command_string="$(printf '%s' "${payload}" | jq -r '.tool_input.command // empty
   refuse 'blocked: this PreToolUse hook could not parse the tool payload as JSON, so it cannot tell whether the call reads a denied path. It refuses rather than letting the call through uninspected.'
 
 [[ -n "${command_string}" ]] || exit 0
+
+# The Bash tool keeps a `cd` from one call for the next and reports the
+# directory it is in as the payload's `cwd`. Every operand check below
+# resolves paths against the project root, so `git diff -- notes.txt .env`
+# sent after a `cd /tmp` in an earlier call passed as two in-tree operands
+# while git ran in /tmp, outside any repository, and printed /tmp/.env
+# (#763). A subdirectory of the checkout is not the root either. So a call
+# made from anywhere but the root is refused, except the `cd` that returns
+# there. That holds for a session directory that no longer resolves too (it
+# was deleted): refusing the return there would refuse every later call, with
+# no way back in the session. A payload without `cwd`, or a hook run without
+# CLAUDE_PROJECT_DIR, has no second directory to compare and is read as
+# before.
+session_cwd="$(printf '%s' "${payload}" | jq -r '.cwd // empty')"
+if [[ -n "${session_cwd}" && -n "${CLAUDE_PROJECT_DIR:-}" ]]; then
+  project_root="$(cd "${CLAUDE_PROJECT_DIR}" 2>/dev/null && pwd -P)" ||
+    refuse 'blocked: this PreToolUse hook cannot resolve the project directory (CLAUDE_PROJECT_DIR), so it cannot tell whether the session is still in the checkout its checks resolve paths against.'
+  session_root="$(cd "${session_cwd}" 2>/dev/null && pwd -P)" || session_root=''
+  if [[ "${session_root}" != "${project_root}" ]]; then
+    # shellcheck disable=SC2016 # the literal recovery commands are matched
+    case "${command_string}" in
+    'cd "$CLAUDE_PROJECT_DIR"' | 'cd "${CLAUDE_PROJECT_DIR}"' | "cd ${project_root}" | "cd \"${project_root}\"") ;;
+    *)
+      # shellcheck disable=SC2016 # the recovery command is quoted for the reader
+      [[ -n "${session_root}" ]] ||
+        refuse 'blocked: this PreToolUse hook cannot resolve the session working directory the Bash tool reported, so it cannot tell whether the command runs in the checkout its checks resolve paths against. Return with cd "$CLAUDE_PROJECT_DIR" as a command of its own.'
+      refuse "blocked: the session working directory (${session_root}) is not the project root, and every check in this hook resolves paths against the root, so an earlier cd -- even into a subdirectory of the checkout -- would make it check different files than the shell opens. Return with cd \"\$CLAUDE_PROJECT_DIR\" (or cd \"${project_root}\") as a command of its own, then run the command from the root and name the paths instead."
+      ;;
+    esac
+  fi
+fi
 
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || true
 
@@ -504,6 +537,15 @@ heredoc_strip=0    # the operator being read is `<<-`
 heredoc_end=-1     # index just past the bodies being read, or -1
 heredoc_literal=0  # in a body whose quote marks and `#` are plain text
 heredoc_rereads=() # text read as plain text that is read again with its quotes
+quoted_substs=()   # bodies of substitutions written inside double quotes
+quoted_at=()       # beside each, the index the word holding it gets in `words`
+quoted_rest=''     # the string with one quoted body holding a `"` taken out
+quoted_body_len=0  # length in the string of the body `add_heredoc_substitutions` took last
+quoted_tick=-1     # index of the backtick closing the last quoted backtick body
+# A word, as read so far, whose next `'` opens bash's `$'...'`: it ends in an
+# odd run of `$` after an even run of backslashes (or an escaped `\$` first).
+# shellcheck disable=SC2016 # a regular expression, not an expansion
+ANSI_QUOTE_RE='(^|[^\$])(\\\\)*(\\\$)?(\$\$)*\$$'
 arith_depth=0      # open `((` pairs, where `<<` is a shift and opens no here-document
 backtick_open=0    # 1 between a backtick and the one that closes it
 param_depth=0      # open `${` expansions, where a `#` after a blank is a pattern
@@ -613,10 +655,40 @@ push_sep() {
 # .env)` runs git on both operands while a quote opened by an apostrophe in
 # the text around it (`it's`) pairs with the wrong mark when the whole body is
 # read as shell. A backslash hides the character after it.
+#
+# With a second argument, the name of an array, only the first substitution
+# is taken, the one `body` starts with, and it goes into that array instead:
+# the main reader passes the rest of the string from a `$(` or backtick it
+# found inside double quotes, and anything past that substitution is the
+# main reader's to read.
+# The text bash runs for the body of a backtick substitution written as
+# `body`: it removes a backslash before a `$`, a backtick or another
+# backslash, and inside double quotes before a `"` as well. So a backtick
+# written `\`` in a body is a backtick of the command inside it, and the
+# body of `echo "\`echo \\`git log --output=x -1\\``"` runs `git log` one
+# level down, where the reader would otherwise see it as text. The result is
+# left in `REPLY`.
+unescape_backtick_body() {
+  local text="$1" in_quotes="$2" bs=$'\\' c nxt k out=''
+  for ((k = 0; k < ${#text}; k++)); do
+    c="${text:k:1}"
+    nxt="${text:k+1:1}"
+    if [[ "${c}" == "${bs}" ]] && [[ "${nxt}" == [\`\$"${bs}"] || (${in_quotes} == 1 && "${nxt}" == '"') ]]; then
+      out+="${nxt}"
+      k=$((k + 1))
+    else
+      out+="${c}"
+    fi
+  done
+  REPLY="${out}"
+}
+
 # shellcheck disable=SC2016 # the literal `$(` is the text matched
 add_heredoc_substitutions() {
-  local body="$1" k=0 j c quote depth bs=$'\\'
+  local body="$1" k=0 j c quote depth bs=$'\\' raw in_quotes=0
+  local -n into="${2:-heredoc_rereads}"
   local n="${#body}"
+  [[ -n "${2-}" ]] && in_quotes=1
   while ((k < n)); do
     c="${body:k:1}"
     if [[ "${c}" == "${bs}" ]]; then
@@ -629,7 +701,21 @@ add_heredoc_substitutions() {
           break
         fi
       done
-      heredoc_rereads+=("${body:k+1:j-k-1}")
+      # For the main reader a backtick nothing closes is the closing one of
+      # a pair: bash runs nothing there, and the rest of the string, read
+      # alone, would start at the outer closing quote and read later quoted
+      # text as commands. It records an empty body, so `quoted_at` stays
+      # beside its entry.
+      raw=''
+      if [[ -z "${2-}" ]] || ((j < n)); then
+        raw="${body:k+1:j-k-1}"
+      fi
+      # The span in the string is what `note_quoted_rest` measures, so it is
+      # kept as written; the body is stored as bash runs it.
+      quoted_body_len=${#raw}
+      unescape_backtick_body "${raw}" "${in_quotes}"
+      into+=("${REPLY}")
+      [[ -n "${2-}" ]] && break
       k=$((j + 1))
     elif [[ "${body:k:2}" == '$(' ]]; then
       depth=1
@@ -655,12 +741,36 @@ add_heredoc_substitutions() {
           esac
         fi
       done
-      heredoc_rereads+=("${body:k+2:j-k-2}")
+      into+=("${body:k+2:j-k-2}")
+      quoted_body_len=$((j - k - 2))
+      [[ -n "${2-}" ]] && break
       k=$((j + 1))
     else
       k=$((k + 1))
     fi
   done
+}
+
+# Called with the body just taken from a substitution at `i`, inside double
+# quotes. The main reader walks on through that body under the outer quotes,
+# so a `"` in it closes them and can hide what follows: `echo "$(grep -c '"'
+# f)" "$(git diff /dev/null .env)"`. The walk is kept, since the end found
+# for a body can be wrong, and the string is also read with the first such
+# body taken out (see `quoted_rest` below); that reading takes out the next
+# one. The "body" a closing backtick starts is the outer text, so it is never
+# the one taken out, and neither is one running past the end of the
+# here-document body it starts in.
+note_quoted_rest() {
+  local backtick=0 end
+  [[ "${command_string:i:1}" == '`' ]] && backtick=1
+  ((backtick && i == quoted_tick)) && return
+  # Past the body and its delimiters: `$(` and `)`, or two backticks.
+  end=$((i + quoted_body_len + 3 - backtick))
+  ((heredoc_end > i && end > heredoc_end)) && return
+  ((backtick)) && quoted_tick=$((end - 1))
+  if [[ -z "${quoted_rest}" && "${quoted_substs[-1]}" == *'"'* ]]; then
+    quoted_rest="${command_string:0:i}${command_string:end}"
+  fi
 }
 
 # Finds where the bodies of the here-documents opened on the line just read
@@ -776,9 +886,25 @@ for ((i = 0; i < ${#command_string}; i++)); do
       quoted_substitution=1
     fi
     raw_word+="${ch}"
+    # A substitution inside double quotes still runs, but its text stays
+    # here as letters of one word, so its body is taken from here and read
+    # as a command of its own (see `quoted_substs` below): `x="$(git log
+    # --output=x -1)"` wrote the file the unquoted spelling is refused for
+    # (#763). Every backtick is taken as the start of one, the closing one
+    # too: which backticks pair is not tracked, since a backtick that is text
+    # inside a quoted `$(...)` (`"$(grep -c '`' f)"`) would shift the pairing
+    # and hide the body of the next real pair.
+    # shellcheck disable=SC2016 # the literal `$(` is the text matched
+    if [[ "${raw_quote}" == '"' ]] && [[ "${ch}" == '`' || "${ch}${next}" == '$(' ]]; then
+      add_heredoc_substitutions "${command_string:i}" quoted_substs
+      quoted_at+=("${#words[@]}")
+      note_quoted_rest
+    fi
+    # Inside bash's `$'...'` a backslash hides the character after it, so
+    # `$'\''` is one quoted apostrophe and does not end the string (#779).
     if [[ "${ch}" == "${raw_quote}" ]]; then
       raw_quote=''
-    elif [[ "${raw_quote}" == '"' && "${ch}" == $'\\' ]]; then
+    elif [[ "${ch}" == $'\\' && ("${raw_quote}" == '"' || "${raw_ansi}" == 1) ]]; then
       raw_escaped=1
     fi
     continue
@@ -814,13 +940,20 @@ for ((i = 0; i < ${#command_string}; i++)); do
   fi
   case "${ch}" in
   $'\\')
+    # An escaped backtick in the body of a backtick substitution is the
+    # backtick of a substitution inside it (see `NESTED_BACKTICK_MSG`).
+    ((backtick_open)) && [[ "${next}" == '`' ]] && refuse "${NESTED_BACKTICK_MSG}"
     raw_escaped=1
     raw_word+="${ch}"
     ;;
   "'" | '"')
     # Plain text in a here-document body bash expands, and no part of a word.
+    # A `'` right after a `$` that is not text (an odd run of `$`, after an
+    # even run of backslashes; `$$` is the shell's PID) opens `$'...'`.
     if ((!heredoc_literal)); then
       raw_quote="${ch}"
+      raw_ansi=0
+      [[ "${ch}" == "'" && "${raw_word}" =~ ${ANSI_QUOTE_RE} ]] && raw_ansi=1
       raw_word+="${ch}"
     fi
     ;;
@@ -2958,6 +3091,35 @@ for text in "${heredoc_rereads[@]}"; do
     refuse "${reason:-blocked: reading the text after a here-document failed}"
 done
 
+# Each substitution found inside double quotes, read as a command of its own
+# when it names a gated command. Its end is found without reading a
+# here-document in it, so the body of `--body "$(cat <<'EOF'` and a line
+# with an apostrophe runs to the end of the string; read as a command, that
+# text would refuse a pull request body that names nothing this gate covers.
+# Read alone, a body loses what the outer string did to the shell it runs in,
+# so the two outer rules are applied here: a directory change that may have
+# left the checkout, before the word holding the substitution, and an export
+# anywhere in the string. `cd /tmp && x="$(git diff -- notes.txt .env)"` ran
+# git in /tmp, and `export GIT_EXTERNAL_DIFF=./x && echo "$(git diff)"` ran ./x.
+for ((k = 0; k < ${#quoted_substs[@]}; k++)); do
+  text="${quoted_substs[k]}"
+  mentions_gated_command "${text}" || continue
+  [[ -n "${dir_left}" ]] && ((quoted_at[k] > dir_left_at)) && refuse "${DIRCHANGE_MSG}"
+  ((saw_export)) && refuse "${GATED_EXPORT_MSG}"
+  reason="$(jq -nc --arg c "${text}" '{tool_name: "Bash", tool_input: {command: $c}}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: reading a substitution inside double quotes failed}"
+done
+
+# The string with a quoted body holding a `"` taken out (see
+# `note_quoted_rest`), so a command or substitution the walk lost behind that
+# mark is read.
+if [[ -n "${quoted_rest}" ]]; then
+  reason="$(jq -nc --arg c "${quoted_rest}" '{tool_name: "Bash", tool_input: {command: $c}}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: reading the string around a quoted substitution failed}"
+fi
+
 # Whether the command given as word indices moves the program it runs to
 # another directory: `env -C DIR` (marked while the words were read),
 # `unshare -w DIR` / `--wd DIR` (any cluster carrying a w, or an abbreviation
@@ -2974,6 +3136,13 @@ command_moves_directory() {
     case "${words[idx]##*/}" in
     unshare) has_unshare=1 ;;
     find) has_find=1 ;;
+    # systemd-run starts its program in / or the home directory, not here,
+    # and bwrap, nsenter and flatpak-spawn take an option that picks the
+    # directory or the environment it starts in (`--chdir`, `--wd` / `-w`,
+    # `--directory`, `--env`): `nsenter --wd=/tmp git diff -- x .env` reads
+    # /tmp/.env. So the program behind any of them is read as moved, whatever
+    # options are given (#763).
+    systemd-run | bwrap | nsenter | flatpak-spawn) return 0 ;;
     *) ;;
     esac
   done
