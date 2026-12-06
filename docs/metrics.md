@@ -91,7 +91,8 @@ How often review actually catches something, and how much rework follows.
 gh pr list --state merged --limit 50 --json number \
   --jq '.[].number' |
   while read -r n; do
-    printf '%s\t%s\n' "$n" "$(gh api "repos/:owner/:repo/pulls/$n/comments" --jq 'length')"
+    printf '%s\t' "$n"
+    gh api "repos/:owner/:repo/pulls/$n/comments" --jq 'length'
   done
 ```
 
