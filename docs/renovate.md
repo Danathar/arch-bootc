@@ -259,8 +259,7 @@ the ruleset requires only `Shell tests and coverage` today.
 
 An update whose build fails is **already held** by Renovate: `platformAutomerge` is off, so
 Renovate does the merging itself and waits for every branch check to pass. Renovate never
-merges a red PR. That
-matters, because it means a broken upstream release needs **no `allowedVersions` pin** to keep
+merges a red PR. That matters, because it means a broken upstream release needs **no `allowedVersions` pin** to keep
 it out — and adding one would be actively harmful. A version pin stops Renovate opening PRs at
 all, which removes the only signal that would tell you when the problem is fixed. That is how a
 "temporary" hold becomes a year on an old dependency.
@@ -282,29 +281,17 @@ the image — the open PR may still be testing the old base and need a manual re
 goes green.
 
 The cost is that a red PR sitting open is meaningless unless the reason is written down. So
-write it down.
+write it here.
 
-For a package pinned on a `Containerfile` `ARG ..._VERSION=` line (bootc and libselinux), write
-each hold here as its own `###` subsection headed `<package>, held at <version> since
+Write each hold as its own `###` subsection headed `<package>, held at <version> since
 <date>`, where `<version>` is the version the tree is still pinned to. `tests/check-invariants.sh`
 fails when that version no longer appears in a `Containerfile` `ARG ..._VERSION=` line, so a
 hold that has cleared cannot stay written up as live. Delete the subsection in the change that
 clears it.
 
-Any other package, such as the `archlinux` base image, an action, cosign, zizmor, chunkah or
-ShellCheck, has no such line, so a subsection for it fails that check. Do not add one. Put the
-reason, the held version and the date in the `description` of its `packageRules` hold entry, or,
-if it has no entry, in a comment on the red PR.
-
-The hive route is the exception. It can merge a `hive-review` PR before its build has finished
-(see [What merges automatically](#what-merges-automatically)), so an update whose build then
-fails is already on `main`, not held. Revert it. Renovate may then raise the same update again,
-and the general rule would label that PR `hive-review`, so the hive could merge it before its
-build goes red. So in the revert PR, also add a `packageRules` entry for that package, placed
-after the automerge rule, with `matchPackageNames` and `"labels": []` and nothing else but an
-optional `description`; `tests/check-invariants.sh` rejects any other rule naming a package no
-custom manager produces, such as the base image or an action. Leave the new Renovate PR open if
-it goes red, write the hold up as described above, and remove the entry when the hold clears.
+The hive route is the exception to all of this: it can merge a `hive-review` PR before its
+build has finished, so an update whose build then fails is already on `main`, not held. Revert
+it by hand.
 
 Nothing is held right now. The last hold was bootc, at v1.16.10 from 2026-09-03 to
 2026-09-26: v1.16.11 started linking libselinux, which Arch does not ship. It cleared when the

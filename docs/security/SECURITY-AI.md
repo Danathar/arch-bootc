@@ -821,10 +821,10 @@ packages come from: adding a third-party pacman repository or signing key is a
 change to the trust model and is out of scope for it.
 
 Renovate automerges most updates once the build is green, and the hive can merge
-them before the build has finished. That is an accepted
-risk with one carve-out: **major `bootc-dev/bootc` bumps never automerge**,
-because a green build does not boot-test the image. Do not broaden the automerge
-scope or remove a carve-out.
+them before the build has finished. That is an accepted risk with one carve-out:
+**major `bootc-dev/bootc` bumps never automerge**, because a green build does
+not boot-test the image. Do not broaden the automerge scope or remove a
+carve-out.
 
 ## CI is an execution boundary
 
