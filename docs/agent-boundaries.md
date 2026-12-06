@@ -98,7 +98,9 @@ Its limits:
 **Renovate.** [`renovate.json`](../renovate.json) turns automerge off for a
 major `bootc-dev/bootc` bump. That is the one place the
 [risk tiers](risk-tiers.md) are enforced rather than advised. Every other
-Renovate update merges on its own once the build is green
+Renovate update merges on its own. Renovate waits for every check, but the hive merges
+once `Shell tests and coverage` is green, so the image builds may still be running or may
+fail afterwards, and a failed build leaves the published image unchanged
 ([Renovate](renovate.md)).
 
 ## Instruction only
