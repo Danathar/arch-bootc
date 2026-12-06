@@ -666,6 +666,13 @@ t log --output=x -1)"; echo \'"'"''; do
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   assert_hook_refuses_naming "a quoted backtick body is read with its escaped quote marks unescaped" \
     'echo "`git log \"--output=x\" -1`"' 'blocked: git --output=FILE'
+  # The quote marks matter there only once they hold text the body reads
+  # differently: with `\"` left as typed, the apostrophe of `it's` opens a
+  # quote that hides `--output=x` inside one word, and only the conservative
+  # refusal names the string.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  assert_hook_refuses_naming "a quoted backtick body's unescaped quote marks hold an apostrophe" \
+    'echo "`git log \"it'"'"'s\" --output=x \"it'"'"'s\"`"' 'blocked: git --output=FILE'
   # A body holding a `"` is taken out of the string, exactly its own span in
   # either spelling, and the string around it is read again.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
