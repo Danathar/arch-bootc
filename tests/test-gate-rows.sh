@@ -170,6 +170,8 @@ t log --output=x -1)"; echo \'"'"''; do
     'HOME=planted' \
     'PATH+=:planted' \
     'XDG_CONFIG_HOME=planted' \
+    'export SHELLCHECK_OPTS=-a' \
+    'printf -vSHELLCHECK_OPTS .env' \
     'printf -vHOME planted' \
     'read -raGIT_CONFIG_COUNT < f' \
     'env -i ls' \

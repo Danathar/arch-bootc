@@ -235,8 +235,8 @@ must be described as such.
   harmless substitution alongside a separate protected command; run them as
   separate calls. The settings-environment checks cannot see a hidden command
   either, so the string is also refused when it names `HOME`, `PATH`,
-  `XDG_CONFIG_HOME` or a `GIT_CONFIG*` variable, or has `env` or `exec` with an
-  option anywhere after it, whether the name is spelled out or as a pattern
+  `XDG_CONFIG_HOME`, `SHELLCHECK_OPTS` or a `GIT_CONFIG*` variable, or has `env`
+  or `exec` with an option anywhere after it, whether the name is spelled out or as a pattern
   that can expand to it (`/usr/bin/e?v`, `en*`); a later word starting with `?`
   or `*` counts as an option, since it can expand to one. A quoted substitution
   stays allowed only when the string has none of these, names no protected
