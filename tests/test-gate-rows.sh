@@ -658,6 +658,41 @@ t log --output=x -1)"; echo \'"'"''; do
   # shellcheck disable=SC2016 # literal shell text: the escaped $( must reach the hook unexpanded
   assert_hook_permits "an escaped substitution inside double quotes runs nothing and is allowed" \
     'echo "price: \$(git log --output=x -1)"'
+
+  # The reader's own refusal reasons. The conservative refusal at the end of
+  # the hook refuses every string below anyway, so `blocked:` alone cannot
+  # tell whether the reader ran; each row names the reason only the reader
+  # gives. A quoted backtick body is read as bash runs it, `\"` included.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  assert_hook_refuses_naming "a quoted backtick body is read with its escaped quote marks unescaped" \
+    'echo "`git log \"--output=x\" -1`"' 'blocked: git --output=FILE'
+  # A body holding a `"` is taken out of the string, exactly its own span in
+  # either spelling, and the string around it is read again.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "`grep -c '\''"'\'' f`"; git diff /dev/null .env' \
+    'echo "$(grep -c '\''"'\'' f)"; git diff /dev/null .env'; do
+    assert_hook_refuses_naming "the string around a quoted body holding a quote mark is read: ${quoted_command}" \
+      "${quoted_command}" 'blocked: this git diff would compare paths as plain files'
+  done
+  # The first such body is the one taken out, not a later one the walk saw
+  # after the first had thrown its quoting off: here that later "body" holds
+  # the git command, and the cd before it is outer text.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  assert_hook_refuses_naming "the first quoted body holding a quote mark is the one taken out" \
+    'echo "$(grep -c '\''"'\'' f) '\''"; cd /tmp; echo `date "x"; git diff -- notes.txt .env`' \
+    'blocked: a directory change'
+  # Outer text is never taken out as a body: not after a closing backtick,
+  # and not a body running past the end of the here-document it starts in.
+  # Taken out, either one would expose the single-quoted git text below as a
+  # command; left in, only the conservative refusal names the string.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "`date`" '\''`x`"; git log --output=x -1'\''' \
+    $'cat <<\'EOF\'\nsay "`\nEOF\necho \'"`; git log --output=x -1\''; do
+    assert_hook_refuses_naming "outer text is not taken out as a quoted body: ${quoted_command}" \
+      "${quoted_command}" 'a double-quoted substitution cannot be checked reliably'
+  done
 fi
 
 group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.json)"
