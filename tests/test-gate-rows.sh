@@ -373,6 +373,16 @@ if ((settings_readable)); then
     'session working directory' "cd ${REPO_ROOT} && git status" "${session_outside}"
   gate_from_dir "a session directory that cannot be resolved is refused" \
     'cannot resolve the session working directory' 'git status' "${session_outside}/missing"
+  # A deleted session directory must leave a way back, or every later call in
+  # the session is refused.
+  # shellcheck disable=SC2016 # the literal recovery commands are the input
+  for session_recovery in 'cd "$CLAUDE_PROJECT_DIR"' 'cd "${CLAUDE_PROJECT_DIR}"' \
+    "cd ${REPO_ROOT}" "cd \"${REPO_ROOT}\""; do
+    gate_from_dir "the cd back to the root is allowed from a missing directory: ${session_recovery}" \
+      allow "${session_recovery}" "${session_outside}/missing"
+  done
+  gate_from_dir "from a missing directory the cd back is allowed only as a command of its own" \
+    'cannot resolve the session working directory' "cd ${REPO_ROOT} && git status" "${session_outside}/missing"
   gate_from_dir "a project directory that cannot be resolved is refused" \
     'cannot resolve the project directory' 'git status' "${REPO_ROOT}" "${session_outside}/missing"
   gate_from_dir "a hook run without CLAUDE_PROJECT_DIR has nothing to compare and reads as before" \
@@ -434,6 +444,35 @@ if ((settings_readable)); then
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   assert_hook_refuses_naming "a lone backtick in a here-document body does not hide a later quoted pair" \
     $'cat <<\'EOF\'\nsay "`\nEOF\nx="`git log --output=x -1`"' 'blocked:'
+  # A `"` inside a quoted body closes the outer quotes for the walk, which
+  # must not hide a later command or substitution. The last three also hold a
+  # backtick that closes a pair, or seems to (one in a here-document body):
+  # the "body" it starts is outer text and must not be the one taken out.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "$(grep -c '\''"'\'' README.md)" "$(git diff /dev/null .env)"' \
+    'echo "$(grep -c '\''"'\'' README.md)"; git diff /dev/null .env' \
+    'echo "$(echo "it'\''s")" "$(git diff /dev/null .env)"' \
+    'echo "`grep -c '\''"'\'' README.md`" "$(git diff /dev/null .env)"' \
+    'echo "$(grep -c '\''"'\'' a)" "$(grep -c '\''"'\'' b)" "$(git diff /dev/null .env)"' \
+    'echo "$(grep -c '\''"'\'' a)"; git log --output=x -1' \
+    'echo "`date`" "$(grep -c '\''"'\'' f)" "$(git diff /dev/null .env)" "`date`"' \
+    'echo "`date`" "`grep -c '\''"'\'' f`" "$(git diff /dev/null .env)"' \
+    $'cat <<\'EOF\'\nsay "`\nEOF\necho "$(date)" "`grep -c \'"\' f`" "$(git diff /dev/null .env)"'; do
+    assert_hook_refuses_naming "a quote mark inside a quoted substitution hides nothing later: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "$(grep -c '\''"'\'' README.md)"' \
+    'echo "$(basename "$PWD")" "$(git log -1)"' \
+    'echo "`grep -c '\''"'\'' README.md`" "`git log -1`"' \
+    $'cat <<\'EOF\'\nsay "`\nEOF\necho "x `date`" \'; git diff /dev/null .env\''; do
+    assert_hook_permits "a quote mark inside a harmless quoted substitution is allowed: ${quoted_command}" \
+      "${quoted_command}"
+  done
+  quoted_rest='git log --output=x -1' \
+    assert_hook_permits "an inherited quoted_rest variable is not read as a command" 'git status'
   # Only the substitution a quoted `$(` or backtick starts is taken: a
   # single-quoted `$(...)` after it is text bash never runs. A body that
   # names no gated command is not read, so a pull request body written as a

@@ -40,3 +40,9 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # quoted_at is only read inside (( )) at an index quoted_substs has, and its
 # first append creates it, so the empty declaration changes nothing.
 .claude/hooks/gate-git-diff.sh	delete	quoted_at=()       # beside each, the index the word holding it gets in `words`
+# With || a body holding no quote mark may be the one taken out, and a later
+# body holding one replaces it. Taking out a body with no `"` leaves the
+# quotes reading as before, and the string read that way still holds every
+# other body, so its own readings take them out in turn: the same verdict,
+# with more readings.
+.claude/hooks/gate-git-diff.sh	&&	  if [[ -z "${quoted_rest}" && "${body}" == *'"'* ]]; then

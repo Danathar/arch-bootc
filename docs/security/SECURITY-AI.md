@@ -463,7 +463,8 @@ must be described as such.
   `cwd`. When that directory is not the project root, outside the checkout or
   in a subdirectory of it, every call is refused except the one that returns,
   `cd "$CLAUDE_PROJECT_DIR"` (or `cd` and the root's own path) sent as a
-  command of its own.
+  command of its own. That return stays allowed when the reported directory no
+  longer exists, so a session whose folder was deleted can get back.
 
   A command substitution inside double quotes still runs: `x="$(git log
   --output=x -1)"` writes the file the unquoted spelling is refused for. Each
@@ -478,8 +479,13 @@ must be described as such.
   (`` "$(grep -c '`' f)" ``) cannot pair with the next real one and hide its
   body. A backtick with no later one to close it starts an empty body, so the
   closing backtick of `` echo "`date`" `` does not turn quoted text after it
-  into commands. The end of a body is found without reading a here-document in it, so
-  a body that holds one and an apostrophe runs to the end of the string; when
+  into commands. The hook walks on through a body under the outer double
+  quotes, where a `"` in it (`"$(grep -c '"' f)"`) closes them and could hide
+  a later command, so the whole string is also read with the first such body
+  taken out, and that reading takes out the next. The "body" a closing
+  backtick starts is never the one taken out. The end of a body is found
+  without reading a here-document in it, so a body that holds one and an
+  apostrophe runs to the end of the string; when
   that text names git, the reading refuses it. The array form `x=("$(git log
   -1)")` is refused for another reason: the `(` of the assignment reads as a
   subshell, which puts the substitution where a command name goes.
