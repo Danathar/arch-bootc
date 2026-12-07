@@ -1056,5 +1056,7 @@ to differ from the published one in this one respect.
 ## Keeping pinned versions up to date
 
 `bootc`, the base images, the GitHub Actions and the cosign/chunkah/zizmor versions are all
-pinned, and Renovate keeps them current — opening a PR per update and merging it once the
-build passes. See [Renovate](renovate.md) for how that works and how to control it.
+pinned, and Renovate keeps them current, opening a PR per update and merging it. Renovate
+waits for the build to pass; the hive merges once `Shell tests and coverage` is green, so the
+build can still be running or fail afterwards, and a failed build leaves the published image
+unchanged. See [Renovate](renovate.md) for how that works and how to control it.

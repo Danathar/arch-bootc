@@ -109,7 +109,7 @@
 
   "packageRules": [
     {
-      "description": "Automerge every Renovate update once the PR build is green. The PR build compiles all three flavors (base/kde/xfce) from the Containerfile, so a broken bump fails here rather than reaching main. Note it does not boot-test the image, and it skips the rechunk/push/sign steps (those are gated to non-PR events) -- a change that builds but breaks first boot or `bootc upgrade` would still merge. Failures surface as a red build on main via GitHub notifications. The hive-review label opts these PRs in to the hive merging them as well, under the same green-build rule, so a green update does not wait for Renovate's next run; Renovate's own automerge stays as the fallback. The label goes only on updates Renovate itself would merge, because the hive does not read these rules.",
+      "description": "Automerge every Renovate update. Renovate's own automerge waits for every branch check, including the three `Build and push image` checks. The hive does not: it merges a PR carrying the hive-review label as soon as the one required check, `Shell tests and coverage`, is green, so the image builds may still be running when it merges, or may fail after it. A failed build leaves the published image (`latest`) unchanged, because the push and sign steps run only after the build succeeds on main. The PR build compiles all three flavors (base/kde/xfce) from the Containerfile, so a broken bump usually fails there, but it does not boot-test the image, and it skips the rechunk/push/sign steps (those are gated to non-PR events) -- a change that builds but breaks first boot or `bootc upgrade` would still merge. Failures surface as a red build on main via GitHub notifications. The label goes only on updates Renovate itself would merge, because the hive does not read these rules; Renovate's own automerge stays as the fallback.",
       "labels": ["hive-review"],
       "automerge": true,
       "automergeStrategy": "squash",
@@ -128,7 +128,7 @@
       "automerge": false
     },
     {
-      "description": "Wait three days before taking a new GitHub Actions release. Every action update automerges once the PR build is green (rule above), and sigstore/cosign-installer is not even run by that build -- it first runs on main, in the job that pushes and signs the image. A compromised action usually ships as a fresh release that is found and pulled within days; this is the window in which it can be caught first. Actions only: their releases carry dates, while digest-only container updates often do not and a wait could stall them.",
+      "description": "Wait three days before taking a new GitHub Actions release. Every action update automerges (rule above), and sigstore/cosign-installer is not even run by that build -- it first runs on main, in the job that pushes and signs the image. A compromised action usually ships as a fresh release that is found and pulled within days; this is the window in which it can be caught first. Actions only: their releases carry dates, while digest-only container updates often do not and a wait could stall them.",
       "matchManagers": ["github-actions"],
       "minimumReleaseAge": "3 days"
     }

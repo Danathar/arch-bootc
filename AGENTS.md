@@ -475,9 +475,11 @@ A person who was not in your head will read what you write. Write for them.
   the image builds, not that it boots or upgrades. Say so rather than implying
   coverage. The daily boot test (`.github/workflows/boot-test.yml`) boots only
   what is already published, so it is not evidence for a pull request either.
-- Renovate is configured to automerge most updates once the PR build is green.
-  Do not broaden that automerge scope, and do not disable the carve-outs, without
-  the user deciding to accept the additional risk.
+- Renovate is configured to automerge most updates, waiting for the PR build. The
+  hive merges them once `Shell tests and coverage` is green, so the image builds may
+  still be running or may fail afterwards, and a failed build leaves the published
+  image unchanged. Do not broaden that automerge scope, and do not disable the
+  carve-outs, without the user deciding to accept the additional risk.
 - "Ready for PR" does not mean "ready to merge." A merge always requires explicit
   authorization, even after unanimous review and green CI.
 

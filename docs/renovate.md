@@ -3,7 +3,11 @@
 This repo keeps its build tooling up to date with [Renovate](https://docs.renovatebot.com/).
 Renovate watches the pinned versions in `Containerfile` and under `.github/workflows/` —
 every workflow there pins at least one action — opens a PR when something newer exists, and
-merges that PR itself once the build passes.
+merges it. Renovate's own merge waits for every check, the image builds included. The hive
+does not: it merges as soon as the one required check, `Shell tests and coverage`, is green.
+So an update can merge while the three `Build and push image` checks are still running, and
+one of them can fail after the merge. A failed build leaves the published image (`latest`)
+unchanged, because nothing is pushed or signed unless the build succeeds.
 
 Everything is configured in [`renovate.json`](../renovate.json) at the repo root.
 
@@ -157,17 +161,19 @@ repointing the remote or its key changes what every desktop install trusts.
    On PRs the workflow *only builds*: the rechunk, push-to-GHCR and cosign steps are gated to
    non-PR events, so nothing is published from a PR.
 5. **On a later Renovate run**, it looks at the PR's status. Green → it squash-merges. Red or
-   still running → it leaves the PR alone and checks again next time.
+   still running → it leaves the PR alone and checks again next time. The hive may merge the
+   PR sooner, once `Shell tests and coverage` is green, whatever the build checks show then
+   (see [What merges automatically](#what-merges-automatically)).
 6. **The merge to `main` triggers `build.yml` again**, and this time the full path runs:
    build → rechunk with chunkah → push to GHCR → sign with cosign.
 
-Step 5 is the important one: **Renovate does the merging, not GitHub.** See
+Step 5 is the important one: **Renovate or the hive does the merging, not GitHub.** See
 [Why merging is Renovate's job](#why-merging-is-renovates-job).
 
 ## What merges automatically
 
-Almost all of it — `digest`, `pin`, `pinDigest`, `patch`, `minor` and `major` — squash-merged
-once the build is green.
+Almost all of it (`digest`, `pin`, `pinDigest`, `patch`, `minor` and `major`) is squash-merged.
+Renovate does the merge once every check is green, the three build checks included.
 
 The one exception: a **major** version bump of `bootc-dev/bootc` never automerges, regardless
 of build status. The PR build only proves the Containerfile still compiles bootc and passes
@@ -177,13 +183,18 @@ else. Every other update type for that package (digest, pin, patch, minor) still
 normally.
 
 Every PR that Renovate would automerge also carries the `hive-review` label, which lets the hive
-merge it as soon as its required checks are green instead of waiting for Renovate's next run.
-Renovate's own automerge stays as the fallback. The major `bootc-dev/bootc` rule sets
+merge it as soon as its one required check, `Shell tests and coverage`, is green, instead of
+waiting for the image builds or for Renovate's next run. So the three `Build and push image`
+checks may still be running when the hive merges, or may fail after it. Renovate's own
+automerge, which does wait for them, stays as the fallback. The major `bootc-dev/bootc` rule sets
 `"labels": []`, because a later rule's `labels` replaces the earlier value, so that PR gets no
 label and the hive leaves it alone.
 
-The gate is the PR build, and it is worth knowing precisely what that proves and what it does
-not:
+For a hive merge the only gate is `Shell tests and coverage`. The PR build is not a gate there:
+it is a signal that can arrive after the merge. A build that fails after the merge shows up as
+a red build on `main` and publishes nothing, so `latest` stays on the previous image until a
+later build succeeds. Where Renovate does the merge, the PR build is the gate, and it is worth
+knowing precisely what that proves and what it does not:
 
 - ✅ The image **compiles** for all three flavors.
 - ❌ It is **not boot-tested**. A change that builds cleanly but breaks first boot or
@@ -194,7 +205,7 @@ not:
   update to any of those gets a green build that never touched it, automerges, and is first
   exercised on `main` — where a failure means no image is published or signed that run.
 
-That last point is the weakest link in the automerge gate. If a publish step starts failing on
+That last point is the weakest link in the automerge gate, whichever of the two merges. If a publish step starts failing on
 `main` shortly after an automerged update, check those three first.
 
 A new **GitHub Actions** release waits three days (`minimumReleaseAge`) before Renovate takes
@@ -217,14 +228,17 @@ Renovate can either merge a PR itself, or hand off to GitHub's native auto-merge
 GitHub's native auto-merge gates only on **required** status checks. The ruleset on `main`
 ([branch-protection.md](branch-protection.md)) requires one, `Shell tests and coverage`, which
 finishes in a few minutes, so a PR would qualify roughly 20 minutes before its build finishes.
+The hive's merge has the same property by design: it also waits only for that required check.
 Renovate's own documentation warns about the extreme case of this:
 
 > If you don't select any status check, and you use platform automerge, then GitHub might
 > automerge PRs with failing tests!
 
 With `platformAutomerge: false`, Renovate performs the merge and checks branch status first,
-so a red or still-running build holds the PR. The cost is latency: merges land on Renovate's
-run cadence rather than the instant CI turns green.
+so a red or still-running build holds the PR from Renovate. The hive does not hold it: a PR
+with the `hive-review` label merges once `Shell tests and coverage` is green, which was a
+deliberate choice for faster merges. The cost of Renovate's own route is latency: its merges
+land on Renovate's run cadence rather than the instant CI turns green.
 
 The repo setting `allow_auto_merge` is also **off**, which blocks the same path independently.
 Both guards must stay in place, or be replaced together — see below.
@@ -240,10 +254,14 @@ the ruleset requires only `Shell tests and coverage` today.
 
 ## Known blocked updates
 
-An update whose build fails is **already held**: `platformAutomerge` is off, so Renovate does
-the merging itself and waits for every branch check to pass. A red PR never automerges. That
-matters, because it means a broken upstream release needs **no `allowedVersions` pin** to keep
-it out — and adding one would be actively harmful. A version pin stops Renovate opening PRs at
+An update whose build fails is **already held from Renovate**: `platformAutomerge` is off, so
+Renovate does its own merging and waits for every branch check to pass. Renovate never merges a
+red PR. The hive does not read the build checks, so it can merge a `hive-review` PR whose build
+is still running or has failed, once `Shell tests and coverage` is green. Such a merge leaves
+`main` red and the published image (`latest`) unchanged, and the next successful build
+publishes again. To keep the hive off a PR, take the `hive-review` label off that PR. Either
+way a broken upstream release needs **no `allowedVersions` pin** to keep it out, and adding
+one would be actively harmful. A version pin stops Renovate opening PRs at
 all, which removes the only signal that would tell you when the problem is fixed. That is how a
 "temporary" hold becomes a year on an old dependency.
 
