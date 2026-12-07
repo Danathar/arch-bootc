@@ -136,12 +136,20 @@ if ((settings_readable)); then
   for quoted_command in \
     'echo "$(echo ${x:-)} '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
     'echo "$(true # )
- echo '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"'' \
+ echo '"'"'"'"'"') $(git log --output=x -1)"; echo \'"'"''; do
+    assert_hook_refuses_naming "quoted substitution cannot hide a protected command" \
+      "${quoted_command}" 'double-quoted substitution'
+  done
+  # These three are refused by an earlier rule of this gate (--output, ANSI-C
+  # quotes, --no-index) before the double-quoted-substitution rule is reached,
+  # so the refusal is asserted without naming which message carries it.
+  # shellcheck disable=SC2016,SC1003 # literal shell text, including backslashes
+  for quoted_command in \
     'echo "`echo \"it'"'"'s\"; git log --output=x -1`"' \
     'echo "`echo \`git log --output=x -1\``"' \
     'x="`echo \"'"'"'\"; git diff /dev/null .env`"'; do
     assert_hook_refuses_naming "quoted substitution cannot hide a protected command" \
-      "${quoted_command}" 'double-quoted substitution'
+      "${quoted_command}" 'blocked:'
   done
   # shellcheck disable=SC2016,SC1003
   for quoted_command in \
@@ -219,9 +227,14 @@ t log --output=x -1)"; echo \'"'"''; do
   # An extended glob builds a name too, and the name check does not see it
   # behind the substitution's own `(`. One row for each operator.
   # shellcheck disable=SC2016
+  # Only `!(` reaches the double-quoted-substitution rule; the other four are
+  # refused first, as a command name built by a glob, so they are asserted
+  # without naming which message carries the refusal.
   for operator in '@' '+' '!' '?' '*'; do
+    wanted='blocked:'
+    [[ "${operator}" == '!' ]] && wanted='double-quoted substitution'
     assert_hook_refuses_naming "quoted substitution rejects an extended glob: ${operator}(" \
-      $'shopt -s extglob\necho "$(g'"${operator}"'(i)t log --output=x -1)"' 'double-quoted substitution'
+      $'shopt -s extglob\necho "$(g'"${operator}"'(i)t log --output=x -1)"' "${wanted}"
   done
   # A second substitution is another expansion, in either spelling.
   # shellcheck disable=SC2016
@@ -446,6 +459,247 @@ t log --output=x -1)"; echo \'"'"''; do
     assert_hook_refuses_naming "the directory-change refusal quotes its own example: ${example_command}" \
       "${example_command}" "\`${example_command}\`"
   done
+
+  group "The session working directory and substitutions inside double quotes (#763)"
+
+  # gate_from_dir DESCRIPTION WANT COMMAND SESSION_DIR [PROJECT_DIR]: runs the
+  # hook with COMMAND and SESSION_DIR as the payload's cwd, the way Claude
+  # Code reports where the Bash tool's shell is, and CLAUDE_PROJECT_DIR set
+  # to PROJECT_DIR (unset when PROJECT_DIR is `-`). WANT is `allow` or the
+  # text a refusal must name.
+  gate_from_dir() {
+    local description="$1" want="$2" command="$3" session_dir="$4" project_dir="${5:-${REPO_ROOT}}"
+    local payload err rc
+    payload="$(jq -nc --arg c "${command}" --arg d "${session_dir}" \
+      '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}')"
+    if [[ "${project_dir}" == - ]]; then
+      err="$(printf '%s' "${payload}" | env -u CLAUDE_PROJECT_DIR bash "${REPO_ROOT}/.claude/hooks/gate-git-diff.sh" 2>&1 >/dev/null)"
+    else
+      err="$(printf '%s' "${payload}" | CLAUDE_PROJECT_DIR="${project_dir}" bash "${REPO_ROOT}/.claude/hooks/gate-git-diff.sh" 2>&1 >/dev/null)"
+    fi
+    rc=$?
+    if [[ "${want}" == allow ]]; then
+      ((rc == 0)) && [[ -z "${err}" ]] && pass "${description}" && return 0
+    else
+      ((rc == 2)) && [[ "${err}" == *"${want}"* ]] && pass "${description}" && return 0
+    fi
+    fail "${description}" "exit ${rc} with stderr '${err:-<none>}'; wanted ${want}"
+  }
+
+  session_outside="$(mktemp -d)"
+  gate_from_dir "a call from the project root is read as before" \
+    allow 'git status' "${REPO_ROOT}"
+  gate_from_dir "a call from outside the checkout is refused" \
+    'session working directory' 'git status' "${session_outside}"
+  gate_from_dir "a call from a subdirectory of the checkout is refused" \
+    'session working directory' 'git status' "${REPO_ROOT}/tests"
+  # shellcheck disable=SC2016 # the literal recovery commands are the input
+  for session_recovery in 'cd "$CLAUDE_PROJECT_DIR"' 'cd "${CLAUDE_PROJECT_DIR}"' \
+    "cd ${REPO_ROOT}" "cd \"${REPO_ROOT}\""; do
+    gate_from_dir "the cd back to the root is allowed from outside: ${session_recovery}" \
+      allow "${session_recovery}" "${session_outside}"
+  done
+  gate_from_dir "a cd back to the root is allowed only as a command of its own" \
+    'session working directory' "cd ${REPO_ROOT} && git status" "${session_outside}"
+  gate_from_dir "a session directory that cannot be resolved is refused" \
+    'cannot resolve the session working directory' 'git status' "${session_outside}/missing"
+  # A deleted session directory must leave a way back, or every later call in
+  # the session is refused.
+  # shellcheck disable=SC2016 # the literal recovery commands are the input
+  for session_recovery in 'cd "$CLAUDE_PROJECT_DIR"' 'cd "${CLAUDE_PROJECT_DIR}"' \
+    "cd ${REPO_ROOT}" "cd \"${REPO_ROOT}\""; do
+    gate_from_dir "the cd back to the root is allowed from a missing directory: ${session_recovery}" \
+      allow "${session_recovery}" "${session_outside}/missing"
+  done
+  gate_from_dir "from a missing directory the cd back is allowed only as a command of its own" \
+    'cannot resolve the session working directory' "cd ${REPO_ROOT} && git status" "${session_outside}/missing"
+  gate_from_dir "a project directory that cannot be resolved is refused" \
+    'cannot resolve the project directory' 'git status' "${REPO_ROOT}" "${session_outside}/missing"
+  gate_from_dir "a hook run without CLAUDE_PROJECT_DIR has nothing to compare and reads as before" \
+    allow 'git status' "${session_outside}" -
+  rm -rf "${session_outside}"
+
+  # A substitution inside double quotes is read as a command of its own, each
+  # one, in both spellings. Every backtick starts a body, so a harmful pair
+  # after a harmless one, or after a backtick that is text inside a quoted
+  # `$(...)` (single-quoted or in a comment), is still read.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "$(git log --output=x -1)"' \
+    'echo "$(git log -1)" "$(git log --output=x -1)"' \
+    'echo "`git log --output=x -1`"' \
+    'echo "`date`" "`git log --output=x -1`"' \
+    'x="it is $(git diff /dev/null .env)"' \
+    'n="$(grep -c '\''`'\'' README.md)"; v="`git log --output=x -1`"' \
+    'echo "$(echo '\''`'\'')" "`git log --output=x -1`"' \
+    $'echo "$(true # `\n)"; x="`git log --output=x -1`"' \
+    'cd /tmp; echo "$(echo '\''`'\'')" "`git diff -- notes.txt .env`"'; do
+    assert_hook_refuses_naming "a substitution inside double quotes is read: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # Bash reads the body of a backtick substitution with each backslash-backtick
+  # turned into a plain backtick, so `\`git ...\`` inside one runs git. The
+  # body is read as bash runs it, and a backtick substitution nested in
+  # another one is refused wherever it is written, at any depth.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "`echo \`git log --output=x -1\``"' \
+    'echo "`git log \"--output=x\" -1`"' \
+    'x="`echo \`git diff /dev/null .env\``"'; do
+    assert_hook_refuses_naming "a nested or escaped quoted backtick body is read: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo `echo \`git log --output=x -1\``' \
+    'echo "`echo \`echo \\\`git log --output=x -1\\\`\``"' \
+    'echo `echo \`echo hi\``'; do
+    assert_hook_refuses_naming "a backtick substitution nested in another is refused: ${quoted_command}" \
+      "${quoted_command}" 'nested inside another one'
+  done
+  # Read alone, a body would lose the outer string's `cd` and export, so both
+  # rules are applied to it. A quoted-delimiter here-document body may leave a
+  # lone backtick after a double quote, which must not swallow the next pair.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'cd /tmp && x="$(git diff -- notes.txt .env)"' \
+    'cd /tmp && echo "`git diff -- notes.txt .env`"' \
+    'cd /tmp && x="$(git log -p -1)"' \
+    'cd /tmp; echo "$(git diff)"' \
+    'echo "`date`"; cd /tmp; x="$(git diff -- notes.txt .env)"'; do
+    assert_hook_refuses_naming "a quoted substitution after a cd out of the checkout is refused: ${quoted_command}" \
+      "${quoted_command}" 'blocked: a directory change'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'export GIT_EXTERNAL_DIFF=./x && echo "$(git diff)"' \
+    'echo "$(git diff)"; export GIT_EXTERNAL_DIFF=./x'; do
+    assert_hook_refuses_naming "a quoted substitution in a string that exports is refused: ${quoted_command}" \
+      "${quoted_command}" 'blocked: an export'
+  done
+  # Inside $'...' a backslash hides the next character, so an escaped
+  # apostrophe does not end the string and hide what follows it (#779). A `'`
+  # after an escaped `$`, after `$$` or after an ended $'...' opens a plain
+  # quote, where a backslash is text.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    $'echo $\'\\\'\' ; git log --output=x -1' \
+    $'echo $\'\\\'\' "$(git log --output=x -1)"' \
+    $'echo \\$\'\\\'; git log --output=x -1' \
+    $'echo $$\'\\\'; git log --output=x -1' \
+    $'echo $\'a\' \'\\\'; git log --output=x -1'; do
+    assert_hook_refuses_naming "an ANSI-C quoted string is read as bash reads it: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  assert_hook_refuses_naming "a lone backtick in a here-document body does not hide a later quoted pair" \
+    $'cat <<\'EOF\'\nsay "`\nEOF\nx="`git log --output=x -1`"' 'blocked:'
+  # A `"` inside a quoted body closes the outer quotes for the walk, which
+  # must not hide a later command or substitution. The last three also hold a
+  # backtick that closes a pair, or seems to (one in a here-document body):
+  # the "body" it starts is outer text and must not be the one taken out.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "$(grep -c '\''"'\'' README.md)" "$(git diff /dev/null .env)"' \
+    'echo "$(grep -c '\''"'\'' README.md)"; git diff /dev/null .env' \
+    'echo "$(echo "it'\''s")" "$(git diff /dev/null .env)"' \
+    'echo "`grep -c '\''"'\'' README.md`" "$(git diff /dev/null .env)"' \
+    'echo "$(grep -c '\''"'\'' a)" "$(grep -c '\''"'\'' b)" "$(git diff /dev/null .env)"' \
+    'echo "$(grep -c '\''"'\'' a)"; git log --output=x -1' \
+    'echo "`date`" "$(grep -c '\''"'\'' f)" "$(git diff /dev/null .env)" "`date`"' \
+    'echo "`date`" "`grep -c '\''"'\'' f`" "$(git diff /dev/null .env)"' \
+    $'cat <<\'EOF\'\nsay "`\nEOF\necho "$(date)" "`grep -c \'"\' f`" "$(git diff /dev/null .env)"'; do
+    assert_hook_refuses_naming "a quote mark inside a quoted substitution hides nothing later: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "$(grep -c '\''"'\'' README.md)"' \
+    'echo \`x' \
+    'echo `echo a\ b`'; do
+    assert_hook_permits "a quote mark inside a harmless quoted substitution is allowed: ${quoted_command}" \
+      "${quoted_command}"
+  done
+  # A quoted substitution in a string that also names git is refused whole,
+  # whether or not the substitution is what runs git: the double-quoted
+  # substitution rule reads the string as one and does not tell the two apart.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "$(basename "$PWD")" "$(git log -1)"' \
+    'echo "`grep -c '\''"'\'' README.md`" "`git log -1`"' \
+    'echo "`echo \"hi\"`" "`git log -1`"' \
+    'echo "`echo \"; git log --output=x -1; echo \"`"' \
+    $'cat <<\'EOF\'\nsay "`\nEOF\necho "x `date`" \'; git diff /dev/null .env\''; do
+    assert_hook_refuses_naming "a quote mark inside a quoted substitution is refused when the string names git: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  quoted_rest='git log --output=x -1' \
+    assert_hook_permits "an inherited quoted_rest variable is not read as a command" 'git status'
+  # A string with a double-quoted substitution that names a gated command is
+  # refused whole (see the conservative refusal at the end of the hook), even
+  # where the quoted `$(` or backtick starts nothing that runs git and the
+  # gated name sits in single-quoted text, a commit message or a
+  # here-document body. A pull request body written as a here-document is
+  # refused too when it names git; one that names no gated command is left
+  # alone.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "$(git log -1)" && cd /tmp' \
+    'cd tests && echo "$(git log -1)"' \
+    'echo "$(git log -1)" '\''$(git log --output=x -1)'\''' \
+    'echo "`date`" "`git log -1`"' \
+    'echo "built `date`"; git commit -m "docs: explain why git log --output=x is refused"' \
+    'echo "`date`"; echo "never run git diff /dev/null .env"' \
+    'echo "`git log -1`" '\''`git log --output=x -1`'\''' \
+    $'gh pr create --title t --body "$(cat <<\'EOF\'\nit\'s done, see `notes` (here)\nEOF\n)"'; do
+    assert_hook_refuses_naming "a quoted substitution in a string that names git is refused: ${quoted_command}" \
+      "${quoted_command}" 'blocked:'
+  done
+  # shellcheck disable=SC2016 # literal shell text: the escaped $( must reach the hook unexpanded
+  assert_hook_permits "an escaped substitution inside double quotes runs nothing and is allowed" \
+    'echo "price: \$(git log --output=x -1)"'
+
+  # The reader's own refusal reasons. The conservative refusal at the end of
+  # the hook refuses every string below anyway, so `blocked:` alone cannot
+  # tell whether the reader ran; each row names the reason only the reader
+  # gives. A quoted backtick body is read as bash runs it, `\"` included.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  assert_hook_refuses_naming "a quoted backtick body is read with its escaped quote marks unescaped" \
+    'echo "`git log \"--output=x\" -1`"' 'blocked: git --output=FILE'
+  # The quote marks matter there only once they hold text the body reads
+  # differently: with `\"` left as typed, the apostrophe of `it's` opens a
+  # quote that hides `--output=x` inside one word, and only the conservative
+  # refusal names the string.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  assert_hook_refuses_naming "a quoted backtick body's unescaped quote marks hold an apostrophe" \
+    'echo "`git log \"it'"'"'s\" --output=x \"it'"'"'s\"`"' 'blocked: git --output=FILE'
+  # A body holding a `"` is taken out of the string, exactly its own span in
+  # either spelling, and the string around it is read again.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "`grep -c '\''"'\'' f`"; git diff /dev/null .env' \
+    'echo "$(grep -c '\''"'\'' f)"; git diff /dev/null .env'; do
+    assert_hook_refuses_naming "the string around a quoted body holding a quote mark is read: ${quoted_command}" \
+      "${quoted_command}" 'blocked: this git diff would compare paths as plain files'
+  done
+  # The first such body is the one taken out, not a later one the walk saw
+  # after the first had thrown its quoting off: here that later "body" holds
+  # the git command, and the cd before it is outer text.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  assert_hook_refuses_naming "the first quoted body holding a quote mark is the one taken out" \
+    'echo "$(grep -c '\''"'\'' f) '\''"; cd /tmp; echo `date "x"; git diff -- notes.txt .env`' \
+    'blocked: a directory change'
+  # Outer text is never taken out as a body: not after a closing backtick,
+  # and not a body running past the end of the here-document it starts in.
+  # Taken out, either one would expose the single-quoted git text below as a
+  # command; left in, only the conservative refusal names the string.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for quoted_command in \
+    'echo "`date`" '\''`x`"; git log --output=x -1'\''' \
+    $'cat <<\'EOF\'\nsay "`\nEOF\necho \'"`; git log --output=x -1\''; do
+    assert_hook_refuses_naming "outer text is not taken out as a quoted body: ${quoted_command}" \
+      "${quoted_command}" 'a double-quoted substitution cannot be checked reliably'
+  done
 fi
 
 group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.json)"
@@ -464,9 +718,15 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # pinned by SHA-256: change a row there, then copy the file here and update the
 # pin. Exit 2, or a "deny" decision on stdout, is a refusal; exit 0 with no
 # decision is an allow.
+#
+# The hook gets the payload Claude Code sends, `cwd` included: the scratch
+# checkout's root, or for a row with `"cwd": "outside"` a fresh directory
+# outside it, which the hook also runs in. The Bash tool keeps a `cd` from an
+# earlier call, so a gate that reads only the command misses a directory
+# change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c"
+CORPUS_SHA256="2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
@@ -477,8 +737,20 @@ CORPUS_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c"
 #   config-removal-allow-env-split-other-u  `env -S -u FOO git log -1`: the gate
 #       refuses every `env -S` / `--split-string`, because the split string is a
 #       command its word scans never see.
+#   allow-quoted-substitution-array  `x=("$(git log -1)")`: the gate reads the
+#       `(` of an array assignment as a subshell, so the quoted substitution
+#       after it stands where a command name goes, and a name built by an
+#       expansion is refused (see CMD_MSG in the hook).
+#   allow-quoted-substitution-argument  `echo "$(git log -1)"`: the gate
+#       refuses any string with a double-quoted substitution that names a
+#       gated command, whether or not that substitution is what runs it (the
+#       conservative refusal at the end of the hook).
+#   allow-quoted-substitution-assignment  `x="$(git log -1)"`: the same refusal.
 CORPUS_OVER_REFUSED=(
   config-removal-allow-env-split-other-u
+  allow-quoted-substitution-array
+  allow-quoted-substitution-argument
+  allow-quoted-substitution-assignment
 )
 
 # corpus_over_refused ID: true when ID is on the list above.
@@ -531,7 +803,8 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
   shared_bad_rows="$(jq -r '
     .rows[]
     | select(
-        ((keys - ["wraps"]) != ["class", "command", "id", "requires", "verdict", "why"])
+        ((keys - ["wraps", "cwd"]) != ["class", "command", "id", "requires", "verdict", "why"])
+        or (has("cwd") and .cwd != "outside")
         or ((.verdict == "refuse" or .verdict == "allow") | not)
         or ((.requires | length) == 0)
         or any(.requires[]; . != (. | gsub("^\\s+|\\s+$"; "")))
@@ -608,6 +881,7 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
   ) </dev/null >/dev/null 2>&1
   assert_equal "the scratch repository for the corpus has a HEAD~1" \
     "$(git -C "${shared_project}" rev-list --count HEAD 2>/dev/null)" "2"
+  shared_outside="$(mktemp -d)"
   shared_applied=0
   shared_over_refused_seen=''
   shared_refuse_classes=()
@@ -623,9 +897,12 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
     shared_applied=$((shared_applied + 1))
     [[ "${shared_verdict}" == refuse ]] && shared_refuse_classes+=("$(jq -r '.class' <<<"${shared_row}")")
 
+    shared_cwd="${shared_project}"
+    [[ "$(jq -r '.cwd // empty' <<<"${shared_row}")" == outside ]] && shared_cwd="${shared_outside}"
     shared_err_file="$(mktemp)"
-    shared_stdout="$(jq -cn --arg c "${shared_row_command}" '{tool_name: "Bash", tool_input: {command: $c}}' |
-      CLAUDE_PROJECT_DIR="${shared_project}" bash -c "${shared_hook}" 2>"${shared_err_file}")"
+    shared_stdout="$(jq -cn --arg c "${shared_row_command}" --arg d "${shared_cwd}" \
+      '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
+      (cd "${shared_cwd}" && CLAUDE_PROJECT_DIR="${shared_project}" bash -c "${shared_hook}") 2>"${shared_err_file}")"
     shared_status=$?
     shared_stderr="$(cat "${shared_err_file}")"
     rm -f "${shared_err_file}"
@@ -648,7 +925,7 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
         "${shared_got}" "${shared_verdict}"
     fi
   done < <(jq -c '.rows[]' "${CORPUS}")
-  rm -rf "${shared_project}"
+  rm -rf "${shared_project}" "${shared_outside}"
 
   # Every listed id must have been run above, or it sits on the list checking
   # nothing (a row the corpus renamed or dropped, or one the allow list stopped

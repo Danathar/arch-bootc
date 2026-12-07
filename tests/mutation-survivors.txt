@@ -33,3 +33,10 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # reset_command runs right after these declarations and sets cmd_env_chdir=0
 # itself, so the first command starts from 0 either way.
 .claude/hooks/gate-git-diff.sh	delete	cmd_env_chdir=0 # an env -C / --chdir option before the name moves the command
+# quoted_body_len is set by add_heredoc_substitutions at the end of each branch
+# that note_quoted_rest runs after, before it is read, so the declaration
+# changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	quoted_body_len=0  # length in the string of the body `add_heredoc_substitutions` took last
+# quoted_at is only read inside (( )) at an index quoted_substs has, and its
+# first append creates it, so the empty declaration changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	quoted_at=()       # beside each, the index the word holding it gets in `words`
