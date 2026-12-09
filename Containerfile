@@ -60,8 +60,8 @@ RUN --mount=type=cache,dst=/usr/lib/sysimage/cache/pacman \
 # check below compares. Resolve it with:
 #   git ls-remote --tags https://github.com/bootc-dev/bootc.git 'vX.Y.Z*'
 # and take the ^{} row, not the bare tag row.
-ARG BOOTC_VERSION=v1.17.5
-ARG BOOTC_COMMIT=ddac66f78d36769b568cd46fd3fc90c0489508a9
+ARG BOOTC_VERSION=v1.17.6
+ARG BOOTC_COMMIT=b3bf6d2d29a7cd3bd1f9617b469350cc18015630
 # bootc >= v1.16.11 links libselinux through the `selinux` crate
 # (bootc-dev/bootc#2431), and its `selinux-sys` build script needs
 # libselinux's headers and shared library. Arch's official repositories do
