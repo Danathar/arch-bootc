@@ -6,7 +6,7 @@
 # (docs/renovate.md, "What is tracked").
 FROM ghcr.io/ublue-os/brew:latest@sha256:24e334c634da33caac0b4e740780477195a1ef23651810edd89e3da3a519cd75 AS brew
 
-FROM docker.io/archlinux/archlinux:latest@sha256:236e0d3d5afe19c679c2bce33a07374af002a3db3beab2f2627312c5c4fd2a27 AS base-core
+FROM docker.io/archlinux/archlinux:latest@sha256:8d1267eaf1d2714b5973f83f3f6c49982dc88b0edd8b70b2af741a36d6813083 AS base-core
 
 # Move everything from `/var` to `/usr/lib/sysimage` so behavior around pacman remains the same on `bootc usroverlay`'d systems
 RUN grep "= */var" /etc/pacman.conf | sed "/= *\/var/s/.*=// ; s/ //" | xargs -n1 sh -c 'mkdir -p "/usr/lib/sysimage/$(dirname $(echo $1 | sed "s@/var/@@"))" && mv -v "$1" "/usr/lib/sysimage/$(echo "$1" | sed "s@/var/@@")"' '' && \
