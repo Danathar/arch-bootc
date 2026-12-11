@@ -444,10 +444,13 @@ must be described as such.
   offset and length of a substring (`${x:HOME=1}`, `${x:0:HOME=1}`), both
   operands of a `[[ ]]` number test (`[[ x=HOME=1 -eq 1 ]]`), and the value
   stored in a variable declared with `-i`, at the `declare` or later
-  (`declare -i n; n=HOME=5`). A `{HOME}>` redirection stores a descriptor
-  number in the variable it names. Each of those that names one of the same
-  variables is refused, and so is `read`, `printf -v` or a `for` loop storing
-  into an `-i` or `-n` variable, whose value is known only when it runs. A
+  (`declare -i n; n=HOME=5`, `${n:=HOME=5}`, `n=(x=HOME=5)`). A `{HOME}>`
+  redirection stores a descriptor number in the variable it names. Each of
+  those that names one of the same variables is refused. `read` or `printf -v`
+  storing into an `-i` or `-n` variable is refused whatever the value, which is
+  known only when it runs. A `for` loop over such a variable is refused only
+  when a listed word names one of the same variables; a name that arrives
+  through another variable (`x=HOME=1; for n in x`) is not seen. A
   default value (`${XDG_CONFIG_HOME:-$HOME/.config}`) and a substring of a
   guarded variable (`${HOME:0:1}`) only read it and pass. Each
   ran the planted `diff.x.textconv` program in

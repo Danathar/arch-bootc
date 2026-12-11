@@ -3682,20 +3682,6 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   esac
 done
 
-# The offset and length of a substring (`${x:HOME=1}`, `${x:0:HOME=1}`) are
-# arithmetic and can assign a name they mention (#802). They are read off the
-# string as typed, up to the first `}`, with quote marks dropped. A
-# `${x:-w}`, `${x:=w}`, `${x:?w}` or `${x:+w}` is a default value, not a
-# substring, and is not read: `${XDG_CONFIG_HOME:-$HOME/.config}` passes, and
-# so does `${HOME:0:1}`, which only reads HOME.
-# shellcheck disable=SC2016 # the literal `${` is the text matched
-for ((idx = 0; idx < ${#command_string}; idx++)); do
-  [[ "${command_string:idx:2}" == '${' ]] || continue
-  [[ "${command_string:idx+2}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[-@*#?\$!])(\[[^]]*\])?:([^-=?+][^\}]*) ]] || continue
-  substring_text="${BASH_REMATCH[3]}"
-  names_arithmetic_env "${substring_text//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
-done
-
 segment_words=()
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   case "${kinds[idx]}" in
@@ -3708,6 +3694,75 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   esac
 done
 check_settings_env_segment "${segment_words[@]}"
+
+# The offset and length of a substring (`${x:HOME=1}`, `${x:0:HOME=1}`) are
+# arithmetic and can assign a name they mention (#802). So are the word of a
+# `${n=w}` or `${n:=w}` and the list of an `n=(w)` when n is an integer or
+# nameref name, which is why this runs after the pass above has collected
+# those names. All three are read off the string as typed, up to the matching
+# `}` or `)`, with quote marks dropped. Any other `${x:-w}`, `${x:=w}`,
+# `${x:?w}` or `${x:+w}` is a default value and is not read:
+# `${XDG_CONFIG_HOME:-$HOME/.config}` passes, and so does `${HOME:0:1}`, which
+# only reads HOME.
+#
+# Sets `enclosed_text` to the command string from offset $1 up to the $2 that
+# closes it, stepping over nested expansions, parentheses and quotes. Without
+# one it takes the rest of the string, which only over-refuses.
+read_enclosed() {
+  local i char stack="$2" quoted
+  for ((i = $1; i < ${#command_string}; i++)); do
+    char="${command_string:i:1}"
+    if [[ "${char}" == "${stack: -1}" ]]; then
+      stack="${stack%?}"
+      [[ -n "${stack}" ]] || break
+      continue
+    fi
+    case "${char}" in
+    \\) ((i++)) ;;
+    '"' | '`') stack+="${char}" ;;
+    \')
+      [[ "${stack: -1}" == '"' ]] && continue
+      quoted="${command_string:i+1}"
+      quoted="${quoted%%\'*}"
+      ((i += ${#quoted} + 1))
+      ;;
+    '$')
+      case "${command_string:i+1:1}" in
+      '{') stack+='}' && ((i++)) ;;
+      '(') stack+=')' && ((i++)) ;;
+      *) ;;
+      esac
+      ;;
+    '(') [[ "${stack: -1}" == '"' ]] || stack+=')' ;;
+    *) ;;
+    esac
+  done
+  enclosed_text="${command_string:$1:i-$1}"
+}
+
+# shellcheck disable=SC2016 # the literal `${` is the text matched
+for ((idx = 0; idx < ${#command_string}; idx++)); do
+  case "${command_string:idx:2}" in
+  '${')
+    tail_text="${command_string:idx+2}"
+    if [[ "${tail_text}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[-@*#?\$!])(\[[^]]*\])?:[^-=?+] ]]; then
+      read_enclosed $((idx + 2 + ${#BASH_REMATCH[0]} - 1)) '}'
+    elif [[ "${tail_text}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?:?= ]] &&
+      is_typed_name "${BASH_REMATCH[1]}"; then
+      read_enclosed $((idx + 2 + ${#BASH_REMATCH[0]})) '}'
+    else
+      continue
+    fi
+    ;;
+  '=(')
+    [[ "${command_string:0:idx}" =~ ([A-Za-z_][A-Za-z0-9_]*)\+?$ ]] &&
+      is_typed_name "${BASH_REMATCH[1]}" || continue
+    read_enclosed $((idx + 2)) ')'
+    ;;
+  *) continue ;;
+  esac
+  names_arithmetic_env "${enclosed_text//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
+done
 
 # env -C in front of git or an allow-listed command (see `check_gated_command`).
 ((saw_env_chdir)) && refuse "${DIRCHANGE_MSG}"

@@ -293,6 +293,18 @@ t log --output=x -1)"; echo \'"'"''; do
     '[[ 1 -le HOME=1 ]]; git log -p' \
     '[[ 1 -gt HOME=1 ]]; git log -p' \
     'declare -i n; declare n=HOME=1; git log -p' \
+    'x=abc; echo ${x:${#x}:HOME=1}; git log -p' \
+    'x=abc; echo ${x:${y:-1}:HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo }|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:`echo }|wc -l`:HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo "}"|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo '"'"'}'"'"'|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo \}|wc -l):HOME=1}; git log -p' \
+    'declare -i n; echo ${n:=HOME=1}; git log -p' \
+    'declare -i n; echo ${n=HOME=1}; git log -p' \
+    'declare -i a; a=(x=HOME=1); git log -p' \
+    'declare -i a; a+=(1 x=HOME=1); git log -p' \
+    'declare -ia a=(x=HOME=1); git log -p' \
     'declare HOME=x; git log -p' \
     'declare PATH+=x; git log -p' \
     'declare PATH[0]=x; git log -p' \
@@ -361,6 +373,13 @@ t log --output=x -1)"; echo \'"'"''; do
     'for x in HOME; do git log -1; done' \
     'declare x=HOME; git log -1' \
     'declare -i n; for n in 1 2; do git log -1; done' \
+    'x=abc; y=${x:${#x}}; echo HOME; git log -1' \
+    'x=abc; y=${x:"1"}${x:\1}; echo HOME; git log -1' \
+    'x=abc; y=${x:(1)}; echo HOME; git log -1' \
+    'declare -i n; echo ${n:=5}; echo HOME; git log -1' \
+    'declare -i a; a=(1 2); echo HOME; git log -1' \
+    'y=${z:=HOME}; git log -1' \
+    'a=(HOME); git log -1' \
     'ls > "[["; ls -lt HOME; git log -1' \
     'echo x:HOME; git log -1' \
     'declare -p GIT_CONFIG_COUNT; git log -1' \
