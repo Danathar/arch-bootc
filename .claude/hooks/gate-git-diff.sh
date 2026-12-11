@@ -3381,6 +3381,9 @@ check_settings_env_segment() {
   # command; one in front of a command changes it for that command.
   while ((i < n)) && [[ "${seg[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; do
     names_settings_env "${seg[i]}" && refuse "${SETTINGS_ENV_MSG}"
+    # The words are quote-removed, so this reads `'n'=HOME=1` and `n\=HOME=1`
+    # too, which the pass over the raw string below cannot (it needs a bare name).
+    is_typed_name "${seg[i]%%[+=]*}" && names_arithmetic_env "${seg[i]#*=}" && refuse "${SETTINGS_ENV_MSG}"
     ((i++))
   done
   # HOME and PATH are already exported, so a statement made only of
@@ -3530,6 +3533,9 @@ check_settings_env_segment() {
     for word in "${rest[@]}"; do
       [[ "${word}" == [-+]* ]] && continue
       ((typed)) && typed_names+="${word%%[[+=]*} "
+      if ((typed)) || is_typed_name "${word%%[+=]*}"; then
+        [[ "${word}" == *=* ]] && names_arithmetic_env "${word#*=}" && refuse "${SETTINGS_ENV_MSG}"
+      fi
       ((namerefs)) && [[ "${word}" == *=* ]] && assigns_settings_env "${word#*=}" && refuse "${SETTINGS_ENV_MSG}"
       # HOME and PATH are already exported, so `declare PATH=planted:$PATH`,
       # `readonly PATH=...` and `typeset -g PATH=...` change what every later
@@ -3774,10 +3780,18 @@ read_word_value() {
       ((i += ${#enclosed_text} + 1))
       ;;
     '$')
-      if [[ "${command_string:i+1:1}" == '(' ]]; then
+      case "${command_string:i+1:1}" in
+      '(')
         read_enclosed $((i + 2)) ')'
         ((i += ${#enclosed_text} + 2))
-      fi
+        ;;
+      '{')
+        # `${x:- 0}` holds a space that does not end the word.
+        read_enclosed $((i + 2)) '}'
+        ((i += ${#enclosed_text} + 2))
+        ;;
+      *) ;;
+      esac
       ;;
     *) ;;
     esac

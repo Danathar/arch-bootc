@@ -445,8 +445,9 @@ must be described as such.
   operands of a `[[ ]]` number test (`[[ x=HOME=1 -eq 1 ]]`), and the value
   stored in a variable declared with `-i`, at the `declare` or later
   (`declare -i n; n=HOME=5`, `${n:=HOME=5}`, `n=(x=HOME=5)`), a value that
-  starts with a substitution included (`n=$((0)),HOME=5`, which the hook
-  reads to the end of the word), and the subscript of an indexed array
+  starts with a substitution included (`n=$((0)),HOME=5`, `n=${x:- 0},HOME=5`,
+  which the hook reads to the end of the word), a quoted or escaped name
+  (`'n'=HOME=5`, `n\=HOME=5`), and the subscript of an indexed array
   (`${a[HOME=1]}`, `a[HOME=1]=x`). A `{HOME}>`
   redirection stores a descriptor number in the variable it names. Each of
   those that names one of the same variables is refused. `read` or `printf -v`

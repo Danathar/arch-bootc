@@ -332,6 +332,18 @@ t log --output=x -1)"; echo \'"'"''; do
     "declare -i n; n='0 + 0',HOME=1; git log -p" \
     'declare -i n; n="0 + 0",HOME=1; git log -p' \
     'a=(1 2); echo ${a[HOME=1:0}; git log -p' \
+    "declare -i 'n'=HOME=1; git log -p" \
+    'declare -i "n"=HOME=1; git log -p' \
+    "declare -i n''=HOME=1; git log -p" \
+    'declare -i n\=HOME=1; git log -p' \
+    "declare -i n; 'n'=HOME=1; git log -p" \
+    'declare -i n; "n"=HOME=1; git log -p' \
+    "declare -i n; n''=HOME=1; git log -p" \
+    'declare -i n; n\=HOME=1; git log -p' \
+    "declare -i n; declare 'n'=HOME=1; git log -p" \
+    'declare -i n; n=${x:- 0},HOME=1; git log -p' \
+    'declare -i n=${x:- 0},HOME=1; git log -p' \
+    'declare -i n; n=${x:-a b},HOME=1; git log -p' \
     'declare -i a; a=(x=HOME=1); git log -p' \
     'declare -i a; a+=(1 x=HOME=1); git log -p' \
     'declare -ia a=(x=HOME=1); git log -p' \
@@ -394,6 +406,8 @@ t log --output=x -1)"; echo \'"'"''; do
     'declare -i n; n=5; git log -1' \
     'declare -i n=MYHOME=1; git log -1' \
     'declare -i n=$((1+1)); git log -1' \
+    'declare -i n; n=${x:- 0},1; echo HOME; git log -1' \
+    "declare -i 'n'=5; git log -1" \
     'echo [PATH=1]=x; git log -1' \
     "declare -i n='5'; echo HOME; git log -1" \
     'echo a[HOME]; git log -1' \
