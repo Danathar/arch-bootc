@@ -440,7 +440,16 @@ must be described as such.
   `GIT_CONFIG` variables. `XDG_CONFIG_HOME` names the directory where git
   looks for a second global config file, so it is refused in front of git,
   through `declare`, `local`, `readonly` or `typeset`, and inside that
-  arithmetic. Each
+  arithmetic. Bash reads more places as arithmetic than those two: the
+  offset and length of a substring (`${x:HOME=1}`, `${x:0:HOME=1}`), both
+  operands of a `[[ ]]` number test (`[[ x=HOME=1 -eq 1 ]]`), and the value
+  stored in a variable declared with `-i`, at the `declare` or later
+  (`declare -i n; n=HOME=5`). A `{HOME}>` redirection stores a descriptor
+  number in the variable it names. Each of those that names one of the same
+  variables is refused, and so is `read`, `printf -v` or a `for` loop storing
+  into an `-i` or `-n` variable, whose value is known only when it runs. A
+  default value (`${XDG_CONFIG_HOME:-$HOME/.config}`) and a substring of a
+  guarded variable (`${HOME:0:1}`) only read it and pass. Each
   ran the planted `diff.x.textconv` program in
   `tests/test-claude-settings-git.sh`; the hook refuses them wherever they
   stand in the string, behind any wrapper. Removing or assigning any other

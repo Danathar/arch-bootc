@@ -277,6 +277,18 @@ t log --output=x -1)"; echo \'"'"''; do
     'command -p unset GIT_CONFIG_COUNT; git log -p' \
     'command read -r HOME < f; git log -1' \
     'declare -n r=GIT_CONFIG_COUNT; r=0; git log -p' \
+    'declare -i n; for n in HOME=1; do git log -p; done' \
+    'declare -i n; printf -v n 1; git log -p' \
+    'declare -i n; printf -vn 1; git log -p' \
+    'declare -i n; read -r n < f; git log -p' \
+    'declare -n r; r=HOME; r=7; git log -p' \
+    'exec {XDG_CONFIG_HOME}>/dev/null; git log -p' \
+    'exec {GIT_CONFIG_COUNT}>/dev/null; git log -p' \
+    'typeset -i n=XDG_CONFIG_HOME=1; git log -p' \
+    'x=abc; y=${x:1:PATH=2}; git log -1' \
+    'x=abc; y="${x:'"'"'HOME'"'"'=1}"; git log -p' \
+    'a=(x); y=${a[0]:HOME=1}; git log -p' \
+    '[[ 1 -lt GIT_CONFIG_COUNT=0 ]]; git log -p' \
     'declare HOME=x; git log -p' \
     'declare PATH+=x; git log -p' \
     'declare PATH[0]=x; git log -p' \
@@ -332,6 +344,16 @@ t log --output=x -1)"; echo \'"'"''; do
     'MYPATH=x; git log -1' \
     'declare +x FOO; git log -1' \
     'declare -n r=FOO; git log -1' \
+    'declare -i n; n=5; git log -1' \
+    'declare -i n=MYHOME=1; git log -1' \
+    'exec {fd}<f; git log -1' \
+    'x=abc; y=${x: -1}; git log -1' \
+    'y=${HOME:0:1}; git log -1' \
+    'y=${XDG_CONFIG_HOME:-$HOME/.config}; git log -1' \
+    'y=${PATH:+x}; git log -1' \
+    '[[ 1 -eq 1 ]]; git log -1' \
+    'ls -lt HOME; git log -1' \
+    'for x in HOME; do git log -1; done' \
     'declare -p GIT_CONFIG_COUNT; git log -1' \
     'declare MYPATH=x; git log -1' \
     'echo env -u GIT_CONFIG_COUNT; git log -1' \
@@ -726,7 +748,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5"
+CORPUS_SHA256="688e2326630edc7d7bbf240f78279133ab74a5f93a494f43278b453bf2ff6b75"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
