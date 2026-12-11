@@ -420,8 +420,10 @@ Also run the checks relevant to changed files:
   intended artifact by checking the image's revision label against the expected
   commit rather than trusting a tag.
 
-Do not weaken or delete a check to obtain a pass. Report skipped checks, missing
-tools, inaccessible logs, network failures, and sandbox limitations explicitly.
+Do not weaken or delete a check to obtain a pass, except as "Narrowing a check
+so a fix can land" under "Owner's standing decisions" allows. Report skipped
+checks, missing tools, inaccessible logs, network failures, and sandbox
+limitations explicitly.
 A sandbox permission error is not evidence that the host or the code is broken.
 
 Evidence standards:
