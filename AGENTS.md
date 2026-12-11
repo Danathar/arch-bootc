@@ -552,8 +552,10 @@ still apply to the pull request; this section only removes the question.
   path, ID, string or test case to skip is an exception, not narrowing. Say in
   the pull request what was narrowed and why. This does not cover a check that
   guards secrets, signing keys, permissions, the agents' own safety rules (the
-  command-refusal list, hooks, `.claude/settings.json`), or anything this file
-  or the security docs say must not be loosened or weakened (a hard rule, a
+  command-refusal list, hooks, `.claude/settings.json`), the record of agent
+  work (`agent-audit.yml`, `agent-signature.yml`, sign-off trailers), any T3
+  path or property in `docs/risk-tiers.md`, or anything this file or the
+  security docs say must not be loosened or weakened (a hard rule, a
   fail-safe, the image's security model). Nor does it cover turning a check off
   or adding an exception or allow-list entry: those still go to the owner.
 - **Waiting for the next scheduled run.** When the fix for a failing
