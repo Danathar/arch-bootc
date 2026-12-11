@@ -263,7 +263,7 @@ t log --output=x -1)"; echo \'"'"''; do
   # The settings pass at the end of the hook: the spellings the shared corpus
   # has no row for. Dropping any one of the branches they reach leaves every
   # corpus row passing.
-  # shellcheck disable=SC2016 # the expansions are spellings handed to the hook, not run here
+  # shellcheck disable=SC2016,SC1003 # the expansions and backslashes are spellings handed to the hook, not run here
   for settings_command in \
     ': $[ GIT_CONFIG_COUNT = 0 ]; git log -p' \
     '! unset GIT_CONFIG_COUNT; git log -p' \
