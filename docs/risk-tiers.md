@@ -331,8 +331,10 @@ Real changes from this repository, with the tier they should have carried:
 
 It does not decide whether a change is a good idea, it does not replace review,
 and it grants no authority. Every consent gate in [AGENTS.md](../AGENTS.md)
-applies at every tier — a T0 documentation fix still needs explicit
-authorization to commit, push, open a pull request, and merge.
+applies at every tier: a T0 documentation fix still needs explicit
+authorization to commit, push, and open a pull request. A routine change then
+merges on green CI plus the hive's review (see "Who reviews"); the owner-only
+changes listed there still need the owner's explicit authorization to merge.
 
 Misclassification, not the tiers themselves, is the failure mode this page is
 trying to prevent. If you are choosing between two tiers, you have already found

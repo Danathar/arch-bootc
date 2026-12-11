@@ -480,7 +480,10 @@ A person who was not in your head will read what you write. Write for them.
   still be running or may fail afterwards, and a failed build leaves the published
   image unchanged. Do not broaden that automerge scope, and do not disable the
   carve-outs, without the user deciding to accept the additional risk.
-- "Ready for PR" does not mean "ready to merge." A merge always requires explicit
+- "Ready for PR" does not mean "ready to merge." A routine change merges on green
+  CI plus the hive's review, as `docs/risk-tiers.md` ("Who reviews") describes. A
+  change in that section's owner-only list (permissions, tokens, secrets, rulesets,
+  CODEOWNERS, signing keys, `LICENSE*`, releases) still requires explicit owner
   authorization, even after unanimous review and green CI.
 
 ## Completion and cleanup
