@@ -3706,8 +3706,12 @@ check_settings_env_segment "${segment_words[@]}"
 # only reads HOME.
 #
 # Sets `enclosed_text` to the command string from offset $1 up to the $2 that
-# closes it, stepping over nested expansions, parentheses and quotes. Without
-# one it takes the rest of the string, which only over-refuses.
+# closes it, stepping over nested expansions, parentheses, quotes and, for a
+# subscript's `]`, nested brackets. Without one it takes the rest of the
+# string, which only over-refuses. It does the same on meeting text where a
+# closer may be plain text and telling would need a real parser: `$'`, a
+# `${ cmd; }` substitution, a line continuation, and, inside parentheses or
+# backticks, a `case`, a `<<` or a `#` that starts a word.
 read_enclosed() {
   local i char stack="$2" quoted
   for ((i = $1; i < ${#command_string}; i++)); do
@@ -3717,8 +3721,15 @@ read_enclosed() {
       [[ -n "${stack}" ]] || break
       continue
     fi
+    if [[ "${stack: -1}" != '"' && "${stack}" == *[\)\`]* ]]; then
+      [[ "${command_string:i:4}" == case || "${command_string:i:2}" == '<<' ]] && i=${#command_string}
+      [[ "${char}" == '#' && "${command_string:i-1:1}" == [[:space:]\;\&\|\(\)\<\>\`] ]] && i=${#command_string}
+    fi
     case "${char}" in
-    \\) ((i++)) ;;
+    \\)
+      [[ "${command_string:i+1:1}" == $'\n' ]] && i=${#command_string}
+      ((i++))
+      ;;
     '"' | '`') stack+="${char}" ;;
     \')
       [[ "${stack: -1}" == '"' ]] && continue
@@ -3727,13 +3738,16 @@ read_enclosed() {
       ((i += ${#quoted} + 1))
       ;;
     '$')
-      case "${command_string:i+1:1}" in
-      '{') stack+='}' ;;
-      '(') stack+=')' && ((i++)) ;;
+      case "${command_string:i+1:2}" in
+      \'*) i=${#command_string} ;;
+      '{'[[:space:]\|]) i=${#command_string} ;;
+      '{'*) stack+='}' ;;
+      '('*) stack+=')' && ((i++)) ;;
       *) ;;
       esac
       ;;
     '(') [[ "${stack: -1}" == '"' ]] || stack+=')' ;;
+    '[') [[ "${stack: -1}" != ']' ]] || stack+=']' ;;
     *) ;;
     esac
   done
@@ -3745,13 +3759,26 @@ for ((idx = 0; idx < ${#command_string}; idx++)); do
   case "${command_string:idx:2}" in
   '${')
     tail_text="${command_string:idx+2}"
-    if [[ "${tail_text}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[-@*#?\$!])(\[[^]]*\])?:[^-=?+] ]]; then
-      read_enclosed $((idx + 2 + ${#BASH_REMATCH[0]} - 1)) '}'
-    elif [[ "${tail_text}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?:?= ]] &&
-      is_typed_name "${BASH_REMATCH[1]}"; then
-      read_enclosed $((idx + 2 + ${#BASH_REMATCH[0]})) '}'
-    else
-      continue
+    [[ "${tail_text}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[-@*#?\$!]) ]] || continue
+    param="${BASH_REMATCH[1]}"
+    after=$((idx + 2 + ${#BASH_REMATCH[0]}))
+    # A subscript can hold brackets of its own (`${a[a[0]]:HOME=1}`), so its
+    # end is found the same way. When none is found, the rest of the string is
+    # what gets checked.
+    open_subscript=0
+    if [[ "${command_string:after:1}" == '[' ]]; then
+      read_enclosed $((after + 1)) ']'
+      ((after + 1 + ${#enclosed_text} < ${#command_string})) || open_subscript=1
+      ((after += ${#enclosed_text} + 2))
+    fi
+    if ((!open_subscript)); then
+      if [[ "${command_string:after}" =~ ^:[^-=?+] ]]; then
+        read_enclosed $((after + 1)) '}'
+      elif [[ "${command_string:after}" =~ ^:?= ]] && is_typed_name "${param}"; then
+        read_enclosed $((after + ${#BASH_REMATCH[0]})) '}'
+      else
+        continue
+      fi
     fi
     ;;
   '=(')

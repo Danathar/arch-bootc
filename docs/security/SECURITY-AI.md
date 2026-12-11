@@ -452,7 +452,12 @@ must be described as such.
   when a listed word names one of the same variables; a name that arrives
   through another variable (`x=HOME=1; for n in x`) is not seen. A
   default value (`${XDG_CONFIG_HOME:-$HOME/.config}`) and a substring of a
-  guarded variable (`${HOME:0:1}`) only read it and pass. Each
+  guarded variable (`${HOME:0:1}`) only read it and pass. The hook does not
+  parse the shell inside an offset, length, subscript or stored value: where it
+  cannot tell where one ends (a `$'...'` string, a line continuation, a
+  `${ cmd; }`, or a `case`, `<<` or comment inside a substitution or array
+  list), it reads the rest of the command, so a guarded name anywhere after
+  that is refused. Each
   ran the planted `diff.x.textconv` program in
   `tests/test-claude-settings-git.sh`; the hook refuses them wherever they
   stand in the string, behind any wrapper. Removing or assigning any other

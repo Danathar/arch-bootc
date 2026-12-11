@@ -301,6 +301,21 @@ t log --output=x -1)"; echo \'"'"''; do
     'x=abc; echo ${x:$(echo '"'"'}'"'"'|wc -l):HOME=1}; git log -p' \
     'x=abc; echo ${x:$(echo \}|wc -l):HOME=1}; git log -p' \
     'x=abc; echo ${x:$( (true); echo }|wc -l):HOME=1}; git log -p' \
+    'a=(1 2); echo ${a[a[0]]:HOME=1}; git log -p' \
+    'a=(1 2); echo ${a[a[0]]:0:HOME=1}; git log -p' \
+    'a=(1 2); echo ${a[$(echo $'"'"'0'"'"')]:HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo \)}|wc -c):HOME=1}; git log -p' \
+    'a=(1 2); echo ${a[$(echo '"'"']'"'"'|wc -l)]:HOME=1}; git log -p' \
+    'declare -ia b a; : ${a[b[0]]:=HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(case a in a) echo };; esac|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo $'"'"'\'"'"')}'"'"'|wc -l):HOME=1}; git log -p' \
+    $'x=abc; echo ${x:$(echo 1 # )}\n):HOME=1}; git log -p' \
+    'x=abc; echo ${x:`echo 1 #'"'"'`+$(echo '"'"'}'"'"')0:HOME=1}; git log -p' \
+    $'declare -i a; a=( # )\nx=HOME=1 ); git log -p' \
+    $'declare -i a; a=(# )\nx=HOME=1 ); git log -p' \
+    $'x=abc; echo ${x:$(cat <<E|wc -l\n)}\nE\n):HOME=1}; git log -p' \
+    $'x=abc; echo ${x:$(ca\\\nse a in a) echo };; esac|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:${ case a in a) echo };; esac; }:HOME=1}; git log -p' \
     'declare -i n; echo ${n:=HOME=1}; git log -p' \
     'declare -i n; echo ${n=HOME=1}; git log -p' \
     'declare -i a; a=(x=HOME=1); git log -p' \
@@ -381,6 +396,12 @@ t log --output=x -1)"; echo \'"'"''; do
     'x=abc; y=${x:"'"'"'"}; echo HOME; git log -1' \
     'x=abc; y=${x:"("}; echo HOME; git log -1' \
     'x=abc; y=${x:$(echo 1)}; echo HOME; git log -1' \
+    'y=${a[b[0]]}; echo HOME; git log -1' \
+    'y=${a[b[0]]:1}; echo HOME; git log -1' \
+    'y=${a[@]:1}; echo HOME; git log -1' \
+    'x=abc; y=${x:$(echo a#b)}; echo HOME; git log -1' \
+    'x=abc; y=${x:$(echo "# case <<")}; echo HOME; git log -1' \
+    'x=abc; y=${x:1<<2}; echo HOME; git log -1' \
     'declare -i n; echo ${n:=5}; echo HOME; git log -1' \
     'declare -i a; a=(1 2); echo HOME; git log -1' \
     'y=${z:=HOME}; git log -1' \
