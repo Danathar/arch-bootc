@@ -318,6 +318,20 @@ t log --output=x -1)"; echo \'"'"''; do
     'x=abc; echo ${x:${ case a in a) echo };; esac; }:HOME=1}; git log -p' \
     'declare -i n; echo ${n:=HOME=1}; git log -p' \
     'declare -i n; echo ${n=HOME=1}; git log -p' \
+    'a=(1 2); echo ${a[HOME=1]}; git log -p' \
+    'a=(1 2); echo ${a[ PATH = 1 ]}; git log -1' \
+    'a[HOME=1]=x; git log -p' \
+    'a+=1; b[PATH=1]+=x; git log -p' \
+    'declare -i n; n=$((0)),HOME=1; git log -p' \
+    'declare -i n=$((0)),HOME=1; git log -p' \
+    'declare -i n; n=$(echo 0),HOME=1; git log -p' \
+    'declare -i n; n[0]=$((0)),HOME=1; git log -p' \
+    'declare -i n; n+=$((0)),HOME=1; git log -p' \
+    'declare -i n=$(echo "0 1"; echo 2),HOME=1; git log -p' \
+    'declare -i n=$(echo HOME=1); git log -p' \
+    "declare -i n; n='0 + 0',HOME=1; git log -p" \
+    'declare -i n; n="0 + 0",HOME=1; git log -p' \
+    'a=(1 2); echo ${a[HOME=1:0}; git log -p' \
     'declare -i a; a=(x=HOME=1); git log -p' \
     'declare -i a; a+=(1 x=HOME=1); git log -p' \
     'declare -ia a=(x=HOME=1); git log -p' \
@@ -379,6 +393,14 @@ t log --output=x -1)"; echo \'"'"''; do
     'declare -n r=FOO; git log -1' \
     'declare -i n; n=5; git log -1' \
     'declare -i n=MYHOME=1; git log -1' \
+    'declare -i n=$((1+1)); git log -1' \
+    'echo [PATH=1]=x; git log -1' \
+    "declare -i n='5'; echo HOME; git log -1" \
+    'echo a[HOME]; git log -1' \
+    'declare -i n; n=$(wc -l <f),1; git log -1' \
+    'declare -i n; n=$(echo 0) ; echo HOME; git log -1' \
+    'n=$((0)),HOME=1; git log -1' \
+    'a=(1 2); echo ${a[1]} ${a[a[0]]}; a[2]=3; git log -1' \
     'exec {fd}<f; git log -1' \
     'x=abc; y=${x: -1}; git log -1' \
     'y=${HOME:0:1}; git log -1' \

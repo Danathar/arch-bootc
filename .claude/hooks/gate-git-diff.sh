@@ -3381,7 +3381,6 @@ check_settings_env_segment() {
   # command; one in front of a command changes it for that command.
   while ((i < n)) && [[ "${seg[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; do
     names_settings_env "${seg[i]}" && refuse "${SETTINGS_ENV_MSG}"
-    is_typed_name "${seg[i]%%[+=]*}" && names_arithmetic_env "${seg[i]#*=}" && refuse "${SETTINGS_ENV_MSG}"
     ((i++))
   done
   # HOME and PATH are already exported, so a statement made only of
@@ -3518,7 +3517,9 @@ check_settings_env_segment() {
     # an assignment through any of them sets a new value. `declare -n r=NAME`
     # makes r another name for NAME, so a later `r=0` assigns NAME.
     # `declare -i n=VALUE` reads VALUE as arithmetic, which can assign a
-    # name it mentions (`local -i n=GIT_CONFIG_COUNT=0`).
+    # name it mentions (`local -i n=GIT_CONFIG_COUNT=0`); the pass over the
+    # string below reads the value of every integer name, here and in a
+    # plain `n=VALUE`.
     local unexports=0 namerefs=0 typed=0
     for word in "${rest[@]}"; do
       [[ "${name}" == export && "${word}" =~ ^-[^-]*n ]] && unexports=1
@@ -3529,9 +3530,6 @@ check_settings_env_segment() {
     for word in "${rest[@]}"; do
       [[ "${word}" == [-+]* ]] && continue
       ((typed)) && typed_names+="${word%%[[+=]*} "
-      if ((typed)) || is_typed_name "${word%%[+=]*}"; then
-        [[ "${word}" == *=* ]] && names_arithmetic_env "${word#*=}" && refuse "${SETTINGS_ENV_MSG}"
-      fi
       ((namerefs)) && [[ "${word}" == *=* ]] && assigns_settings_env "${word#*=}" && refuse "${SETTINGS_ENV_MSG}"
       # HOME and PATH are already exported, so `declare PATH=planted:$PATH`,
       # `readonly PATH=...` and `typeset -g PATH=...` change what every later
@@ -3754,6 +3752,39 @@ read_enclosed() {
   enclosed_text="${command_string:$1:i-$1}"
 }
 
+# Sets `enclosed_text` to the word that starts at offset $1: up to the first
+# unquoted space, newline, `;`, `&`, `|`, `<`, `>` or `)`. A `$(`, a backtick
+# and a quote are stepped over with `read_enclosed`, so a command substitution
+# holding spaces stays in the word. The lexer splits a word at a substitution
+# (`n=$((0)),HOME=1` is three words), so this is what reads the whole value.
+read_word_value() {
+  local i char quoted
+  for ((i = $1; i < ${#command_string}; i++)); do
+    char="${command_string:i:1}"
+    case "${char}" in
+    [[:space:]\;\&\|\<\>\)]) break ;;
+    \\) ((i++)) ;;
+    \')
+      quoted="${command_string:i+1}"
+      quoted="${quoted%%\'*}"
+      ((i += ${#quoted} + 1))
+      ;;
+    '"' | '`')
+      read_enclosed $((i + 1)) "${char}"
+      ((i += ${#enclosed_text} + 1))
+      ;;
+    '$')
+      if [[ "${command_string:i+1:1}" == '(' ]]; then
+        read_enclosed $((i + 2)) ')'
+        ((i += ${#enclosed_text} + 2))
+      fi
+      ;;
+    *) ;;
+    esac
+  done
+  enclosed_text="${command_string:$1:i-$1}"
+}
+
 # shellcheck disable=SC2016 # the literal `${` is the text matched
 for ((idx = 0; idx < ${#command_string}; idx++)); do
   case "${command_string:idx:2}" in
@@ -3763,28 +3794,40 @@ for ((idx = 0; idx < ${#command_string}; idx++)); do
     param="${BASH_REMATCH[1]}"
     after=$((idx + 2 + ${#BASH_REMATCH[0]}))
     # A subscript can hold brackets of its own (`${a[a[0]]:HOME=1}`), so its
-    # end is found the same way. When none is found, the rest of the string is
-    # what gets checked.
-    open_subscript=0
+    # end is found the same way.
     if [[ "${command_string:after:1}" == '[' ]]; then
       read_enclosed $((after + 1)) ']'
-      ((after + 1 + ${#enclosed_text} < ${#command_string})) || open_subscript=1
+      # The subscript of an indexed array is arithmetic: `${a[HOME=1]}`. With
+      # no `]` this is the rest of the string, which is all there is to read.
+      names_arithmetic_env "${enclosed_text//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
       ((after += ${#enclosed_text} + 2))
     fi
-    if ((!open_subscript)); then
-      if [[ "${command_string:after}" =~ ^:[^-=?+] ]]; then
-        read_enclosed $((after + 1)) '}'
-      elif [[ "${command_string:after}" =~ ^:?= ]] && is_typed_name "${param}"; then
-        read_enclosed $((after + ${#BASH_REMATCH[0]})) '}'
-      else
-        continue
-      fi
+    if [[ "${command_string:after}" =~ ^:[^-=?+] ]]; then
+      read_enclosed $((after + 1)) '}'
+    elif [[ "${command_string:after}" =~ ^:?= ]] && is_typed_name "${param}"; then
+      read_enclosed $((after + ${#BASH_REMATCH[0]})) '}'
+    else
+      continue
     fi
     ;;
   '=(')
     [[ "${command_string:0:idx}" =~ ([A-Za-z_][A-Za-z0-9_]*)\+?$ ]] || continue
     is_typed_name "${BASH_REMATCH[1]}" || continue
     read_enclosed $((idx + 2)) ')'
+    ;;
+  '['*)
+    # `a[HOME=1]=x`: the subscript of an assigned element is arithmetic.
+    [[ "${command_string:0:idx}" =~ (^|[^A-Za-z0-9_$\{])[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    read_enclosed $((idx + 1)) ']'
+    [[ "${command_string:idx+1+${#enclosed_text}:3}" =~ ^\]\+?= ]] || continue
+    ;;
+  ?'=')
+    # `n=$((0)),HOME=1` or `n=$(echo 0),HOME=1` on a name that holds an
+    # integer: the lexer splits the word at the substitution, so its value is
+    # read off the string as typed, to the end of the word.
+    [[ "${command_string:0:idx+2}" =~ (^|[^A-Za-z0-9_$\{])([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?\+?=$ ]] || continue
+    is_typed_name "${BASH_REMATCH[2]}" || continue
+    read_word_value $((idx + 2))
     ;;
   *) continue ;;
   esac
