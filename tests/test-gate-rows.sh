@@ -331,6 +331,8 @@ t log --output=x -1)"; echo \'"'"''; do
     'declare -i n=$(echo HOME=1); git log -p' \
     "declare -i n; n='0 + 0',HOME=1; git log -p" \
     'declare -i n; n="0 + 0",HOME=1; git log -p' \
+    "declare -i n; n=\$((0))'a b c d e',HOME=1; git log -p" \
+    'declare -i n; n=$((0))"a b c d e",HOME=1; git log -p' \
     'a=(1 2); echo ${a[HOME=1:0}; git log -p' \
     "declare -i 'n'=HOME=1; git log -p" \
     'declare -i "n"=HOME=1; git log -p' \
