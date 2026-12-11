@@ -382,6 +382,8 @@
   joined: tests/check-invariants.sh
 ## What automation does per tier
   joined: tests/test-pr-review-state.sh
+## Who reviews
+  prose: narrative: who reviews and merges each tier, and the owner's short list
 ## Worked examples
   prose: narrative: example changes and the tier each gets
 ## What this page does not do

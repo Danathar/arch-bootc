@@ -80,7 +80,7 @@ That is correct — there is nothing for the build to check — but it means the
 usual shorthand breaks down. **A green T0 check is not a reviewed page.** It
 means the page still agrees with the tree wherever an invariant joins them. It
 does not mean the prose is right, and no image was built. "Green" for a T0
-change means a human read it as well. Say that plainly in the pull request
+change means the hive's reviewer read it as well. Say that plainly in the pull request
 rather than letting a green check imply more validation than happened.
 
 The one failure mode worth watching: a change filed as T0 that also edits a
@@ -300,6 +300,19 @@ part of an unrelated change; see [renovate.md](renovate.md).
 Nothing else here is enforced mechanically, and that is deliberate: no rule over
 file paths can tell a `Containerfile` comment fix from a change to how `bootc`
 is fetched, because both touch the same file. Classify by what the diff does.
+
+## Who reviews
+
+Every tier merges on CI plus the hive's reviewer: the required checks pass,
+the hive's reviewer reads the change against the evidence its tier asks for,
+and the hive merges. The tier sets the evidence, not the reviewer. The
+repository owner still reviews exactly these, whatever the tier: a new
+permission, token scope or secret; `.github/rulesets/**`;
+`.github/CODEOWNERS`; anything that reads, moves or uses a signing key; and
+`LICENSE*`.
+
+Owner decision 2026-11-23, applied here 2026-12-11: routine changes merge on
+CI and the hive's review.
 
 ## Worked examples
 
