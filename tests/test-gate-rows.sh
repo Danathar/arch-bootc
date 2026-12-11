@@ -346,6 +346,9 @@ t log --output=x -1)"; echo \'"'"''; do
     'declare -i n; n=${x:- 0},HOME=1; git log -p' \
     'declare -i n=${x:- 0},HOME=1; git log -p' \
     'declare -i n; n=${x:-a b},HOME=1; git log -p' \
+    'declare -i n; n=${ : }; echo 0; },HOME=1; git log -p' \
+    'declare -i n=${ : }; echo 0; },HOME=1; git log -p' \
+    'declare -i n; n=${| : }; REPLY=0; },HOME=1; git log -p' \
     'declare -i a; a=(x=HOME=1); git log -p' \
     'declare -i a; a+=(1 x=HOME=1); git log -p' \
     'declare -ia a=(x=HOME=1); git log -p' \

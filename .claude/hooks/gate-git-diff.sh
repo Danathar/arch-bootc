@@ -3786,9 +3786,16 @@ read_word_value() {
         ((i += ${#enclosed_text} + 2))
         ;;
       '{')
-        # `${x:- 0}` holds a space that does not end the word.
-        read_enclosed $((i + 2)) '}'
-        ((i += ${#enclosed_text} + 2))
+        # `${x:- 0}` holds a space that does not end the word. `${ cmd; }`
+        # and `${| cmd; }` are command substitutions whose body can hold a
+        # `}` that is only an argument, so the first `}` is not their end: take
+        # the rest of the string, which only over-refuses.
+        if [[ "${command_string:i+2:1}" == [[:space:]\|] ]]; then
+          i=${#command_string}
+        else
+          read_enclosed $((i + 2)) '}'
+          ((i += ${#enclosed_text} + 2))
+        fi
         ;;
       *) ;;
       esac
