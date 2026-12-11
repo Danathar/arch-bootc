@@ -3728,7 +3728,7 @@ read_enclosed() {
       ;;
     '$')
       case "${command_string:i+1:1}" in
-      '{') stack+='}' && ((i++)) ;;
+      '{') stack+='}' ;;
       '(') stack+=')' && ((i++)) ;;
       *) ;;
       esac
@@ -3755,8 +3755,8 @@ for ((idx = 0; idx < ${#command_string}; idx++)); do
     fi
     ;;
   '=(')
-    [[ "${command_string:0:idx}" =~ ([A-Za-z_][A-Za-z0-9_]*)\+?$ ]] &&
-      is_typed_name "${BASH_REMATCH[1]}" || continue
+    [[ "${command_string:0:idx}" =~ ([A-Za-z_][A-Za-z0-9_]*)\+?$ ]] || continue
+    is_typed_name "${BASH_REMATCH[1]}" || continue
     read_enclosed $((idx + 2)) ')'
     ;;
   *) continue ;;

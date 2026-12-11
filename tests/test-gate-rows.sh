@@ -300,6 +300,7 @@ t log --output=x -1)"; echo \'"'"''; do
     'x=abc; echo ${x:$(echo "}"|wc -l):HOME=1}; git log -p' \
     'x=abc; echo ${x:$(echo '"'"'}'"'"'|wc -l):HOME=1}; git log -p' \
     'x=abc; echo ${x:$(echo \}|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:$( (true); echo }|wc -l):HOME=1}; git log -p' \
     'declare -i n; echo ${n:=HOME=1}; git log -p' \
     'declare -i n; echo ${n=HOME=1}; git log -p' \
     'declare -i a; a=(x=HOME=1); git log -p' \
@@ -376,6 +377,10 @@ t log --output=x -1)"; echo \'"'"''; do
     'x=abc; y=${x:${#x}}; echo HOME; git log -1' \
     'x=abc; y=${x:"1"}${x:\1}; echo HOME; git log -1' \
     'x=abc; y=${x:(1)}; echo HOME; git log -1' \
+    'x=abc; y=${x:'"'"'('"'"'}; echo HOME; git log -1' \
+    'x=abc; y=${x:"'"'"'"}; echo HOME; git log -1' \
+    'x=abc; y=${x:"("}; echo HOME; git log -1' \
+    'x=abc; y=${x:$(echo 1)}; echo HOME; git log -1' \
     'declare -i n; echo ${n:=5}; echo HOME; git log -1' \
     'declare -i a; a=(1 2); echo HOME; git log -1' \
     'y=${z:=HOME}; git log -1' \
