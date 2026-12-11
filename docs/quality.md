@@ -18,7 +18,7 @@ produced:
 | Workflow static analysis (zizmor) | `Lint workflows` workflow | Any change under `.github/workflows/**` |
 | Image signature (cosign) | `Sign container image` step | Pushes to `main` only |
 | Repository invariants | `Assert repository invariants` step, build workflow; `invariants` job, nightly workflow | Same as the tests, plus nightly |
-| bootc tag still resolves to its pinned commit | `bootc-pin` job, nightly workflow | Nightly |
+| bootc and libselinux tags still resolve to their pinned commits | `bootc-pin` job, nightly workflow | Nightly |
 | Published image signature verifies against `cosign.pub` | `signatures` job, nightly workflow | Nightly, per flavor |
 | Dependency freshness | Renovate PRs | Continuously |
 | Thread-aware review state | `./scripts/pr-review-state.sh` | On demand; embedded in the `ai-fix-requested` work order |
@@ -251,7 +251,7 @@ fires when something triggers a build, and it surfaces as a build failure, which
 reads like broken CI rather than what it is. The nightly job asks upstream the
 same question on its own schedule and names it: a git tag is mutable, `bootc`
 runs as root on every machine booting this image, and a re-pointed tag is a
-supply-chain event.
+supply-chain event. The same job asks it of the libselinux tag bootc links.
 
 **The nightly signature verification.** Runs `cosign verify --key cosign.pub
 --new-bundle-format=false` against the published `latest` of each flavor,
