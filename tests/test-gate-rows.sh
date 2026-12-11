@@ -263,7 +263,7 @@ t log --output=x -1)"; echo \'"'"''; do
   # The settings pass at the end of the hook: the spellings the shared corpus
   # has no row for. Dropping any one of the branches they reach leaves every
   # corpus row passing.
-  # shellcheck disable=SC2016 # the expansions are spellings handed to the hook, not run here
+  # shellcheck disable=SC2016,SC1003 # the expansions and backslashes are spellings handed to the hook, not run here
   for settings_command in \
     ': $[ GIT_CONFIG_COUNT = 0 ]; git log -p' \
     '! unset GIT_CONFIG_COUNT; git log -p' \
@@ -277,6 +277,81 @@ t log --output=x -1)"; echo \'"'"''; do
     'command -p unset GIT_CONFIG_COUNT; git log -p' \
     'command read -r HOME < f; git log -1' \
     'declare -n r=GIT_CONFIG_COUNT; r=0; git log -p' \
+    'declare -i n; for n in HOME=1; do git log -p; done' \
+    'declare -i n; printf -v n 1; git log -p' \
+    'declare -i n; printf -vn 1; git log -p' \
+    'declare -i n; read -r n < f; git log -p' \
+    'declare -n r; r=HOME; r=7; git log -p' \
+    'exec {XDG_CONFIG_HOME}>/dev/null; git log -p' \
+    'exec {GIT_CONFIG_COUNT}>/dev/null; git log -p' \
+    'typeset -i n=XDG_CONFIG_HOME=1; git log -p' \
+    'x=abc; y=${x:1:PATH=2}; git log -1' \
+    'x=abc; y="${x:'"'"'HOME'"'"'=1}"; git log -p' \
+    'a=(x); y=${a[0]:HOME=1}; git log -p' \
+    '[[ 1 -lt GIT_CONFIG_COUNT=0 ]]; git log -p' \
+    '[[ 1 -ne HOME=1 ]]; git log -p' \
+    '[[ 1 -le HOME=1 ]]; git log -p' \
+    '[[ 1 -gt HOME=1 ]]; git log -p' \
+    'declare -i n; declare n=HOME=1; git log -p' \
+    'x=abc; echo ${x:${#x}:HOME=1}; git log -p' \
+    'x=abc; echo ${x:${y:-1}:HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo }|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:`echo }|wc -l`:HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo "}"|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo '"'"'}'"'"'|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo \}|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:$( (true); echo }|wc -l):HOME=1}; git log -p' \
+    'a=(1 2); echo ${a[a[0]]:HOME=1}; git log -p' \
+    'a=(1 2); echo ${a[a[0]]:0:HOME=1}; git log -p' \
+    'a=(1 2); echo ${a[$(echo $'"'"'0'"'"')]:HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo \)}|wc -c):HOME=1}; git log -p' \
+    'a=(1 2); echo ${a[$(echo '"'"']'"'"'|wc -l)]:HOME=1}; git log -p' \
+    'declare -ia b a; : ${a[b[0]]:=HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(case a in a) echo };; esac|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:$(echo $'"'"'\'"'"')}'"'"'|wc -l):HOME=1}; git log -p' \
+    $'x=abc; echo ${x:$(echo 1 # )}\n):HOME=1}; git log -p' \
+    'x=abc; echo ${x:`echo 1 #'"'"'`+$(echo '"'"'}'"'"')0:HOME=1}; git log -p' \
+    $'declare -i a; a=( # )\nx=HOME=1 ); git log -p' \
+    $'declare -i a; a=(# )\nx=HOME=1 ); git log -p' \
+    $'x=abc; echo ${x:$(cat <<E|wc -l\n)}\nE\n):HOME=1}; git log -p' \
+    $'x=abc; echo ${x:$(ca\\\nse a in a) echo };; esac|wc -l):HOME=1}; git log -p' \
+    'x=abc; echo ${x:${ case a in a) echo };; esac; }:HOME=1}; git log -p' \
+    'declare -i n; echo ${n:=HOME=1}; git log -p' \
+    'declare -i n; echo ${n=HOME=1}; git log -p' \
+    'a=(1 2); echo ${a[HOME=1]}; git log -p' \
+    'a=(1 2); echo ${a[ PATH = 1 ]}; git log -1' \
+    'a[HOME=1]=x; git log -p' \
+    'a+=1; b[PATH=1]+=x; git log -p' \
+    'declare -i n; n=$((0)),HOME=1; git log -p' \
+    'declare -i n=$((0)),HOME=1; git log -p' \
+    'declare -i n; n=$(echo 0),HOME=1; git log -p' \
+    'declare -i n; n[0]=$((0)),HOME=1; git log -p' \
+    'declare -i n; n+=$((0)),HOME=1; git log -p' \
+    'declare -i n=$(echo "0 1"; echo 2),HOME=1; git log -p' \
+    'declare -i n=$(echo HOME=1); git log -p' \
+    "declare -i n; n='0 + 0',HOME=1; git log -p" \
+    'declare -i n; n="0 + 0",HOME=1; git log -p' \
+    "declare -i n; n=\$((0))'a b c d e',HOME=1; git log -p" \
+    'declare -i n; n=$((0))"a b c d e",HOME=1; git log -p' \
+    'a=(1 2); echo ${a[HOME=1:0}; git log -p' \
+    "declare -i 'n'=HOME=1; git log -p" \
+    'declare -i "n"=HOME=1; git log -p' \
+    "declare -i n''=HOME=1; git log -p" \
+    'declare -i n\=HOME=1; git log -p' \
+    "declare -i n; 'n'=HOME=1; git log -p" \
+    'declare -i n; "n"=HOME=1; git log -p' \
+    "declare -i n; n''=HOME=1; git log -p" \
+    'declare -i n; n\=HOME=1; git log -p' \
+    "declare -i n; declare 'n'=HOME=1; git log -p" \
+    'declare -i n; n=${x:- 0},HOME=1; git log -p' \
+    'declare -i n=${x:- 0},HOME=1; git log -p' \
+    'declare -i n; n=${x:-a b},HOME=1; git log -p' \
+    'declare -i n; n=${ : }; echo 0; },HOME=1; git log -p' \
+    'declare -i n=${ : }; echo 0; },HOME=1; git log -p' \
+    'declare -i n; n=${| : }; REPLY=0; },HOME=1; git log -p' \
+    'declare -i a; a=(x=HOME=1); git log -p' \
+    'declare -i a; a+=(1 x=HOME=1); git log -p' \
+    'declare -ia a=(x=HOME=1); git log -p' \
     'declare HOME=x; git log -p' \
     'declare PATH+=x; git log -p' \
     'declare PATH[0]=x; git log -p' \
@@ -325,6 +400,7 @@ t log --output=x -1)"; echo \'"'"''; do
     'git --shallow-file=.env log -1' '--shallow-file'
   # A name that only looks like a guarded one, a command that only prints or
   # matches the words, and a wrapper option that changes nothing stay unprompted.
+  # shellcheck disable=SC2016 # the expansions are spellings handed to the hook, not run here
   for settings_command in \
     '(( MYPATH = 1 )); git log -1' \
     '(( PATHS = 1 )); git log -1' \
@@ -332,6 +408,47 @@ t log --output=x -1)"; echo \'"'"''; do
     'MYPATH=x; git log -1' \
     'declare +x FOO; git log -1' \
     'declare -n r=FOO; git log -1' \
+    'declare -i n; n=5; git log -1' \
+    'declare -i n=MYHOME=1; git log -1' \
+    'declare -i n=$((1+1)); git log -1' \
+    'declare -i n; n=${x:- 0},1; echo HOME; git log -1' \
+    "declare -i 'n'=5; git log -1" \
+    'echo [PATH=1]=x; git log -1' \
+    "declare -i n='5'; echo HOME; git log -1" \
+    'echo a[HOME]; git log -1' \
+    'declare -i n; n=$(wc -l <f),1; git log -1' \
+    'declare -i n; n=$(echo 0) ; echo HOME; git log -1' \
+    'n=$((0)),HOME=1; git log -1' \
+    'a=(1 2); echo ${a[1]} ${a[a[0]]}; a[2]=3; git log -1' \
+    'exec {fd}<f; git log -1' \
+    'x=abc; y=${x: -1}; git log -1' \
+    'y=${HOME:0:1}; git log -1' \
+    'y=${XDG_CONFIG_HOME:-$HOME/.config}; git log -1' \
+    'y=${PATH:+x}; git log -1' \
+    '[[ 1 -eq 1 ]]; git log -1' \
+    'ls -lt HOME; git log -1' \
+    'for x in HOME; do git log -1; done' \
+    'declare x=HOME; git log -1' \
+    'declare -i n; for n in 1 2; do git log -1; done' \
+    'x=abc; y=${x:${#x}}; echo HOME; git log -1' \
+    'x=abc; y=${x:"1"}${x:\1}; echo HOME; git log -1' \
+    'x=abc; y=${x:(1)}; echo HOME; git log -1' \
+    'x=abc; y=${x:'"'"'('"'"'}; echo HOME; git log -1' \
+    'x=abc; y=${x:"'"'"'"}; echo HOME; git log -1' \
+    'x=abc; y=${x:"("}; echo HOME; git log -1' \
+    'x=abc; y=${x:$(echo 1)}; echo HOME; git log -1' \
+    'y=${a[b[0]]}; echo HOME; git log -1' \
+    'y=${a[b[0]]:1}; echo HOME; git log -1' \
+    'y=${a[@]:1}; echo HOME; git log -1' \
+    'x=abc; y=${x:$(echo a#b)}; echo HOME; git log -1' \
+    'x=abc; y=${x:$(echo "# case <<")}; echo HOME; git log -1' \
+    'x=abc; y=${x:1<<2}; echo HOME; git log -1' \
+    'declare -i n; echo ${n:=5}; echo HOME; git log -1' \
+    'declare -i a; a=(1 2); echo HOME; git log -1' \
+    'y=${z:=HOME}; git log -1' \
+    'a=(HOME); git log -1' \
+    'ls > "[["; ls -lt HOME; git log -1' \
+    'echo x:HOME; git log -1' \
     'declare -p GIT_CONFIG_COUNT; git log -1' \
     'declare MYPATH=x; git log -1' \
     'echo env -u GIT_CONFIG_COUNT; git log -1' \
@@ -726,7 +843,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5"
+CORPUS_SHA256="688e2326630edc7d7bbf240f78279133ab74a5f93a494f43278b453bf2ff6b75"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
