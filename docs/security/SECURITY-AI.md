@@ -440,7 +440,28 @@ must be described as such.
   `GIT_CONFIG` variables. `XDG_CONFIG_HOME` names the directory where git
   looks for a second global config file, so it is refused in front of git,
   through `declare`, `local`, `readonly` or `typeset`, and inside that
-  arithmetic. Each
+  arithmetic. Bash reads more places as arithmetic than those two: the
+  offset and length of a substring (`${x:HOME=1}`, `${x:0:HOME=1}`), both
+  operands of a `[[ ]]` number test (`[[ x=HOME=1 -eq 1 ]]`), and the value
+  stored in a variable declared with `-i`, at the `declare` or later
+  (`declare -i n; n=HOME=5`, `${n:=HOME=5}`, `n=(x=HOME=5)`), a value that
+  starts with a substitution included (`n=$((0)),HOME=5`, `n=${x:- 0},HOME=5`,
+  which the hook reads to the end of the word), a quoted or escaped name
+  (`'n'=HOME=5`, `n\=HOME=5`), and the subscript of an indexed array
+  (`${a[HOME=1]}`, `a[HOME=1]=x`). A `{HOME}>`
+  redirection stores a descriptor number in the variable it names. Each of
+  those that names one of the same variables is refused. `read` or `printf -v`
+  storing into an `-i` or `-n` variable is refused whatever the value, which is
+  known only when it runs. A `for` loop over such a variable is refused only
+  when a listed word names one of the same variables; a name that arrives
+  through another variable (`x=HOME=1; for n in x`) is not seen. A
+  default value (`${XDG_CONFIG_HOME:-$HOME/.config}`) and a substring of a
+  guarded variable (`${HOME:0:1}`) only read it and pass. The hook does not
+  parse the shell inside an offset, length, subscript or stored value: where it
+  cannot tell where one ends (a `$'...'` string, a line continuation, a
+  `${ cmd; }`, or a `case`, `<<` or comment inside a substitution or array
+  list), it reads the rest of the command, so a guarded name anywhere after
+  that is refused. Each
   ran the planted `diff.x.textconv` program in
   `tests/test-claude-settings-git.sh`; the hook refuses them wherever they
   stand in the string, behind any wrapper. Removing or assigning any other

@@ -40,3 +40,6 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # quoted_at is only read inside (( )) at an index quoted_substs has, and its
 # first append creates it, so the empty declaration changes nothing.
 .claude/hooks/gate-git-diff.sh	delete	quoted_at=()       # beside each, the index the word holding it gets in `words`
+# The scratch names of read_word_value are read only inside it, and the caller
+# keeps its own loop variable (idx), so leaving them global changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	local i char quoted
