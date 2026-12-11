@@ -289,6 +289,10 @@ t log --output=x -1)"; echo \'"'"''; do
     'x=abc; y="${x:'"'"'HOME'"'"'=1}"; git log -p' \
     'a=(x); y=${a[0]:HOME=1}; git log -p' \
     '[[ 1 -lt GIT_CONFIG_COUNT=0 ]]; git log -p' \
+    '[[ 1 -ne HOME=1 ]]; git log -p' \
+    '[[ 1 -le HOME=1 ]]; git log -p' \
+    '[[ 1 -gt HOME=1 ]]; git log -p' \
+    'declare -i n; declare n=HOME=1; git log -p' \
     'declare HOME=x; git log -p' \
     'declare PATH+=x; git log -p' \
     'declare PATH[0]=x; git log -p' \
@@ -337,6 +341,7 @@ t log --output=x -1)"; echo \'"'"''; do
     'git --shallow-file=.env log -1' '--shallow-file'
   # A name that only looks like a guarded one, a command that only prints or
   # matches the words, and a wrapper option that changes nothing stay unprompted.
+  # shellcheck disable=SC2016 # the expansions are spellings handed to the hook, not run here
   for settings_command in \
     '(( MYPATH = 1 )); git log -1' \
     '(( PATHS = 1 )); git log -1' \
@@ -354,6 +359,10 @@ t log --output=x -1)"; echo \'"'"''; do
     '[[ 1 -eq 1 ]]; git log -1' \
     'ls -lt HOME; git log -1' \
     'for x in HOME; do git log -1; done' \
+    'declare x=HOME; git log -1' \
+    'declare -i n; for n in 1 2; do git log -1; done' \
+    'ls > "[["; ls -lt HOME; git log -1' \
+    'echo x:HOME; git log -1' \
     'declare -p GIT_CONFIG_COUNT; git log -1' \
     'declare MYPATH=x; git log -1' \
     'echo env -u GIT_CONFIG_COUNT; git log -1' \
