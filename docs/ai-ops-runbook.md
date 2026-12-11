@@ -120,7 +120,7 @@ Three jobs, one checking step each. Each can go red with no commit at all, so
 | Job | Checking step | Red on an unchanged commit means | First thing to do |
 | --- | --- | --- | --- |
 | `invariants` | `Assert repository invariants` | The script is static, so suspect the last merge. A check that reads the clock is the other cause | Run `./tests/check-invariants.sh` and read the `not ok -` line. A deliberate security-model change updates the check in the same commit; otherwise restore what it describes |
-| `bootc-pin` | `Re-resolve BOOTC_VERSION against upstream` | Upstream moved or removed the tag: `bootc tag ... now resolves to ...` or `no longer exists upstream` | Treat it as a supply-chain event (the message says so). Do not edit `BOOTC_COMMIT` to match. Never change `BOOTC_VERSION` without the peeled commit ([AGENTS.md](../AGENTS.md#bootc-provenance)); report it |
+| `bootc-pin` | `Re-resolve BOOTC_VERSION against upstream` | Upstream moved or removed the bootc or libselinux tag: `bootc tag ...` or `libselinux tag ...`, then `now resolves to ...` or `no longer exists upstream` | Treat it as a supply-chain event (the message says so). Do not edit `BOOTC_COMMIT` or `LIBSELINUX_COMMIT` to match. Never change `BOOTC_VERSION` without the peeled commit ([AGENTS.md](../AGENTS.md#bootc-provenance)); report it |
 | `signatures` | `Verify the published image against cosign.pub` | A flavor's `latest` no longer verifies for an anonymous pull | Check the `Sign container image` step of the latest `main` build, then `cosign.pub` against the signing key. Do not rotate the key to fix it ([ci-cd.md](ci-cd.md#rotating-the-signing-key)) |
 
 The `signatures` matrix has `fail-fast: false`: a red flavor does not hide the

@@ -25,8 +25,9 @@ concurrency:
 #
 #   invariants  -- the security properties AGENTS.md calls load-bearing are
 #                  still present in the tree.
-#   bootc-pin   -- the upstream tag this image compiles bootc from still
-#                  resolves to the commit it was pinned against.
+#   bootc-pin   -- the upstream tags this image compiles bootc and the
+#                  libselinux it links from still resolve to the commits they
+#                  were pinned against.
 #   signatures  -- the images this repository has actually published still
 #                  verify against the key in this repository.
 #
@@ -89,7 +90,7 @@ jobs:
           refs="$(git ls-remote --tags https://github.com/bootc-dev/bootc.git \
             "refs/tags/${version}" "refs/tags/${version}^{}")"
           if [[ -z "${refs}" ]]; then
-            echo "::error file=Containerfile::tag ${version} no longer exists upstream"
+            echo "::error file=Containerfile::bootc tag ${version} no longer exists upstream"
             exit 1
           fi
           resolved="$(printf '%s\n' "${refs}" |
@@ -101,6 +102,32 @@ jobs:
             exit 1
           fi
           echo "bootc pin intact: ${version} still resolves to ${commit}"
+
+          # bootc links the libselinux the Containerfile compiles from a tag
+          # pinned the same way, so the same question is asked of that tag.
+          version="$(sed -nE 's/^ARG LIBSELINUX_VERSION=(.+)$/\1/p' Containerfile | head -1)"
+          commit="$(sed -nE 's/^ARG LIBSELINUX_COMMIT=(.+)$/\1/p' Containerfile | head -1)"
+          if [[ -z "${version}" || -z "${commit}" ]]; then
+            echo "::error file=Containerfile::could not read LIBSELINUX_VERSION/LIBSELINUX_COMMIT"
+            exit 1
+          fi
+          echo "pinned: ${version} -> ${commit}"
+
+          refs="$(git ls-remote --tags https://github.com/SELinuxProject/selinux.git \
+            "refs/tags/${version}" "refs/tags/${version}^{}")"
+          if [[ -z "${refs}" ]]; then
+            echo "::error file=Containerfile::libselinux tag ${version} no longer exists upstream"
+            exit 1
+          fi
+          resolved="$(printf '%s\n' "${refs}" |
+            awk '/\^\{\}$/ {peeled = $1} !peeled {plain = $1} END {print (peeled != "" ? peeled : plain)}')"
+          echo "upstream: ${version} -> ${resolved}"
+
+          if [[ "${resolved}" != "${commit}" ]]; then
+            echo "::error file=Containerfile::libselinux tag ${version} now resolves to ${resolved}, but this image is pinned to ${commit}. A release tag was re-pointed upstream; treat this as a supply-chain event, not a version bump."
+            exit 1
+          fi
+          echo "libselinux pin intact: ${version} still resolves to ${commit}"
 
   signatures:
     name: Published ${{ matrix.flavor }} image is signed by this repository's key

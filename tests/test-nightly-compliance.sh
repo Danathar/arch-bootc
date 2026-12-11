@@ -142,12 +142,16 @@ cat >"${STUB_DIR}/git" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 
-printf '%s\n' "$@" >"${GIT_STUB_ARGS}"
+printf '%s\n' "$@" >>"${GIT_STUB_ARGS}"
 if [[ "${1:-}" != "ls-remote" || "${2:-}" != "--tags" ]]; then
   printf 'unexpected git invocation: %s\n' "$*" >&2
   exit 90
 fi
-cat "${GIT_STUB_REFS}"
+if [[ "${3:-}" == *"/selinux.git" ]]; then
+  cat "${GIT_STUB_SELINUX_REFS}"
+else
+  cat "${GIT_STUB_REFS}"
+fi
 STUB
 chmod +x "${STUB_DIR}/git"
 
@@ -155,11 +159,24 @@ VERSION="v1.2.3"
 TAG_OBJECT="1111111111111111111111111111111111111111"
 PEELED_COMMIT="2222222222222222222222222222222222222222"
 OTHER_COMMIT="3333333333333333333333333333333333333333"
+SELINUX_VERSION="4.5"
+SELINUX_TAG_OBJECT="5555555555555555555555555555555555555555"
+SELINUX_COMMIT="4444444444444444444444444444444444444444"
+SELINUX_REFS_FIXTURE="${RUN_DIR}/selinux-refs"
+
+write_selinux_refs() {
+  local plain="$1" peeled="$2"
+  printf '%s\trefs/tags/%s\n%s\trefs/tags/%s^{}\n' \
+    "${plain}" "${SELINUX_VERSION}" "${peeled}" "${SELINUX_VERSION}" >"${SELINUX_REFS_FIXTURE}"
+}
+write_selinux_refs "${SELINUX_TAG_OBJECT}" "${SELINUX_COMMIT}"
 
 write_pin() {
   local version="$1" commit="$2"
   printf 'ARG BOOTC_VERSION=%s\nARG BOOTC_COMMIT=%s\n' \
     "${version}" "${commit}" >"${RUN_DIR}/Containerfile"
+  printf 'ARG LIBSELINUX_VERSION=%s\nARG LIBSELINUX_COMMIT=%s\n' \
+    "${SELINUX_VERSION}" "${SELINUX_COMMIT}" >>"${RUN_DIR}/Containerfile"
 }
 
 write_annotated_refs() {
@@ -180,6 +197,7 @@ run_bootc_pin() {
     PATH="${STUB_DIR}:${PATH}" \
       GIT_STUB_REFS="${REFS_FIXTURE}" \
       GIT_STUB_ARGS="${GIT_ARGS}" \
+      GIT_STUB_SELINUX_REFS="${SELINUX_REFS_FIXTURE}" \
       "${BASH}" --noprofile --norc -c "${bootc_pin_run}"
   )
 }
@@ -199,7 +217,12 @@ printf -v expected_git_args '%s\n' \
   "--tags" \
   "https://github.com/bootc-dev/bootc.git" \
   "refs/tags/${VERSION}" \
-  "refs/tags/${VERSION}^{}"
+  "refs/tags/${VERSION}^{}" \
+  "ls-remote" \
+  "--tags" \
+  "https://github.com/SELinuxProject/selinux.git" \
+  "refs/tags/${SELINUX_VERSION}" \
+  "refs/tags/${SELINUX_VERSION}^{}"
 assert_equal "git is asked for both the plain and peeled upstream refs" \
   "${expected_git_args%$'\n'}" "$(cat "${GIT_ARGS}")"
 
@@ -242,7 +265,7 @@ output="$(run_bootc_pin 2>&1)"
 status=$?
 assert_status "a deleted upstream tag exits 1" 1 "${status}"
 assert_contains "a deleted upstream tag names the missing version" "${output}" \
-  "tag ${VERSION} no longer exists upstream"
+  "bootc tag ${VERSION} no longer exists upstream"
 
 # Either half of the two-value pin missing is a malformed Containerfile. Both
 # cases also assert git was never reached: the job must fail at the local input
@@ -262,6 +285,48 @@ assert_status "a missing BOOTC_COMMIT exits 1" 1 "${status}"
 assert_contains "a missing BOOTC_COMMIT reports the malformed pin" "${output}" \
   "could not read BOOTC_VERSION/BOOTC_COMMIT"
 assert_equal "a missing BOOTC_COMMIT makes no upstream request" "" "$(cat "${GIT_ARGS}")"
+
+# The libselinux tag bootc links against is asked about after an intact bootc
+# pin, so each failure below starts from a good bootc half.
+write_pin "${VERSION}" "${PEELED_COMMIT}"
+write_annotated_refs "${TAG_OBJECT}" "${PEELED_COMMIT}"
+output="$(run_bootc_pin 2>&1)"
+status=$?
+assert_status "two intact pins exit 0" 0 "${status}"
+assert_contains "an intact libselinux tag reports the successful pin" "${output}" \
+  "libselinux pin intact: ${SELINUX_VERSION} still resolves to ${SELINUX_COMMIT}"
+
+# The libselinux half has its own copy of the peel selection, so it gets its own
+# discriminating case: the plain row matches the pin and the peeled one moved.
+write_selinux_refs "${SELINUX_COMMIT}" "${OTHER_COMMIT}"
+output="$(run_bootc_pin 2>&1)"
+status=$?
+assert_status "a moved libselinux tag exits 1" 1 "${status}"
+assert_contains "a moved libselinux tag is identified" "${output}" \
+  "libselinux tag ${SELINUX_VERSION} now resolves to ${OTHER_COMMIT}, but this image is pinned to ${SELINUX_COMMIT}"
+assert_absent "a moved libselinux tag is never reported intact" "${output}" "libselinux pin intact"
+
+: >"${SELINUX_REFS_FIXTURE}"
+output="$(run_bootc_pin 2>&1)"
+status=$?
+assert_status "a deleted libselinux tag exits 1" 1 "${status}"
+assert_contains "a deleted libselinux tag names the missing version" "${output}" \
+  "libselinux tag ${SELINUX_VERSION} no longer exists upstream"
+
+sed -i '/^ARG LIBSELINUX_COMMIT=/d' "${RUN_DIR}/Containerfile"
+output="$(run_bootc_pin 2>&1)"
+status=$?
+assert_status "a missing LIBSELINUX_COMMIT exits 1" 1 "${status}"
+assert_contains "a missing LIBSELINUX_COMMIT reports the malformed pin" "${output}" \
+  "could not read LIBSELINUX_VERSION/LIBSELINUX_COMMIT"
+
+write_pin "${VERSION}" "${PEELED_COMMIT}"
+sed -i '/^ARG LIBSELINUX_VERSION=/d' "${RUN_DIR}/Containerfile"
+output="$(run_bootc_pin 2>&1)"
+status=$?
+assert_status "a missing LIBSELINUX_VERSION exits 1" 1 "${status}"
+assert_contains "a missing LIBSELINUX_VERSION reports the malformed pin" "${output}" \
+  "could not read LIBSELINUX_VERSION/LIBSELINUX_COMMIT"
 
 # --- signatures: the published image still verifies against cosign.pub ------
 #
