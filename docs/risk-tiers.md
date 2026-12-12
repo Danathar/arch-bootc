@@ -311,6 +311,11 @@ permission, token scope or secret; `.github/rulesets/**`;
 `.github/CODEOWNERS`; anything that reads, moves or uses a signing key; and
 `LICENSE*`.
 
+That short list does not replace the standing "Always ask the owner first"
+list in `AGENTS.md`. Turning a check off, loosening it, or adding an exception
+or allow-list entry to one, a repository setting, and publishing a release
+still need the owner, whatever the tier and however the reviewer rules.
+
 Owner decision 2026-11-23, applied here 2026-12-11: routine changes merge on
 CI and the hive's review.
 

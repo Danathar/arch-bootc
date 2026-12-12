@@ -308,6 +308,10 @@ Start from what the diff does, not from the title, the body or a green check.
    branch ([SECURITY-AI.md](security/SECURITY-AI.md#trust-boundaries)). A
    ruleset, or anything that reads, moves or uses a signing key, is the
    owner's to decide ([risk-tiers.md](risk-tiers.md#who-reviews)).
+   Any diff that turns off or loosens a check, including the gate hook,
+   `.claude/settings.json` or `policy.json`, or adds an exception to one, also
+   needs the owner: see "Always ask the owner first" in `AGENTS.md`. Review and
+   the hive's merge do not stand in for that.
 3. Compare the body with the diff: `gh pr diff <number> -R Danathar/arch-bootc --name-only`.
    Claims about flavors validated, "no image built" and "external state: none"
    have to match.
