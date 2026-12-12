@@ -80,7 +80,7 @@ That is correct — there is nothing for the build to check — but it means the
 usual shorthand breaks down. **A green T0 check is not a reviewed page.** It
 means the page still agrees with the tree wherever an invariant joins them. It
 does not mean the prose is right, and no image was built. "Green" for a T0
-change means a human read it as well. Say that plainly in the pull request
+change means the hive's reviewer read it as well. Say that plainly in the pull request
 rather than letting a green check imply more validation than happened.
 
 The one failure mode worth watching: a change filed as T0 that also edits a
@@ -301,6 +301,24 @@ Nothing else here is enforced mechanically, and that is deliberate: no rule over
 file paths can tell a `Containerfile` comment fix from a change to how `bootc`
 is fetched, because both touch the same file. Classify by what the diff does.
 
+## Who reviews
+
+Every tier merges on CI plus the hive's reviewer: the required checks pass,
+the hive's reviewer reads the change against the evidence its tier asks for,
+and the hive merges. The tier sets the evidence, not the reviewer. The
+repository owner still reviews exactly these, whatever the tier: a new
+permission, token scope or secret; `.github/rulesets/**`;
+`.github/CODEOWNERS`; anything that reads, moves or uses a signing key; and
+`LICENSE*`.
+
+That short list does not replace the standing "Always ask the owner first"
+list in `AGENTS.md`. Turning a check off, loosening it, or adding an exception
+or allow-list entry to one, a repository setting, and publishing a release
+still need the owner, whatever the tier and however the reviewer rules.
+
+Owner decision 2026-11-23, applied here 2026-12-11: routine changes merge on
+CI and the hive's review.
+
 ## Worked examples
 
 Real changes from this repository, with the tier they should have carried:
@@ -318,8 +336,10 @@ Real changes from this repository, with the tier they should have carried:
 
 It does not decide whether a change is a good idea, it does not replace review,
 and it grants no authority. Every consent gate in [AGENTS.md](../AGENTS.md)
-applies at every tier — a T0 documentation fix still needs explicit
-authorization to commit, push, open a pull request, and merge.
+applies at every tier: a T0 documentation fix still needs explicit
+authorization to commit, push, and open a pull request. A routine change then
+merges on green CI plus the hive's review (see "Who reviews"); the owner-only
+changes listed there still need the owner's explicit authorization to merge.
 
 Misclassification, not the tiers themselves, is the failure mode this page is
 trying to prevent. If you are choosing between two tiers, you have already found

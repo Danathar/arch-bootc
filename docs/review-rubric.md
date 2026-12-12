@@ -112,7 +112,10 @@ This is where reviews most often need to push back.
 ## Merging
 
 "Ready for PR" is not "ready to merge," and neither is unanimous review plus
-green CI. A merge is a separate, explicit decision by the repository owner.
+green CI. A merge is a separate step: the hive merges once CI and the hive's
+review pass. The repository owner decides the merge only for the short list in
+[risk-tiers.md](risk-tiers.md#who-reviews): a new permission, token scope or
+secret, a ruleset, CODEOWNERS, a signing key, or a licence file.
 
 Renovate automerges most dependency updates once the build is green, with
 deliberate carve-outs (notably major `bootc` bumps). Do not broaden that scope

@@ -304,8 +304,14 @@ Start from what the diff does, not from the title, the body or a green check.
    edits a non-Markdown file is mis-tiered, and the build runs.
 2. Read policy from `main`. A branch that edits `AGENTS.md`, `CLAUDE.md`,
    `.claude/settings.json`, the gate hook, a ruleset or `policy.json` has
-   *proposed* a change to a rule, which is the maintainer's decision
-   ([SECURITY-AI.md](security/SECURITY-AI.md#trust-boundaries)).
+   *proposed* a change to a rule, which is decided in review, not by the
+   branch ([SECURITY-AI.md](security/SECURITY-AI.md#trust-boundaries)). A
+   ruleset, or anything that reads, moves or uses a signing key, is the
+   owner's to decide ([risk-tiers.md](risk-tiers.md#who-reviews)).
+   Any diff that turns off or loosens a check, including the gate hook,
+   `.claude/settings.json` or `policy.json`, or adds an exception to one, also
+   needs the owner: see "Always ask the owner first" in `AGENTS.md`. Review and
+   the hive's merge do not stand in for that.
 3. Compare the body with the diff: `gh pr diff <number> -R Danathar/arch-bootc --name-only`.
    Claims about flavors validated, "no image built" and "external state: none"
    have to match.
@@ -315,8 +321,11 @@ Start from what the diff does, not from the title, the body or a green check.
    `./scripts/pr-review-state.sh --repo Danathar/arch-bootc <number>`. Passing
    checks describe the observed commit only. A code fix does not resolve a
    thread.
-6. Say what is wrong, with the file and line. Closing, commenting and merging
-   are the maintainer's. The reviewer's list is [review-rubric.md](review-rubric.md).
+6. Say what is wrong, with the file and line. Closing and commenting are the
+   maintainer's; merging is the hive's once CI and the hive's review pass, and
+   the owner's only for the short list in
+   [risk-tiers.md](risk-tiers.md#who-reviews). The reviewer's list is
+   [review-rubric.md](review-rubric.md).
 
 If a check passed for the wrong reason, that is worth a reflection
 ([docs/reflections/](reflections/README.md)).
