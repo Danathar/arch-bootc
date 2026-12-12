@@ -529,7 +529,7 @@ still apply to the pull request; this section only removes the question.
   note such as "a human edits this file"): turning a documented pass into a
   hit is widening, not overturning an owner decision. Only adding an
   allow-list entry or exception, removing a rule, or narrowing a match is
-  loosening.
+  loosening, except as "Narrowing a check so a fix can land" below allows.
 - **Repeating an earlier decision.** A change the owner already approved in
   another `Danathar/*` repository: the same check, the same workflow fix, the
   same signature or record-line rollout. It is approved here too. Link the
@@ -564,8 +564,10 @@ still apply to the pull request; this section only removes the question.
   run the workflow by hand or to approve the wait. When the run passes,
   close the issue with a link to the green run, unless the workflow already
   closed it. If the run fails again, keep working the same issue.
-- **Version bump for a scheduled release.** In a repository whose release
-  runs on a schedule, when user-facing fixes have merged since the last
+- **Version bump for a scheduled release.** This repository has no version
+  file, changelog or release workflow, and the nightly image build in
+  `build.yml` is not a scheduled release, so this item does not apply here
+  until one exists. In a repository whose release runs on a schedule, when user-facing fixes have merged since the last
   release and CI on the default branch is green, open the version-bump
   pull request before the release run and let it merge like any other pull
   request, so the release publishes on its own. A major version, a breaking
