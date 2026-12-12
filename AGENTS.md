@@ -482,9 +482,11 @@ A person who was not in your head will read what you write. Write for them.
   carve-outs, without the user deciding to accept the additional risk.
 - "Ready for PR" does not mean "ready to merge." A routine change merges on green
   CI plus the hive's review, as `docs/risk-tiers.md` ("Who reviews") describes. A
-  change in that section's owner-only list (permissions, tokens, secrets, rulesets,
-  CODEOWNERS, signing keys, `LICENSE*`, releases) still requires explicit owner
-  authorization, even after unanimous review and green CI.
+  change in that section's owner-only list (a new permission, token scope or
+  secret; `.github/rulesets/**`; `.github/CODEOWNERS`; anything that reads, moves
+  or uses a signing key; `LICENSE*`) still requires explicit owner authorization,
+  even after unanimous review and green CI. The "Always ask the owner first"
+  list below still applies as well, including releases and loosening a check.
 
 ## Completion and cleanup
 
