@@ -165,8 +165,9 @@ those you actually verified.
 - Every pre-existing container, image, VM, storage pool, block device, and
   untracked file is user data. Do not clean up anything the current task did not
   create.
-- Do not weaken or delete a check to obtain a pass, and do not infer success
-  from truncated output.
+- Do not weaken or delete a check to obtain a pass, except as the AGENTS.md
+  standing decision "Narrowing a check so a fix can land" allows, and do not
+  infer success from truncated output.
 - Before reporting that a fix works, confirm the test discriminates — observe it
   failing without the change. A check that passes both ways proves nothing.
 
