@@ -73,7 +73,14 @@ deliberate security change.
       shellcheck invocation (the `Justfile` `lint` recipe and the CI
       ShellCheck step in all three places: `lint` and `test` in `build.yml`,
       `test` in `docs-tests.yml`), or it silently escapes linting.
-- [ ] No check was weakened, skipped, or deleted to obtain a pass.
+- [ ] No check was weakened, skipped, or deleted to obtain a pass. The one
+      exception is the AGENTS.md standing decision "Narrowing a check so a fix
+      can land". If the PR relies on it, confirm: the check's own condition
+      changed (no named file, path, ID, string or test case skipped); a test
+      shows it still refuses everything else it refused before; the PR says
+      what was narrowed and why; and the check is not one of the excluded
+      kinds (secrets, signing, permissions, agent safety rules, audit records,
+      T3 paths, security model).
 
 ## 6. Evidence
 
