@@ -86,8 +86,12 @@ just stop arriving.
 `selinux` crate (since bootc v1.16.11), and Arch's official repositories do not ship it, so the
 `Containerfile` clones `SELinuxProject/selinux` at `LIBSELINUX_VERSION`, checks `HEAD` against
 `LIBSELINUX_COMMIT`, and builds only `libselinux/src` and `libselinux/include` in the same step
-that builds bootc. Its tags have no `v` prefix (`3.11`), and release candidates (`3.11-rc1`) are
-prereleases that Renovate skips. One custom regex manager captures both lines, exactly like
+that builds bootc. Its tags have no `v` prefix (`3.11`). `semver-coerced` reads a release candidate
+(`3.12-rc3`) as a stable `3.12`, and writing that back would not match the manager, so a
+`packageRules` entry with `allowedVersions` offers only final `X.Y` or `X.Y.Z` tags. The bootc
+manager has the same filter (`vX.Y.Z` only). This is not a hold on a broken release (see "Known
+blocked updates"): it only keeps tags that are not releases out, and the real version still
+arrives by itself. One custom regex manager captures both lines, exactly like
 bootc's; the peeled commit comes from the `^{}` row of:
 
 ```bash

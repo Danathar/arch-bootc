@@ -128,6 +128,16 @@
       "automerge": false
     },
     {
+      "description": "Offer only final SELinuxProject/selinux releases. `semver-coerced` coerces a tag like `3.12-rc3` to `3.12` and treats it as stable, so Renovate offered it, then failed writing `3.12-rc3` back into the Containerfile because the manager's own match string only captures `X.Y` or `X.Y.Z` (an `update failure` on every run). allowedVersions is tested against the raw tag, so release candidates never become an update; the real `3.12` arrives by itself once upstream tags it.",
+      "matchPackageNames": ["SELinuxProject/selinux"],
+      "allowedVersions": "/^\\d+\\.\\d+(\\.\\d+)?$/"
+    },
+    {
+      "description": "Offer only final bootc-dev/bootc releases. Defensive twin of the SELinuxProject/selinux rule above: the manager has the same shape (semver-coerced, a match string that captures only `vX.Y.Z`), so a `v1.18.0-rc1` tag would be coerced to stable and break the branch the same way.",
+      "matchPackageNames": ["bootc-dev/bootc"],
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
+    },
+    {
       "description": "Wait three days before taking a new GitHub Actions release. Every action update automerges (rule above), and sigstore/cosign-installer is not even run by that build -- it first runs on main, in the job that pushes and signs the image. A compromised action usually ships as a fresh release that is found and pulled within days; this is the window in which it can be caught first. Actions only: their releases carry dates, while digest-only container updates often do not and a wait could stall them.",
       "matchManagers": ["github-actions"],
       "minimumReleaseAge": "3 days"
