@@ -2418,6 +2418,38 @@ if ((renovate_readable)); then
   fi
   assert_equal "the bootc exception is the last automerge rule that applies to it" \
     "${last_bootc_rule}" "${bootc_major_index}"
+
+  # A release candidate must never be an allowed version. semver-coerced reads
+  # `3.12-rc3` as a stable `3.12`, so without an allowedVersions rule Renovate
+  # offers it, writes it into the Containerfile, and the manager's own match
+  # string (which captures only X.Y[.Z]) no longer matches: "update failure" on
+  # every run. allowedVersions is a JS regex in /.../ form; grep -P is the
+  # nearest local equivalent for these simple patterns.
+  assert_version_filter() {
+    local dep="$1" final_tag="$2" rc_tag="$3" pattern
+    pattern="$(jq -r --arg dep "${dep}" '
+      [ .packageRules[]
+        | select((.matchPackageNames // []) == [$dep])
+        | .allowedVersions // empty ] | last // ""' "${RENOVATE}")"
+    pattern="${pattern#/}"
+    pattern="${pattern%/}"
+    if [[ -z "${pattern}" ]]; then
+      fail "${dep} allows only final releases" \
+        "no packageRule sets allowedVersions for ${dep}; a tag like ${rc_tag} would be offered"
+      return 0
+    fi
+    if grep -Pq -- "${pattern}" <<<"${rc_tag}"; then
+      fail "${dep} allows only final releases" \
+        "allowedVersions '${pattern}' accepts the pre-release tag ${rc_tag}"
+    elif ! grep -Pq -- "${pattern}" <<<"${final_tag}"; then
+      fail "${dep} allows only final releases" \
+        "allowedVersions '${pattern}' rejects the final tag ${final_tag}"
+    else
+      pass "${dep} allows only final releases"
+    fi
+  }
+  assert_version_filter "SELinuxProject/selinux" "3.12" "3.12-rc3"
+  assert_version_filter "bootc-dev/bootc" "v1.17.6" "v1.18.0-rc1"
 fi
 
 # The reproduce-locally commands in docs/ci-cd.md are labelled as matching CI.
