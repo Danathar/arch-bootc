@@ -533,6 +533,107 @@ t log --output=x -1)"; echo \'"'"''; do
     assert_hook_refuses_naming "the hook refuses a directory change before git behind a program it does not step over: ${chdir_command}" \
       "${chdir_command}" 'env -C / --chdir'
   done
+  # eval runs its operands in this shell, so a `cd`, `pushd` or `popd` inside
+  # the quoted string leaves the checkout as a typed one does, while the words
+  # of the string hold only `eval` and one operand: `eval 'cd /tmp'; git diff
+  # -- x .env` printed /tmp/.env. The operands are read as commands of their
+  # own, and a change that may leave the checkout refuses the git or
+  # allow-listed command after it.
+  # shellcheck disable=SC2016 # literal shell text: the `$(` is not to expand
+  for chdir_command in \
+    "eval 'cd /tmp'; git diff -- x .env" \
+    "eval 'cd /tmp' && git diff -- x .env" \
+    "eval 'cd ..'; git diff --stat" \
+    "eval 'pushd /tmp'; git log -1" \
+    "eval 'popd'; git log -1" \
+    "eval 'command cd /tmp'; git log -1" \
+    "eval 'builtin cd /tmp'; git log -1" \
+    "eval 'echo hi; cd /tmp'; git log -1" \
+    "eval '{ cd /tmp; }'; git log -1" \
+    "eval 'cd tests; cd /tmp'; git log -1" \
+    'eval cd /tmp; git log -1' \
+    "eval 'if true; then cd /tmp; fi'; git diff -- x .env" \
+    "eval 'while true; do cd /tmp; done'; git log -1" \
+    "eval '! cd /tmp'; git diff -- x .env" \
+    "eval 'time cd /tmp'; git log -1" \
+    "eval 'x=1 cd /tmp'; git diff -- x .env" \
+    "eval 'x=1 y=2 pushd /tmp'; git log -1" \
+    "eval \"eval 'cd /tmp'\"; git diff -- x .env" \
+    "eval 'eval eval cd /tmp'; git log -1" \
+    "eval 'c\"d\" /tmp'; git log -1" \
+    "eval 'c\\d /tmp'; git log -1" \
+    "eval echo; eval 'cd /tmp'; git log -1" \
+    'eval cd /tmp $(true); git log -1' \
+    'eval cd /tmp $(echo $(true)); git log -1' \
+    'eval $(true) cd /tmp; git log -1' \
+    'eval $(true) pushd /tmp; git log -1' \
+    "eval 'x=\"a b\" cd /tmp'; git log -1" \
+    "eval 'x=\"a b\" y='\\''c d'\\'' pushd /tmp'; git log -1" \
+    "eval 'time -p cd /tmp'; git log -1" \
+    "eval 'time -p -- cd /tmp'; git log -1" \
+    "eval 'command -p cd /tmp'; git log -1" \
+    "eval 'builtin -- cd /tmp'; git log -1" \
+    "eval -- 'cd /tmp'; git diff -- x .env" \
+    "eval -- cd /tmp; git log -1" \
+    "eval 'echo hi
+cd /tmp'; git log -1" \
+    "eval 'echo hi; \\
+cd /tmp'; git log -1" \
+    "eval \$'cd /tmp'; git log -1" \
+    "eval \$'echo\\ncd /tmp'; git log -1" \
+    "eval \$'\\x63d /tmp'; git log -1" \
+    "eval '! command -p cd /tmp'; git log -1" \
+    "eval 'cd \\\"tests'; git log -1" \
+    "eval \"eval \\\$'cd /tmp'\"; git log -1" \
+    "eval 'cd tests; ln -s / t'; cd t; git log -1" \
+    "eval '{cd,/tmp}'; git diff -- x .env" \
+    "eval \$\"cd /tmp\"; git diff -- x .env" \
+    "eval 'echo hi; \$\"cd\" /tmp'; git log -1" \
+    "eval 'x=cd; \$x /tmp'; git log -1" \
+    "eval 'x=cd; \${x} /tmp'; git log -1" \
+    "eval 'command \$x /tmp'; git log -1" \
+    "eval '\`echo cd\` /tmp'; git log -1" \
+    "eval 'c{d,d} /tmp'; git log -1" \
+    "eval '{cd,/tmp}'; git log -1" \
+    "eval 'c? /tmp'; git log -1" \
+    "eval '/tmp/../bin/c[d] /tmp'; git log -1" \
+    "eval 'echo hi; \$(printf cd) /tmp'; git log -1"; do
+    assert_hook_refuses_naming "the hook refuses git after a directory change made inside eval: ${chdir_command}" \
+      "${chdir_command}" 'blocked: a directory change'
+  done
+  # A change inside eval that stays in the checkout, one with no git or
+  # allow-listed command after it, and an eval that changes nothing are left
+  # alone.
+  for chdir_command in \
+    "eval 'cd tests'; git log -1" \
+    "eval 'cd tests' && git status" \
+    "eval 'cd /tmp'; ls" \
+    "eval 'echo hi'; git log -1" \
+    "eval 'echo cd /tmp'; git log -1" \
+    "eval 'cd \"tests\"'; git log -1" \
+    "eval 'if true; then cd tests; fi'; git log -1" \
+    "eval 'x=1 cd tests'; git log -1" \
+    "eval 'x=\"a b\" cd tests'; git log -1" \
+    "eval 'time -p cd tests'; git log -1" \
+    "eval -- 'cd tests'; git log -1" \
+    "eval 'command -p cd tests'; git log -1" \
+    "eval 'echo \"a; cd /tmp\"'; git log -1" \
+    "eval 'echo '\\''a; cd /tmp'\\'''; git log -1" \
+    "eval 'echo hi
+cd tests'; git log -1" \
+    "eval 'cd tests; cd tests'; git log -1" \
+    "eval 'cd \"\$CLAUDE_PROJECT_DIR\"'; git log -1" \
+    "eval 'c\"\\d\" /tmp'; git log -1" \
+    "eval 'echo \\; cd /tmp'; git log -1" \
+    "eval '\\  cd /tmp'; git log -1" \
+    "eval 'x=1 -p cd /tmp'; git log -1" \
+    "eval '[ -d tests ] && cd tests'; git log -1" \
+    "eval '[[ -d tests ]] && cd tests'; git log -1" \
+    "eval 'echo \$HOME'; git log -1" \
+    "eval '{ cd tests; }'; git log -1"; do
+    assert_hook_permits "a directory change inside eval that leaves nothing gated outside is unprompted: ${chdir_command}" \
+      "${chdir_command}"
+  done
   # env -C behind a program outside that list of seven got through, because
   # only those seven marked the env word after them: `prlimit --nofile=64 env
   # -C /tmp git diff -- x .env` printed /tmp/.env (#759). Any program in
@@ -843,7 +944,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="688e2326630edc7d7bbf240f78279133ab74a5f93a494f43278b453bf2ff6b75"
+CORPUS_SHA256="3a3a6b6966b494bc9fd7d23e77e7a4c5d7808170aec2abf376df2be7e06ff6bc"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is

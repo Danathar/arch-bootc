@@ -1948,6 +1948,189 @@ dirchange_leaves() {
   return 0
 }
 
+# The word as bash hands it to the program, into `unquoted`: quotes removed,
+# and a backslash dropped where it escapes the next character -- anywhere
+# outside quotes, and inside double quotes only before $, a backtick, " or \
+# -- but kept where it is literal, as it is inside single quotes. `words`
+# drops every quote mark and backslash, which flattens the quoting of a
+# string inside the string: `'sh -c "git diff a b"'` is `sh -c "git diff a
+# b"` to the program and `sh -c git diff a b` in `words`.
+unquote_word() {
+  local raw="$1" quote='' escaped=0 i ch
+  unquoted=''
+  for ((i = 0; i < ${#raw}; i++)); do
+    ch="${raw:i:1}"
+    if ((escaped)); then
+      escaped=0
+      if [[ "${quote}" == '"' ]]; then
+        case "${ch}" in
+        '$' | '`' | '"' | $'\\') ;;
+        *) unquoted+=$'\\' ;;
+        esac
+      fi
+      unquoted+="${ch}"
+    elif [[ "${quote}" == "'" ]]; then
+      if [[ "${ch}" == "'" ]]; then quote=''; else unquoted+="${ch}"; fi
+    elif [[ "${ch}" == $'\\' ]]; then
+      escaped=1
+    elif [[ "${ch}" == '"' ]]; then
+      if [[ "${quote}" == '"' ]]; then quote=''; else quote='"'; fi
+    elif [[ "${ch}" == "'" && -z "${quote}" ]]; then
+      quote="'"
+    else
+      unquoted+="${ch}"
+    fi
+  done
+}
+
+# A directory change inside the string `eval` runs. eval joins its operands
+# with spaces and runs the result in this shell, so `eval 'cd /tmp'; git diff
+# -- x .env` leaves the checkout exactly as a typed `cd /tmp` does, while the
+# words of the string hold only `eval` and one quoted operand. The operands are
+# kept as bash hands them to eval (quotes taken off once, by `unquote_word`) and
+# that text is read again the way eval reads it: split into commands at each
+# unquoted separator or newline, each command into words at unquoted blanks, so
+# `eval 'x="a b" cd /tmp'` is one assignment and `cd`, not `x="a` and `b"`.
+# Before the name, a word the typed scan steps over is stepped over here too:
+# `builtin`, `command` and `time` with the options after them (`--` among them:
+# `eval -- 'cd /tmp'`, `command -p cd`, `time -p cd`), a reserved word (`if`,
+# `then`, `!`, ...) and a prefix assignment; a nested `eval` hands the words
+# after it to this reading again. The first `cd`, `pushd` or `popd` that may
+# leave the checkout becomes this command's directory change, so
+# `dirchange_leaves` and the rules that follow treat it as a typed one. A
+# change that stays inside (`eval 'cd tests'`) is left alone.
+# A `$'...'` operand is not read: bash decodes its
+# escapes (`$'echo\ncd /tmp'`, `$'\x63d /tmp'`) before eval sees the text, so
+# it counts as a change that leaves, as a `$` in a typed target does.
+eval_directory_change() {
+  eval_text_leaves "${cmd_eval_text}" && return
+  # The operand arrays are not cleared: only a set `cmd_dir` makes them read,
+  # and `reset_command` empties them when the command ends.
+  cmd_dir=''
+}
+
+# The text an `eval` runs, read as commands: succeeds, with `cmd_dir` and its
+# operands set, at the first one that may leave the checkout. A nested `eval`
+# hands its own operands to this again. `eval_parts` is local, so the nested
+# read keeps its own.
+eval_text_leaves() {
+  local text="$1"$'\n\n' i ch quote='' word='' have=0 escaped=0
+  local -a eval_parts=()
+  # shellcheck disable=SC2016 # the literal `$'` is what marks an ANSI-C quote
+  if [[ "${text}" == *"\$'"* ]]; then
+    cmd_dir='cd'
+    cmd_dir_words=('$')
+    cmd_dir_raws=('$')
+    return 0
+  fi
+  for ((i = 0; i < ${#text}; i++)); do
+    ch="${text:i:1}"
+    if ((escaped)); then
+      escaped=0
+      # A backslash before a newline is a line continuation: both vanish.
+      if [[ "${ch}" == $'\n' ]]; then word="${word%\\}"; else word+="${ch}"; fi
+      continue
+    fi
+    if [[ "${quote}" == "'" ]]; then
+      word+="${ch}"
+      [[ "${ch}" == "'" ]] && quote=''
+      continue
+    fi
+    if [[ "${ch}" == $'\\' ]]; then
+      word+="${ch}"
+      escaped=1
+      have=1
+      continue
+    fi
+    if [[ "${quote}" == '"' ]]; then
+      word+="${ch}"
+      [[ "${ch}" == '"' ]] && quote=''
+      continue
+    fi
+    case "${ch}" in
+    "'" | '"')
+      quote="${ch}"
+      word+="${ch}"
+      have=1
+      ;;
+    ' ' | $'\t')
+      ((have)) && eval_parts+=("${word}")
+      word=''
+      have=0
+      ;;
+    $'\n' | ';' | '&' | '|' | '(' | ')')
+      ((have)) && eval_parts+=("${word}")
+      word=''
+      have=0
+      eval_command_leaves && return 0
+      eval_parts=()
+      ;;
+    *)
+      word+="${ch}"
+      have=1
+      ;;
+    esac
+  done
+  return 1
+}
+
+# One command of an eval string, its words as spelled in `eval_parts`: whether
+# it is a `cd`, `pushd` or `popd` that may leave the checkout, which sets
+# `cmd_dir` and its operands the way the typed scan does.
+eval_command_leaves() {
+  local -a parts=("${eval_parts[@]}")
+  # `wrapper` starts set: the text follows `eval` itself, whose `--` may come
+  # first. A command starting with an option word is no name either way.
+  local value='' operand wrapper=1 rest=''
+  while ((${#parts[@]})); do
+    unquote_word "${parts[0]}"
+    value="${unquoted}"
+    if [[ "${value}" == eval ]]; then
+      # A nested eval joins the words after it and runs the text, as this
+      # one's operands were. A `$'` among them was seen by the outer read.
+      for operand in "${parts[@]:1}"; do
+        unquote_word "${operand}"
+        rest+="${unquoted} "
+      done
+      eval_text_leaves "${rest}"
+      return
+    elif [[ "${value}" =~ ^(builtin|command|time)$ ]] || { ((wrapper)) && [[ "${value}" == -* ]]; }; then
+      wrapper=1 # its options (`-p`, `--`) may follow
+    elif [[ "${value}" =~ ^(!|\{|\}|if|then|else|elif|fi|do|done|while|until|coproc|[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=.*)$ ]]; then
+      wrapper=0
+    else
+      break
+    fi
+    parts=("${parts[@]:1}")
+  done
+  ((${#parts[@]})) || return 1
+  # A name eval builds at run time -- `$x`, `$"cd"`, a backtick, a brace
+  # (`{cd,/tmp}`) or a glob -- may be `cd`, as the typed scan reads it
+  # (`CMD_MSG`), so it counts as a change that leaves, as a `$'` does. The raw
+  # word is tested, quotes and all: a quoted one is over-refused, not missed.
+  # `[` and `[[` are the test commands and are named literally.
+  # shellcheck disable=SC2016 # the literal `$` and backtick are what is tested
+  case "${parts[0]}" in
+  '[' | '[[') ;;
+  *'$'* | *'`'* | *'{'* | *'}'* | *'*'* | *'?'* | *'['*)
+    cmd_dir='cd'
+    cmd_dir_words=('$')
+    cmd_dir_raws=('$')
+    return 0
+    ;;
+  *) ;;
+  esac
+  [[ "${value}" == cd || "${value}" == pushd || "${value}" == popd ]] || return 1
+  cmd_dir="${value}"
+  cmd_dir_words=()
+  cmd_dir_raws=("${parts[@]:1}")
+  for operand in "${cmd_dir_raws[@]}"; do
+    unquote_word "${operand}"
+    cmd_dir_words+=("${unquoted}")
+  done
+  dirchange_leaves
+}
+
 # The command that just ended. Only two facts about it are kept -- whether its
 # leading words matched one of the rows above, and whether a redirection in
 # it opens a path -- because a redirection can be written before the name
@@ -1973,6 +2156,7 @@ check_gated_command() {
   # the emptied environment it carries as well. Any `git` word counts here
   # too, for the reason given above.
   ((cmd_env_chdir && (cmd_gated || cmd_git))) && saw_env_chdir=1
+  [[ "${cmd_name}" == eval ]] && eval_directory_change
   if [[ -n "${cmd_dir}" && -z "${dir_left}" ]] && dirchange_leaves; then
     dir_left="${cmd_dir} ${cmd_dir_words[*]-}"
     dir_left_at=${idx}
@@ -2093,6 +2277,7 @@ reset_command() {
   cmd_dir=''
   cmd_dir_words=()
   cmd_dir_raws=()
+  cmd_eval_text=''
   cmd_sub=''
 }
 
@@ -2137,6 +2322,7 @@ saw_env_chdir=0 # some git or allow-listed command of this string runs behind en
 cmd_runner_env=0 # an `env` word stood in this command, before any `git` word
 cmd_name=''   # the word that names it, once seen
 cmd_export_no_add=0 # this command's export saw -n or bare -p, so it adds nothing
+cmd_eval_text='' # the words after `eval`, space-joined, which eval runs as commands
 cmd_stack=()  # the outer command's state, while a `$(...)` is being read
 dir_left=''   # the first directory change of this string that may leave the checkout
 dir_left_at=-1 # the index of the separator that ended it, so later commands can be told apart
@@ -2184,6 +2370,10 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         dir_left_at=${idx}
       fi
       cmd_stack+=("${cmd_writes} ${cmd_read} ${cmd_subst} ${cmd_heredoc} ${cmd_assign} ${cmd_bash} ${cmd_named} ${cmd_gated} ${cmd_git} ${cmd_git_name} ${cmd_xargs} ${cmd_export_no_add} ${cmd_name} ${cmd_prefix}")
+      # The words eval has been given so far hold spaces, so they are kept
+      # beside the stack rather than in it: `eval 'cd /tmp' "$(true)"` still
+      # runs the `cd` once the substitution ends.
+      cmd_eval_stack+=("${cmd_eval_text}")
       reset_command
       continue
     fi
@@ -2194,6 +2384,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       cmd_dir=''
       cmd_dir_words=()
       cmd_dir_raws=()
+      cmd_eval_text="${cmd_eval_stack[-1]}"
+      unset 'cmd_eval_stack[-1]'
       # The command that resumes here contains a substitution, whether or
       # not its name has been seen yet (`$(touch cosign.pub) df -T`).
       ((cmd_subst)) || cmd_subst=1
@@ -2308,6 +2500,14 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     cmd_name="${words[idx]}"
   else
     [[ -z "${cmd_sub}" ]] && cmd_sub="${words[idx]}"
+    if [[ "${cmd_name}" == eval && "${raw_words[idx]}" != '$' ]]; then
+      # What eval is handed: the operand with its quotes taken off once. A
+      # lone `$` is the scan's mark for the `$(` that follows, not text.
+      unquote_word "${raw_words[idx]}"
+      cmd_eval_text+="${unquoted} "
+      # shellcheck disable=SC2016 # the literal `$'` is what marks an ANSI-C quote
+      [[ "${raw_words[idx]}" == *"\$'"* ]] && cmd_eval_text+="\$' "
+    fi
     case "${cmd_name}" in
     declare | typeset | local | readonly)
       [[ "${words[idx]}" == -*x* ]] && saw_export=1
@@ -3024,41 +3224,6 @@ glob_is_nameless() {
     text="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
   done
   [[ -z "${text//[*?[\]@+()|]/}" ]]
-}
-
-# The word as bash hands it to the program, into `unquoted`: quotes removed,
-# and a backslash dropped where it escapes the next character -- anywhere
-# outside quotes, and inside double quotes only before $, a backtick, " or \
-# -- but kept where it is literal, as it is inside single quotes. `words`
-# drops every quote mark and backslash, which flattens the quoting of a
-# string inside the string: `'sh -c "git diff a b"'` is `sh -c "git diff a
-# b"` to the program and `sh -c git diff a b` in `words`.
-unquote_word() {
-  local raw="$1" quote='' escaped=0 i ch
-  unquoted=''
-  for ((i = 0; i < ${#raw}; i++)); do
-    ch="${raw:i:1}"
-    if ((escaped)); then
-      escaped=0
-      if [[ "${quote}" == '"' ]]; then
-        case "${ch}" in
-        '$' | '`' | '"' | $'\\') ;;
-        *) unquoted+=$'\\' ;;
-        esac
-      fi
-      unquoted+="${ch}"
-    elif [[ "${quote}" == "'" ]]; then
-      if [[ "${ch}" == "'" ]]; then quote=''; else unquoted+="${ch}"; fi
-    elif [[ "${ch}" == $'\\' ]]; then
-      escaped=1
-    elif [[ "${ch}" == '"' ]]; then
-      if [[ "${quote}" == '"' ]]; then quote=''; else quote='"'; fi
-    elif [[ "${ch}" == "'" && -z "${quote}" ]]; then
-      quote="'"
-    else
-      unquoted+="${ch}"
-    fi
-  done
 }
 
 # Whether a word, as typed, is one the shell turns into a gated name only by
