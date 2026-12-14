@@ -2058,7 +2058,7 @@ eval_text_leaves() {
       word=''
       have=0
       ;;
-    $'\n' | ';' | '&' | '|' | '(' | ')' | '{' | '}')
+    $'\n' | ';' | '&' | '|' | '(' | ')')
       ((have)) && eval_parts+=("${word}")
       word=''
       have=0
@@ -2096,7 +2096,7 @@ eval_command_leaves() {
       return
     elif [[ "${value}" =~ ^(builtin|command|time)$ ]] || { ((wrapper)) && [[ "${value}" == -* ]]; }; then
       wrapper=1 # its options (`-p`, `--`) may follow
-    elif [[ "${value}" =~ ^(!|if|then|else|elif|fi|do|done|while|until|coproc|[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=.*)$ ]]; then
+    elif [[ "${value}" =~ ^(!|\{|\}|if|then|else|elif|fi|do|done|while|until|coproc|[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=.*)$ ]]; then
       wrapper=0
     else
       break
@@ -2104,6 +2104,22 @@ eval_command_leaves() {
     parts=("${parts[@]:1}")
   done
   ((${#parts[@]})) || return 1
+  # A name eval builds at run time -- `$x`, `$"cd"`, a backtick, a brace
+  # (`{cd,/tmp}`) or a glob -- may be `cd`, as the typed scan reads it
+  # (`CMD_MSG`), so it counts as a change that leaves, as a `$'` does. The raw
+  # word is tested, quotes and all: a quoted one is over-refused, not missed.
+  # `[` and `[[` are the test commands and are named literally.
+  # shellcheck disable=SC2016 # the literal `$` and backtick are what is tested
+  case "${parts[0]}" in
+  '[' | '[[') ;;
+  *'$'* | *'`'* | *'{'* | *'}'* | *'*'* | *'?'* | *'['*)
+    cmd_dir='cd'
+    cmd_dir_words=('$')
+    cmd_dir_raws=('$')
+    return 0
+    ;;
+  *) ;;
+  esac
   [[ "${value}" == cd || "${value}" == pushd || "${value}" == popd ]] || return 1
   cmd_dir="${value}"
   cmd_dir_words=()

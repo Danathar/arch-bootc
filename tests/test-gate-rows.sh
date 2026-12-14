@@ -585,7 +585,19 @@ cd /tmp'; git log -1" \
     "eval '! command -p cd /tmp'; git log -1" \
     "eval 'cd \\\"tests'; git log -1" \
     "eval \"eval \\\$'cd /tmp'\"; git log -1" \
-    "eval 'cd tests; ln -s / t'; cd t; git log -1"; do
+    "eval 'cd tests; ln -s / t'; cd t; git log -1" \
+    "eval '{cd,/tmp}'; git diff -- x .env" \
+    "eval \$\"cd /tmp\"; git diff -- x .env" \
+    "eval 'echo hi; \$\"cd\" /tmp'; git log -1" \
+    "eval 'x=cd; \$x /tmp'; git log -1" \
+    "eval 'x=cd; \${x} /tmp'; git log -1" \
+    "eval 'command \$x /tmp'; git log -1" \
+    "eval '\`echo cd\` /tmp'; git log -1" \
+    "eval 'c{d,d} /tmp'; git log -1" \
+    "eval '{cd,/tmp}'; git log -1" \
+    "eval 'c? /tmp'; git log -1" \
+    "eval '/tmp/../bin/c[d] /tmp'; git log -1" \
+    "eval 'echo hi; \$(printf cd) /tmp'; git log -1"; do
     assert_hook_refuses_naming "the hook refuses git after a directory change made inside eval: ${chdir_command}" \
       "${chdir_command}" 'blocked: a directory change'
   done
@@ -614,7 +626,11 @@ cd tests'; git log -1" \
     "eval 'c\"\\d\" /tmp'; git log -1" \
     "eval 'echo \\; cd /tmp'; git log -1" \
     "eval '\\  cd /tmp'; git log -1" \
-    "eval 'x=1 -p cd /tmp'; git log -1"; do
+    "eval 'x=1 -p cd /tmp'; git log -1" \
+    "eval '[ -d tests ] && cd tests'; git log -1" \
+    "eval '[[ -d tests ]] && cd tests'; git log -1" \
+    "eval 'echo \$HOME'; git log -1" \
+    "eval '{ cd tests; }'; git log -1"; do
     assert_hook_permits "a directory change inside eval that leaves nothing gated outside is unprompted: ${chdir_command}" \
       "${chdir_command}"
   done
