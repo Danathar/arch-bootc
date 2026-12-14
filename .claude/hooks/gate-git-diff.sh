@@ -2015,7 +2015,7 @@ eval_directory_change() {
 # hands its own operands to this again. `eval_parts` is local, so the nested
 # read keeps its own.
 eval_text_leaves() {
-  local text="$1"$'\n\n' i ch quote='' word='' have=0 escaped=0
+  local text="$1"$'\n\n' i ch quote='' word='' have=0 escaped=0 redir=0 was=0
   local -a eval_parts=()
   # shellcheck disable=SC2016 # the literal `$'` is what marks an ANSI-C quote
   if [[ "${text}" == *"\$'"* ]]; then
@@ -2026,6 +2026,10 @@ eval_text_leaves() {
   fi
   for ((i = 0; i < ${#text}; i++)); do
     ch="${text:i:1}"
+    # `was`: the character before this one was an unquoted, unescaped `<` or
+    # `>`. Only the `*` branch below sets `redir` again.
+    was=${redir}
+    redir=0
     if ((escaped)); then
       escaped=0
       # A backslash before a newline is a line continuation: both vanish.
@@ -2059,7 +2063,22 @@ eval_text_leaves() {
       word=''
       have=0
       ;;
-    $'\n' | ';' | '&' | '|' | '(' | ')')
+    '&' | '|')
+      if ((was)); then
+        # `&` or `|` right after `<` or `>` is part of the redirection
+        # operator (`2>&1`, `>&`, `>|`, `<&`), not a separator: it stays in
+        # the word so the command after it is still read.
+        word+="${ch}"
+        have=1
+      else
+        ((have)) && eval_parts+=("${word}")
+        word=''
+        have=0
+        eval_command_leaves && return 0
+        eval_parts=()
+      fi
+      ;;
+    $'\n' | ';' | '(' | ')')
       ((have)) && eval_parts+=("${word}")
       word=''
       have=0
@@ -2069,6 +2088,7 @@ eval_text_leaves() {
     *)
       word+="${ch}"
       have=1
+      [[ "${ch}" == [\<\>] ]] && redir=1
       ;;
     esac
   done

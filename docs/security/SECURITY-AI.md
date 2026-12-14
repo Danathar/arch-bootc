@@ -497,7 +497,8 @@ must be described as such.
   or newline and into words at unquoted blanks, and a reserved word, prefix
   assignment (`eval 'x="a b" cd /tmp'`), `builtin`, `command` or `time` with
   its options (`eval 'time -p cd /tmp'`), a redirection with its target
-  (`eval '>/dev/null cd /tmp'`), a `--` after `eval` itself, or a
+  (`eval '>/dev/null cd /tmp'`, `eval '2>&1 cd /tmp'`; an `&` or `|` right
+  after `<` or `>` belongs to the operator, not to a separator), a `--` after `eval` itself, or a
   nested `eval` before the name is stepped over as it is in a typed command
   (`eval 'if true; then cd /tmp; fi'`). A change that may leave the checkout
   refuses the git or allow-listed command after it. A `$'...'` operand is not
