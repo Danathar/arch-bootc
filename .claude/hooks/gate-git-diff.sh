@@ -1994,7 +1994,8 @@ unquote_word() {
 # Before the name, a word the typed scan steps over is stepped over here too:
 # `builtin`, `command` and `time` with the options after them (`--` among them:
 # `eval -- 'cd /tmp'`, `command -p cd`, `time -p cd`), a reserved word (`if`,
-# `then`, `!`, ...) and a prefix assignment; a nested `eval` hands the words
+# `then`, `!`, ...), a prefix assignment and a redirection with its target
+# (`eval '>/dev/null cd /tmp'`); a nested `eval` hands the words
 # after it to this reading again. The first `cd`, `pushd` or `popd` that may
 # leave the checkout becomes this command's directory change, so
 # `dirchange_leaves` and the rules that follow treat it as a typed one. A
@@ -2014,7 +2015,7 @@ eval_directory_change() {
 # hands its own operands to this again. `eval_parts` is local, so the nested
 # read keeps its own.
 eval_text_leaves() {
-  local text="$1"$'\n\n' i ch quote='' word='' have=0 escaped=0
+  local text="$1"$'\n\n' i ch quote='' word='' have=0 escaped=0 redir=0 was=0
   local -a eval_parts=()
   # shellcheck disable=SC2016 # the literal `$'` is what marks an ANSI-C quote
   if [[ "${text}" == *"\$'"* ]]; then
@@ -2025,6 +2026,10 @@ eval_text_leaves() {
   fi
   for ((i = 0; i < ${#text}; i++)); do
     ch="${text:i:1}"
+    # `was`: the character before this one was an unquoted, unescaped `<` or
+    # `>`. Only the `*` branch below sets `redir` again.
+    was=${redir}
+    redir=0
     if ((escaped)); then
       escaped=0
       # A backslash before a newline is a line continuation: both vanish.
@@ -2058,7 +2063,22 @@ eval_text_leaves() {
       word=''
       have=0
       ;;
-    $'\n' | ';' | '&' | '|' | '(' | ')')
+    '&' | '|')
+      if ((was)); then
+        # `&` or `|` right after `<` or `>` is part of the redirection
+        # operator (`2>&1`, `>&`, `>|`, `<&`), not a separator: it stays in
+        # the word so the command after it is still read.
+        word+="${ch}" # kept in the redirection word
+        have=1 # already 1: the `<` or `>` before it set it
+      else
+        ((have)) && eval_parts+=("${word}")
+        word=''
+        have=0
+        eval_command_leaves && return 0
+        eval_parts=()
+      fi
+      ;;
+    $'\n' | ';' | '(' | ')')
       ((have)) && eval_parts+=("${word}")
       word=''
       have=0
@@ -2068,6 +2088,7 @@ eval_text_leaves() {
     *)
       word+="${ch}"
       have=1
+      [[ "${ch}" == [\<\>] ]] && redir=1
       ;;
     esac
   done
@@ -2082,6 +2103,9 @@ eval_command_leaves() {
   # `wrapper` starts set: the text follows `eval` itself, whose `--` may come
   # first. A command starting with an option word is no name either way.
   local value='' operand wrapper=1 rest=''
+  # A redirection word: optional fd digits, then `<` or `>`. One that is
+  # only the operator (`>`, `2>`, `>>`, `>|`) takes the next word as target.
+  local redirect_re='^[0-9]*[<>]' redirect_only_re='^[0-9]*[<>&|]+$'
   while ((${#parts[@]})); do
     unquote_word "${parts[0]}"
     value="${unquoted}"
@@ -2094,6 +2118,12 @@ eval_command_leaves() {
       done
       eval_text_leaves "${rest}"
       return
+    elif [[ "${parts[0]}" =~ ${redirect_re} ]]; then
+      # A redirection may come before the name (`eval '>/dev/null cd
+      # /tmp'` runs the cd), so it is stepped over, and so is its target
+      # when it is a word of its own (`> /dev/null cd /tmp`). The raw word
+      # is tested: a quoted `'>x'` is a name, not a redirection.
+      [[ "${parts[0]}" =~ ${redirect_only_re} ]] && parts=("${parts[@]:1}")
     elif [[ "${value}" =~ ^(builtin|command|time)$ ]] || { ((wrapper)) && [[ "${value}" == -* ]]; }; then
       wrapper=1 # its options (`-p`, `--`) may follow
     elif [[ "${value}" =~ ^(!|\{|\}|if|then|else|elif|fi|do|done|while|until|coproc|[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=.*)$ ]]; then
@@ -2391,6 +2421,11 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       ((cmd_subst)) || cmd_subst=1
       continue
     fi
+    # An unquoted backtick among eval's operands (`eval \`printf 'cd /tmp'\``)
+    # ends eval's words here, but its output is part of the text eval runs,
+    # so the eval counts as a change that leaves, as a `$(` operand does.
+    # shellcheck disable=SC2016 # the literal `$'` and backtick are what is meant
+    [[ "${cmd_name}" == eval && "${words[idx]}" == '`' ]] && cmd_eval_text+="\$' "
     check_gated_command
     reset_command
     continue
@@ -2500,13 +2535,17 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     cmd_name="${words[idx]}"
   else
     [[ -z "${cmd_sub}" ]] && cmd_sub="${words[idx]}"
-    if [[ "${cmd_name}" == eval && "${raw_words[idx]}" != '$' ]]; then
-      # What eval is handed: the operand with its quotes taken off once. A
-      # lone `$` is the scan's mark for the `$(` that follows, not text.
+    if [[ "${cmd_name}" == eval ]]; then
+      # What eval is handed: the operand with its quotes taken off once.
       unquote_word "${raw_words[idx]}"
       cmd_eval_text+="${unquoted} "
+      # A word ending in `$` is the scan's mark for the `$(` that follows it
+      # (`eval $(printf 'cd /tmp')`, `eval echo x$(date)`). Its output is
+      # split and joined into the text eval runs, in any position, so it
+      # may hold a `cd` this reading never sees: it counts as a change that
+      # leaves, as a `$'` operand does.
       # shellcheck disable=SC2016 # the literal `$'` is what marks an ANSI-C quote
-      [[ "${raw_words[idx]}" == *"\$'"* ]] && cmd_eval_text+="\$' "
+      [[ "${raw_words[idx]}" == *"\$'"* || "${raw_words[idx]}" == *'$' ]] && cmd_eval_text+="\$' "
     fi
     case "${cmd_name}" in
     declare | typeset | local | readonly)

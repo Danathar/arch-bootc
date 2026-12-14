@@ -53,3 +53,14 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # eval_command_leaves ends here either way when every word was stepped over:
 # `value` is then the last stepped-over word, which is never cd, pushd or popd.
 .claude/hooks/gate-git-diff.sh	delete	((${#parts[@]})) || return 1
+# Only the `*` branch sets `have=1` before a `<` or `>` sets `redir`, and `was`
+# is set only on the character right after it, so `have` is already 1 here.
+.claude/hooks/gate-git-diff.sh	delete	have=1 # already 1: the `<` or `>` before it set it
+# Dropping the `&` or `|` after `<` or `>` changes no separator decision (the
+# next character sees `was` 0 either way) and no redirection test (`>&` and
+# `>` are both operator-only, `>&x` and `>x` neither). The text differs only
+# when a nested eval rejoins an unquoted `>&` with a quoted `|` after it
+# (`eval "eval echo >&'|'cd /tmp"`), and there bash takes that word as a
+# redirection of the nested eval to a file, so no directory change happens
+# and a row could only pin an over-refusal.
+.claude/hooks/gate-git-diff.sh	delete	word+="${ch}" # kept in the redirection word
