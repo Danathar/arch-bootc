@@ -2654,6 +2654,13 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     # --check-sourced too. Every word starting `--ch` is refused: the prefixes
     # are the option, and anything else there is an option shellcheck rejects.
     --ch*) refuse "${SHELLCHECK_SOURCED_MSG}" ;;
+    # `--rcfile` in its attached spelling, the one `shellcheck --help` prints
+    # (`--rcfile=RCFILE`), carries its path inside the word, so the catch-all
+    # below would step over it while the space spelling is checked. Its path
+    # falls through to the same operand test below. getOpt also accepts any
+    # unambiguous prefix, and `--r` already is one (no other long option
+    # starts `--r`), so `--rc=FILE` and `--r=FILE` are the same option.
+    --r*=*) word="${word#*=}" ;;
     --*) continue ;;
     # Stdin, not a file on disk.
     -) continue ;;

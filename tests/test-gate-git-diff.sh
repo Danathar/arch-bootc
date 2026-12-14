@@ -2444,6 +2444,23 @@ if ((settings_readable)); then
   assert_hook_refuses_naming "the hook refuses an rc file outside the tree" \
     'shellcheck --rcfile /home/someone/.shellcheckrc tests/run-tests.sh' \
     'shellcheck prints the source line'
+  # The attached spelling `shellcheck --help` prints, and the prefixes getOpt
+  # accepts for it, carry the path inside the word and get the same test.
+  for rcfile_command in \
+    'shellcheck --rcfile=/home/someone/.shellcheckrc tests/run-tests.sh' \
+    'shellcheck --rcfile=/etc/shadow tests/run-tests.sh' \
+    'shellcheck --rcfile=.env tests/run-tests.sh' \
+    'shellcheck --rcfile=./cosign.key tests/run-tests.sh' \
+    'shellcheck --rcfile=../outside/.shellcheckrc tests/run-tests.sh' \
+    'shellcheck --rc=/etc/shadow tests/run-tests.sh' \
+    'shellcheck --r=.env tests/run-tests.sh' \
+    'timeout 5 shellcheck --rcfile=.env tests/run-tests.sh'; do
+    assert_hook_refuses_naming "the hook refuses an attached rc file path that fails the operand test: ${rcfile_command}" \
+      "${rcfile_command}" \
+      'shellcheck prints the source line'
+  done
+  assert_hook_permits "an attached rc file inside the tree is still unprompted" \
+    'shellcheck --rcfile=.shellcheckrc tests/run-tests.sh'
 
   # None of that may cost the repository its own lint runs.
   assert_hook_permits "linting a tracked script is still unprompted" \
@@ -3416,6 +3433,9 @@ GIT_EXTERNAL_DIFF=/tmp/evil git diff HEAD'
   corpus_row options refused 'shellcheck prints the source line' \
     '--rcfile is deliberately not stepped over, so its path is checked like any other operand' \
     'shellcheck --rcfile /etc/shadow tests/run-tests.sh'
+  corpus_row options refused 'shellcheck prints the source line' \
+    'the attached --rcfile=FILE spelling carries the same path inside one word' \
+    'shellcheck --rcfile=/etc/shadow tests/run-tests.sh'
   corpus_row options refused 'git difftool' \
     'the subcommand spelling of the external diff program, which Bash(git diff*) matches on its prefix and which needs neither an assignment nor a config option' \
     'git difftool --no-prompt --extcmd=/tmp/evil HEAD~1 HEAD'
