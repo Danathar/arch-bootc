@@ -2448,8 +2448,26 @@ if ((renovate_readable)); then
       pass "${dep} allows only final releases"
     fi
   }
-  assert_version_filter "SELinuxProject/selinux" "3.12" "3.12-rc3"
-  assert_version_filter "bootc-dev/bootc" "v1.17.6" "v1.18.0-rc1"
+  # Every semver-coerced manager needs the filter, not a list of names: a new
+  # manager (or a renamed dependency) without an allowedVersions rule fails here
+  # instead of being offered a pre-release. The sample tags follow the tag style
+  # the manager's own match string captures (a leading `v` or none).
+  semver_coerced_deps=0
+  while IFS=$'\t' read -r filter_dep filter_prefix; do
+    [[ -z "${filter_dep}" ]] && continue
+    semver_coerced_deps=$((semver_coerced_deps + 1))
+    assert_version_filter "${filter_dep}" "${filter_prefix}1.2.3" "${filter_prefix}1.3.0-rc1"
+  done < <(jq -r '
+    [ .customManagers[]
+      | select(.versioningTemplate == "semver-coerced")
+      | { dep: .depNameTemplate,
+          prefix: (if ([.matchStrings[] | contains("<currentValue>v")] | any)
+                   then "v" else "" end) } ]
+    | unique[] | [.dep, .prefix] | @tsv' "${RENOVATE}")
+  if ((semver_coerced_deps == 0)); then
+    fail "every semver-coerced manager allows only final releases" \
+      "no semver-coerced custom manager found, so no allowedVersions rule was checked"
+  fi
 fi
 
 # The reproduce-locally commands in docs/ci-cd.md are labelled as matching CI.

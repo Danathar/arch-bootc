@@ -138,6 +138,26 @@
       "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
     },
     {
+      "description": "Offer only final zizmor releases. Same weakness as the SELinuxProject/selinux rule above: `semver-coerced` coerces a pre-release such as `1.25.0rc1` to a stable `1.25.0`, so Renovate could offer it and the workflow pin would move to a test build. allowedVersions is tested against the raw PyPI version.",
+      "matchPackageNames": ["zizmor"],
+      "allowedVersions": "/^\\d+\\.\\d+\\.\\d+$/"
+    },
+    {
+      "description": "Offer only final sigstore/cosign releases. A tag like `v3.1.0-rc.1` is coerced to a stable `v3.1.0`, so the signing CLI pin could move to a test release.",
+      "matchPackageNames": ["sigstore/cosign"],
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
+    },
+    {
+      "description": "Offer only final quay.io/coreos/chunkah releases. A tag like `v0.4.0-rc1` is coerced to a stable `v0.4.0`, so the rechunker image pin could move to a test release.",
+      "matchPackageNames": ["quay.io/coreos/chunkah"],
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
+    },
+    {
+      "description": "Offer only final koalaman/shellcheck releases. A tag like `v0.12.0-rc1` is coerced to a stable `v0.12.0`, so the lint image pin could move to a test release.",
+      "matchPackageNames": ["koalaman/shellcheck"],
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
+    },
+    {
       "description": "Wait three days before taking a new GitHub Actions release. Every action update automerges (rule above), and sigstore/cosign-installer is not even run by that build -- it first runs on main, in the job that pushes and signs the image. A compromised action usually ships as a fresh release that is found and pulled within days; this is the window in which it can be caught first. Actions only: their releases carry dates, while digest-only container updates often do not and a wait could stall them.",
       "matchManagers": ["github-actions"],
       "minimumReleaseAge": "3 days"
