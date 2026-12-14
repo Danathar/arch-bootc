@@ -1948,6 +1948,41 @@ dirchange_leaves() {
   return 0
 }
 
+# A directory change inside the string `eval` runs. eval joins its operands
+# with spaces and runs the result in this shell, so `eval 'cd /tmp'; git diff
+# -- x .env` leaves the checkout exactly as a typed `cd /tmp` does, while the
+# words of the string hold only `eval` and one quoted operand. The operands are
+# read as commands of their own, quote marks and backslashes removed and each
+# separator ending one, as the settings-environment pass reads them. The first
+# `cd`, `pushd` or `popd` (also behind `builtin` or `command`) that may leave
+# the checkout becomes this command's directory change, so `dirchange_leaves`
+# and the rules that follow treat it as a typed one. A change that stays
+# inside (`eval 'cd tests'`) is left alone.
+eval_directory_change() {
+  # The separators sit in a variable: spelled inside the expansion, the `}`
+  # in the bracket ends it early and leaves `]/$'\n'}` on the end of the text.
+  local text="${cmd_eval_text}" line separators='[;&|(){}]'
+  local -a parts
+  text="${text//[\'\"\\]/}"
+  text="${text//${separators}/$'\n'}"
+  while IFS= read -r line; do
+    read -ra parts <<<"${line}"
+    while ((${#parts[@]})) && [[ "${parts[0]}" == builtin || "${parts[0]}" == command ]]; do
+      parts=("${parts[@]:1}")
+    done
+    ((${#parts[@]})) || continue
+    [[ "${parts[0]}" == cd || "${parts[0]}" == pushd || "${parts[0]}" == popd ]] || continue
+    cmd_dir="${parts[0]}"
+    cmd_dir_words=("${parts[@]:1}")
+    cmd_dir_raws=("${parts[@]:1}")
+    dirchange_leaves && return 0
+  done <<<"${text}"
+  cmd_dir=''
+  cmd_dir_words=()
+  cmd_dir_raws=()
+  return 0
+}
+
 # The command that just ended. Only two facts about it are kept -- whether its
 # leading words matched one of the rows above, and whether a redirection in
 # it opens a path -- because a redirection can be written before the name
@@ -1973,6 +2008,7 @@ check_gated_command() {
   # the emptied environment it carries as well. Any `git` word counts here
   # too, for the reason given above.
   ((cmd_env_chdir && (cmd_gated || cmd_git))) && saw_env_chdir=1
+  [[ -z "${cmd_dir}" && "${cmd_name}" == eval ]] && eval_directory_change
   if [[ -n "${cmd_dir}" && -z "${dir_left}" ]] && dirchange_leaves; then
     dir_left="${cmd_dir} ${cmd_dir_words[*]-}"
     dir_left_at=${idx}
@@ -2093,6 +2129,7 @@ reset_command() {
   cmd_dir=''
   cmd_dir_words=()
   cmd_dir_raws=()
+  cmd_eval_text=''
   cmd_sub=''
 }
 
@@ -2137,6 +2174,7 @@ saw_env_chdir=0 # some git or allow-listed command of this string runs behind en
 cmd_runner_env=0 # an `env` word stood in this command, before any `git` word
 cmd_name=''   # the word that names it, once seen
 cmd_export_no_add=0 # this command's export saw -n or bare -p, so it adds nothing
+cmd_eval_text='' # the words after `eval`, space-joined, which eval runs as commands
 cmd_stack=()  # the outer command's state, while a `$(...)` is being read
 dir_left=''   # the first directory change of this string that may leave the checkout
 dir_left_at=-1 # the index of the separator that ended it, so later commands can be told apart
@@ -2194,6 +2232,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       cmd_dir=''
       cmd_dir_words=()
       cmd_dir_raws=()
+      cmd_eval_text=''
       # The command that resumes here contains a substitution, whether or
       # not its name has been seen yet (`$(touch cosign.pub) df -T`).
       ((cmd_subst)) || cmd_subst=1
@@ -2308,6 +2347,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     cmd_name="${words[idx]}"
   else
     [[ -z "${cmd_sub}" ]] && cmd_sub="${words[idx]}"
+    [[ "${cmd_name}" == eval ]] && cmd_eval_text+="${words[idx]} "
     case "${cmd_name}" in
     declare | typeset | local | readonly)
       [[ "${words[idx]}" == -*x* ]] && saw_export=1

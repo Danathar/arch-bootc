@@ -491,7 +491,10 @@ must be described as such.
   `cd` left it: `cd /tmp && sh -c 'git diff -- x .env'`, `pushd /tmp; bash -c
   '...'`, `cd /tmp && eval 'git diff -- x .env'`. The cost is that a command
   after such a `cd` that names git only as data (`cd /tmp && ls 'git log'`) is
-  refused too. A relative target is also read as leaving once any earlier
+  refused too. A `cd`, `pushd` or `popd` inside the string an `eval` runs counts as well,
+  since eval runs it in the same shell (`eval 'cd /tmp'; git diff -- x .env`):
+  the string is read as commands of its own, and a change that may leave the
+  checkout refuses the git or allow-listed command after it. A relative target is also read as leaving once any earlier
   command of the string may have made or replaced a directory (`ln -s / t &&
   cd t && git diff -- x .env`), since the real path is read before the string
   runs; only a `git status`, `diff`, `log` or `show` is exempt. `unshare
