@@ -539,6 +539,7 @@ t log --output=x -1)"; echo \'"'"''; do
   # -- x .env` printed /tmp/.env. The operands are read as commands of their
   # own, and a change that may leave the checkout refuses the git or
   # allow-listed command after it.
+  # shellcheck disable=SC2016 # literal shell text: the `$(` is not to expand
   for chdir_command in \
     "eval 'cd /tmp'; git diff -- x .env" \
     "eval 'cd /tmp' && git diff -- x .env" \
@@ -564,6 +565,26 @@ t log --output=x -1)"; echo \'"'"''; do
     "eval echo; eval 'cd /tmp'; git log -1" \
     'eval cd /tmp $(true); git log -1' \
     'eval cd /tmp $(echo $(true)); git log -1' \
+    'eval $(true) cd /tmp; git log -1' \
+    'eval $(true) pushd /tmp; git log -1' \
+    "eval 'x=\"a b\" cd /tmp'; git log -1" \
+    "eval 'x=\"a b\" y='\\''c d'\\'' pushd /tmp'; git log -1" \
+    "eval 'time -p cd /tmp'; git log -1" \
+    "eval 'time -p -- cd /tmp'; git log -1" \
+    "eval 'command -p cd /tmp'; git log -1" \
+    "eval 'builtin -- cd /tmp'; git log -1" \
+    "eval -- 'cd /tmp'; git diff -- x .env" \
+    "eval -- cd /tmp; git log -1" \
+    "eval 'echo hi
+cd /tmp'; git log -1" \
+    "eval 'echo hi; \\
+cd /tmp'; git log -1" \
+    "eval \$'cd /tmp'; git log -1" \
+    "eval \$'echo\\ncd /tmp'; git log -1" \
+    "eval \$'\\x63d /tmp'; git log -1" \
+    "eval '! command -p cd /tmp'; git log -1" \
+    "eval 'cd \\\"tests'; git log -1" \
+    "eval \"eval \\\$'cd /tmp'\"; git log -1" \
     "eval 'cd tests; ln -s / t'; cd t; git log -1"; do
     assert_hook_refuses_naming "the hook refuses git after a directory change made inside eval: ${chdir_command}" \
       "${chdir_command}" 'blocked: a directory change'
@@ -579,7 +600,21 @@ t log --output=x -1)"; echo \'"'"''; do
     "eval 'echo cd /tmp'; git log -1" \
     "eval 'cd \"tests\"'; git log -1" \
     "eval 'if true; then cd tests; fi'; git log -1" \
-    "eval 'x=1 cd tests'; git log -1"; do
+    "eval 'x=1 cd tests'; git log -1" \
+    "eval 'x=\"a b\" cd tests'; git log -1" \
+    "eval 'time -p cd tests'; git log -1" \
+    "eval -- 'cd tests'; git log -1" \
+    "eval 'command -p cd tests'; git log -1" \
+    "eval 'echo \"a; cd /tmp\"'; git log -1" \
+    "eval 'echo '\\''a; cd /tmp'\\'''; git log -1" \
+    "eval 'echo hi
+cd tests'; git log -1" \
+    "eval 'cd tests; cd tests'; git log -1" \
+    "eval 'cd \"\$CLAUDE_PROJECT_DIR\"'; git log -1" \
+    "eval 'c\"\\d\" /tmp'; git log -1" \
+    "eval 'echo \\; cd /tmp'; git log -1" \
+    "eval '\\  cd /tmp'; git log -1" \
+    "eval 'x=1 -p cd /tmp'; git log -1"; do
     assert_hook_permits "a directory change inside eval that leaves nothing gated outside is unprompted: ${chdir_command}" \
       "${chdir_command}"
   done
