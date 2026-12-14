@@ -43,3 +43,6 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # The scratch names of read_word_value are read only inside it, and the caller
 # keeps its own loop variable (idx), so leaving them global changes nothing.
 .claude/hooks/gate-git-diff.sh	delete	local i char quoted
+# reset_command runs right after these declarations and sets cmd_eval_text=''
+# itself, so the first command starts from the empty string either way.
+.claude/hooks/gate-git-diff.sh	delete	cmd_eval_text='' # the words after `eval`, space-joined, which eval runs as commands

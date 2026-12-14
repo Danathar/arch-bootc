@@ -1952,22 +1952,24 @@ dirchange_leaves() {
 # with spaces and runs the result in this shell, so `eval 'cd /tmp'; git diff
 # -- x .env` leaves the checkout exactly as a typed `cd /tmp` does, while the
 # words of the string hold only `eval` and one quoted operand. The operands are
-# read as commands of their own, quote marks and backslashes removed and each
-# separator ending one, as the settings-environment pass reads them. The first
-# `cd`, `pushd` or `popd` (also behind `builtin` or `command`) that may leave
-# the checkout becomes this command's directory change, so `dirchange_leaves`
-# and the rules that follow treat it as a typed one. A change that stays
-# inside (`eval 'cd tests'`) is left alone.
+# read as commands of their own, each separator ending one, as the
+# settings-environment pass reads them; the scan has already taken the quote
+# marks and backslashes off the words it hands over. Before the
+# name, a word the typed scan steps over is stepped over here too: `builtin`,
+# `command`, a nested `eval`, `time`, a reserved word (`if`, `then`, `!`, ...)
+# and a prefix assignment (`eval 'x=1 cd /tmp'`). The first `cd`, `pushd` or
+# `popd` that may leave the checkout becomes this command's directory change,
+# so `dirchange_leaves` and the rules that follow treat it as a typed one. A
+# change that stays inside (`eval 'cd tests'`) is left alone.
 eval_directory_change() {
   # The separators sit in a variable: spelled inside the expansion, the `}`
   # in the bracket ends it early and leaves `]/$'\n'}` on the end of the text.
-  local text="${cmd_eval_text}" line separators='[;&|(){}]'
-  local -a parts
-  text="${text//[\'\"\\]/}"
+  # `parts` is declared here without -a: `read -ra` makes it an array.
+  local text="${cmd_eval_text}" line separators='[;&|(){}]' parts
   text="${text//${separators}/$'\n'}"
   while IFS= read -r line; do
     read -ra parts <<<"${line}"
-    while ((${#parts[@]})) && [[ "${parts[0]}" == builtin || "${parts[0]}" == command ]]; do
+    while ((${#parts[@]})) && [[ "${parts[0]}" =~ ^(builtin|command|eval|time|!|if|then|else|elif|fi|do|done|while|until|coproc|[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=.*)$ ]]; do
       parts=("${parts[@]:1}")
     done
     ((${#parts[@]})) || continue
@@ -1975,12 +1977,11 @@ eval_directory_change() {
     cmd_dir="${parts[0]}"
     cmd_dir_words=("${parts[@]:1}")
     cmd_dir_raws=("${parts[@]:1}")
-    dirchange_leaves && return 0
+    dirchange_leaves && return
   done <<<"${text}"
+  # The operand arrays are not cleared: only a set `cmd_dir` makes them read,
+  # and `reset_command` empties them when the command ends.
   cmd_dir=''
-  cmd_dir_words=()
-  cmd_dir_raws=()
-  return 0
 }
 
 # The command that just ended. Only two facts about it are kept -- whether its
@@ -2008,7 +2009,7 @@ check_gated_command() {
   # the emptied environment it carries as well. Any `git` word counts here
   # too, for the reason given above.
   ((cmd_env_chdir && (cmd_gated || cmd_git))) && saw_env_chdir=1
-  [[ -z "${cmd_dir}" && "${cmd_name}" == eval ]] && eval_directory_change
+  [[ "${cmd_name}" == eval ]] && eval_directory_change
   if [[ -n "${cmd_dir}" && -z "${dir_left}" ]] && dirchange_leaves; then
     dir_left="${cmd_dir} ${cmd_dir_words[*]-}"
     dir_left_at=${idx}
@@ -2222,6 +2223,10 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         dir_left_at=${idx}
       fi
       cmd_stack+=("${cmd_writes} ${cmd_read} ${cmd_subst} ${cmd_heredoc} ${cmd_assign} ${cmd_bash} ${cmd_named} ${cmd_gated} ${cmd_git} ${cmd_git_name} ${cmd_xargs} ${cmd_export_no_add} ${cmd_name} ${cmd_prefix}")
+      # The words eval has been given so far hold spaces, so they are kept
+      # beside the stack rather than in it: `eval 'cd /tmp' "$(true)"` still
+      # runs the `cd` once the substitution ends.
+      cmd_eval_stack+=("${cmd_eval_text}")
       reset_command
       continue
     fi
@@ -2232,7 +2237,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       cmd_dir=''
       cmd_dir_words=()
       cmd_dir_raws=()
-      cmd_eval_text=''
+      cmd_eval_text="${cmd_eval_stack[-1]}"
+      unset 'cmd_eval_stack[-1]'
       # The command that resumes here contains a substitution, whether or
       # not its name has been seen yet (`$(touch cosign.pub) df -T`).
       ((cmd_subst)) || cmd_subst=1
