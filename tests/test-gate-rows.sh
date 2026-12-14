@@ -610,7 +610,11 @@ cd /tmp'; git log -1" \
     "eval '>& /dev/null cd /tmp'; git log -1" \
     "eval '>| /dev/null cd /tmp'; git log -1" \
     "eval '<&0 cd /tmp'; git log -1" \
-    "eval 'echo hi 2>&1; cd /tmp'; git log -1"; do
+    "eval 'echo hi 2>&1; cd /tmp'; git log -1" \
+    "eval 'echo hi >/dev/null && cd /tmp'; git log -1" \
+    "eval 'echo hi&& cd /tmp'; git log -1" \
+    "eval 'echo&&cd /tmp'; git log -1" \
+    "eval 'cd /tmp&& true'; git log -1"; do
     assert_hook_refuses_naming "the hook refuses git after a directory change made inside eval: ${chdir_command}" \
       "${chdir_command}" 'blocked: a directory change'
   done
@@ -649,7 +653,8 @@ cd tests'; git log -1" \
     "eval '> /dev/null cd tests'; git log -1" \
     "eval '2>&1 cd tests'; git log -1" \
     "eval 'echo hi >&2'; git log -1" \
-    "eval \$(printf 'cd /tmp'); ls"; do
+    "eval \$(printf 'cd /tmp'); ls" \
+    "eval 'cd tests&& true'; git log -1"; do
     assert_hook_permits "a directory change inside eval that leaves nothing gated outside is unprompted: ${chdir_command}" \
       "${chdir_command}"
   done

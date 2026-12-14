@@ -2068,8 +2068,8 @@ eval_text_leaves() {
         # `&` or `|` right after `<` or `>` is part of the redirection
         # operator (`2>&1`, `>&`, `>|`, `<&`), not a separator: it stays in
         # the word so the command after it is still read.
-        word+="${ch}"
-        have=1
+        word+="${ch}" # kept in the redirection word
+        have=1 # already 1: the `<` or `>` before it set it
       else
         ((have)) && eval_parts+=("${word}")
         word=''
