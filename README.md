@@ -50,7 +50,7 @@ tools, and manual alternatives.
 
 - Linux host with `podman`, `qemu-img`, `virt-install`, `virsh`, `git`, `just`, `gh`
 - A running libvirt setup (`qemu:///session` or `qemu:///system`)
-- Optional for image signing: `cosign`
+- `cosign`, to verify the published image's signature. Needed whenever you install the published image (the quickstart default); not needed for an image you built locally. See [Installation](docs/installation.md#prerequisites)
 
 ## Documentation
 
