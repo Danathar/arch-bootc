@@ -4463,12 +4463,12 @@ done
 # every later command of the string inherits it: `exec <.env; git log
 # --stdin` and `exec 3<.env; git log --stdin <&3` print the first line of the
 # file exactly as `git log --stdin <.env` does, with the redirection in a
-# command of its own with no git in it. So when the string names git,
-# shellcheck or bash anywhere, quotes removed -- inside a brace group, or in
+# command of its own with no git in it. So when the string names git, bash
+# or shellcheck anywhere, quotes removed -- inside a brace group, or in
 # a command string a child shell inherits the descriptor in (`bash -c 'git
 # log --stdin'`) -- a `<` or `<>` on a command with an `exec` word in it is
-# held to the target test `GIT_STDIN_MSG` describes, so `exec <.env;
-# shellcheck -` is refused as `shellcheck - <.env` is. Where the exec stands
+# held to the target test `GIT_STDIN_MSG` describes, so `exec <.env; shellcheck
+# -` is refused as `shellcheck - <.env` is. Where the exec stands
 # relative to the command is not weighed, and neither is whether it names a
 # command (one that fails to run keeps the shell, and its redirections, under
 # `shopt -s execfail`); both can only over-refuse. An exec in the text an `eval` runs or the action a
