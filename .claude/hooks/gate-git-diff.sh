@@ -4584,7 +4584,9 @@ if mentions_gated_command "${command_string}"; then
   eval_rewrote=0
   eval_limit=${#command_string} # the start of the last replacement, so two never overlap
   for ((e = ${#words[@]} - 1; e >= 0; e--)); do
-    [[ "${kinds[e]}" == word && "${words[e]}" == eval ]] && ((${command_names[e]:-0})) || continue
+    if ! { [[ "${kinds[e]}" == word && "${words[e]}" == eval ]] && ((${command_names[e]:-0})); }; then
+      continue
+    fi
     ((${body_flags[e]:-0})) && continue
     eval_first=${e}
     while ((eval_first > 0)) && [[ "${kinds[eval_first - 1]}" != sep ]]; do ((eval_first--)); done
