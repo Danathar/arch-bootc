@@ -4148,13 +4148,17 @@ GROUPED_REDIRECT_MSG='blocked: an output redirection (>, >>, >|, &>, &>>, N>, >&
 GROUPED_STDIN_MSG='blocked: an input redirection (<FILE) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding a git command, a shellcheck command or a bash -n command, or on a call of a shell function whose body holds one, and bash hands that file to every command inside on standard input, so each reads it exactly as it would with the redirection written on the command itself: `( git log --stdin ) <.env` and `f() { git log --stdin; }; f <.env` print the first line of the file as a bad revision, and `{ shellcheck -; } <.env` prints its source lines, past the Read(...) deny rules in .claude/settings.json. The target is held to the test a < on git itself is: inside the working tree, not a secret-shaped name, and spelled out. </dev/null, a here-document or here-string (<<, <<<) and a descriptor form (<&0) are not affected.'
 
 # Whether the entry after the `coproc` at $1 is the NAME bash gives the
-# coprocess rather than its command: an identifier typed without quotes that
-# is not a reserved word, followed by what opens a compound command (`{`, a
+# coprocess rather than its command: a word that is not a reserved word typed
+# without quotes, followed by what opens a compound command (`{`, a
 # subshell's `(`, `[[`, or `if`, `for`, `while`, `until`, `select`, `case`).
+# Any word counts, not only an identifier as typed: bash expands the NAME
+# before it checks it, so `coproc 'N' { git diff HEAD; } >.env` runs the
+# group as coprocess N, and a NAME that is no identifier once expanded makes
+# bash run nothing, so reading it as a name can only over-refuse.
 coproc_name_is_next() {
   local at=$(($1 + 1))
   ((at + 1 < ${#words[@]})) || return 1
-  [[ "${kinds[at]}" == word && "${raw_words[at]}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || return 1
+  [[ "${kinds[at]}" == word ]] || return 1
   case "${raw_words[at]}" in
   if | then | else | elif | fi | do | done | while | until | for | select | case | 'esac' | in | function | time | coproc) return 1 ;;
   *) ;;
@@ -4200,7 +4204,7 @@ push_group() {
 # group open ends nothing: bash runs nothing for that syntax error.
 pop_group() {
   local p
-  closed_kind=''
+  closed_kind='' # stays empty when no group of those kinds is open
   for ((p = ${#group_kinds[@]} - 1; p >= 0; p--)); do
     [[ " $1 " == *" ${group_kinds[p]} "* ]] || continue
     closed_kind="${group_kinds[p]}"
@@ -4214,9 +4218,8 @@ pop_group() {
     while ((${#group_kinds[@]} > p)); do
       unset 'group_kinds[-1]' 'group_starts[-1]' 'group_writes[-1]' 'group_reads[-1]' 'case_states[-1]'
     done
-    return 0
+    return
   done
-  return 1
 }
 
 # Sets call_writes and call_reads for a call of the name $1: 1 when the body
@@ -4248,7 +4251,7 @@ call_runs() {
 # group just closed would be refused: a write when `closed_writes`, a read
 # when `closed_reads`.
 check_group_redirections() {
-  local k
+  local k # the entry being read
   for ((k = $1; k >= 0 && k < ${#words[@]}; k += $2)); do
     [[ "${kinds[k]}" == sep ]] && break
     [[ "${kinds[k]}" == target ]] || continue
@@ -4260,7 +4263,6 @@ check_group_redirections() {
       refuse "${GROUPED_STDIN_MSG}"
     fi
   done
-  return 0
 }
 
 group_command=1     # the next word stands where a command name does

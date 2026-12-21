@@ -950,7 +950,11 @@ cd tests'; git log -1" \
   # an exec's file is inherited by every later command. The text an eval
   # runs is read in its place, and a `function NAME` header no longer hides
   # the body's first word. A here-document line that is only a brace closes
-  # nothing, so the group around it still ends at the real one.
+  # nothing, so the group around it still ends at the real one. After
+  # coproc, a NAME is any word before a compound command (bash expands it), a
+  # reserved word opens its group, and a function name followed by anything
+  # else is a call; a closer reaches past a group still open inside it to its
+  # own.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for grouped_command in \
     '{ git diff HEAD; } >cosign.pub' \
@@ -979,6 +983,13 @@ cd tests'; git log -1" \
     'f() { git diff HEAD; }; >.env f' \
     'f() { git diff HEAD; }; { f; } >.env' \
     'f() { shellcheck tests/run-tests.sh; }; f >cosign.pub' \
+    "coproc 'N' { git diff HEAD; } >.env" \
+    'coproc ( ( git diff HEAD ) ) >.env' \
+    'coproc if true; then git diff HEAD; fi >.env' \
+    'f() { git diff HEAD; }; { coproc f; } >.env' \
+    'f() { git diff HEAD; }; coproc f x >.env' \
+    'f() { git diff HEAD; }; >.env coproc f' \
+    '{ git diff HEAD; ( echo hi; } >.env' \
     $'{ git log -1; cat <<\'EOF\'\n}\nEOF\n} >out'; do
     assert_hook_refuses_naming "a write after a group or a call is charged to the command inside: ${grouped_command}" \
       "${grouped_command}" 'ends a group holding git or an allow-listed command'
@@ -1062,6 +1073,11 @@ cd tests'; git log -1" \
     assert_hook_refuses_naming "a function keyword header does not hide a directory change: ${function_command}" \
       "${function_command}" 'blocked: a directory change'
   done
+  # A separator right after `function` ends the header, so the word after it
+  # stands where a command name does again.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads this command
+  assert_hook_refuses_naming "a separator after the function keyword leaves the next word a command name" \
+    'function; $G diff' 'not spelled literally'
   for function_command in \
     'function f { HOME=/tmp; }; f; git log -p' \
     'function f { local HOME=/tmp; git log -p; }; f' \
@@ -1073,7 +1089,12 @@ cd tests'; git log -1" \
   # inside the checkout on git's stdin, a group or a function with nothing
   # checked in it, a call with no redirection, a redirection on another
   # command, a case pattern's paren, an array's values, and an exec that
-  # opens nothing a git read refuses.
+  # opens nothing a git read refuses. A gated command that reads nothing back
+  # from standard input (podman images) holds no read, a call follows only
+  # the body of the function it names and each name once (so a function that
+  # calls itself through another ends), only the group right after a
+  # definition is its body, and a coprocess NAME before a subshell is not a
+  # call of the function by that name.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for grouped_command in \
     '{ git log -1; } 2>&1' \
@@ -1109,7 +1130,13 @@ cd tests'; git log -1" \
     "eval git diff HEAD 2>&1" \
     "eval echo hi >out; git diff HEAD" \
     "eval 'f() { git diff HEAD; }'; f 2>&1" \
-    "eval '{ echo hi; } >out'; git log -1"; do
+    "eval '{ echo hi; } >out'; git log -1" \
+    '{ podman images; } <.env' \
+    'f() { podman images; }; f <.env' \
+    'f() { g; }; g() { f; }; f >out' \
+    'f() { git diff HEAD; }; h() { f; }; g() { echo hi; }; g >out' \
+    'f() { echo hi; }; { git log -1; }; f >out' \
+    'f() { git diff HEAD; }; { coproc f ( echo hi ); } >out'; do
     assert_hook_permits "a redirection after a group that reaches nothing checked is unprompted: ${grouped_command}" \
       "${grouped_command}"
   done
