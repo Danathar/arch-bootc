@@ -1547,13 +1547,7 @@ if ((settings_readable)); then
     'findmnt -T /srv/a@ -r'
   # The hook re-gates what the permission rules wave through. A command no
   # allow rule covers prompts on its own, and a redirection on another
-  # command of the same string is that command's own. The brace group and
-  # the subshell below are decided by Claude Code itself: it asks before it
-  # runs any command that contains one, whatever the allow rows say
-  # ("Contains compound_statement", "Contains subshell"; 2.1.273 and
-  # 2.1.280), so the hook does not restate that. The check after the
-  # unreachable rows below fails if an allow row that could reach one is
-  # added.
+  # command of the same string is that command's own.
   # shellcheck disable=SC2016 # the substitutions are spellings handed to the hook, not run here
   for redirect_command in \
     'echo x >cosign.pub' \
@@ -1563,8 +1557,6 @@ if ((settings_readable)); then
     'echo x >out; shellcheck tests/run-tests.sh' \
     'shellcheck tests/run-tests.sh | tee out' \
     '>out echo x; podman images' \
-    'bash -n tests/run-tests.sh; { bash -n missing.sh; } >cosign.pub' \
-    '(shellcheck tests/run-tests.sh) >cosign.pub' \
     'echo x > >(cat >cosign.pub)' \
     'cat < <(podman images)' \
     'cat <(podman images)' \
@@ -1579,6 +1571,16 @@ if ((settings_readable)); then
     'git diff HEAD # > cosign.pub'; do
     assert_hook_permits "a redirection on a command no allow rule covers is unprompted: ${redirect_command}" \
       "${redirect_command}"
+  done
+  # A brace group or a subshell around an allow-listed command used to be
+  # left to Claude Code, which asks before it runs one in the default mode.
+  # Bypass and auto modes ask nothing, and bash applies the redirection after
+  # the group to the command inside, so the hook charges it to that command.
+  for redirect_command in \
+    'bash -n tests/run-tests.sh; { bash -n missing.sh; } >cosign.pub' \
+    '(shellcheck tests/run-tests.sh) >cosign.pub'; do
+    assert_hook_refuses_naming "a redirection after a group holding an allow-listed command is refused: ${redirect_command}" \
+      "${redirect_command}" 'ends a group holding git or an allow-listed command'
   done
   # The flag that undoes `bash -n`. `+n` and `+o noexec` turn execution back
   # on for the rest of the command line, so a word beginning with `+` in a
@@ -3572,8 +3574,10 @@ GIT_EXTERNAL_DIFF=/tmp/evil git diff HEAD'
   # `(git diff HEAD) >cosign.pub` and `{ git log --stdin; } <cosign.key`
   # write and read the same files as the refused `git diff HEAD >cosign.pub`
   # and `git log --stdin <cosign.key`, but the redirection stands outside the
-  # git command, and the hook does not charge it to git (issue #355). It does
-  # not need to while nothing here reaches those strings: Claude Code asks
+  # git command (issue #355). The hook now charges it to the command inside
+  # for the shapes the shared refusal corpus lists (tests/test-gate-rows.sh),
+  # since bypass and auto modes ask nothing; this check stays as the second
+  # line. In the default mode Claude Code asks
   # before it runs any command that contains a subshell or a brace group,
   # whatever the allow rows say about the command inside ("Contains
   # subshell", "Contains compound_statement"). Checked on 2.1.273 and 2.1.280
@@ -3618,7 +3622,7 @@ GIT_EXTERNAL_DIFF=/tmp/evil git diff HEAD'
     pass "no allow rule reaches a redirection written after a compound command"
   else
     fail "no allow rule reaches a redirection written after a compound command" \
-      "${grouped_rows//$'\n'/ } can let a command that contains a subshell, a brace group or an if/for/while compound run with no prompt, and the hook does not charge a redirection written after the group to the command inside it. Teach the hook that before adding the row."
+      "${grouped_rows//$'\n'/ } can let a command that contains a subshell, a brace group or an if/for/while compound run with no prompt, and the hook charges a redirection written after the group to the command inside it only for the shapes its grouped-redirection pass reads. Check that pass covers what the row allows before adding it."
   fi
   # The settings file has no row of the first list, so the check above passes
   # whatever the filter looks for. These rows hold the filter to its job.

@@ -289,13 +289,21 @@ must be described as such.
   input redirections from a file the read test below allows, and a
   redirection on another command of the same string
   (`echo x >out; git diff HEAD`, `git diff HEAD | jq . > out`) are not
-  affected. A redirection written after a subshell or a brace group
-  (`(git diff HEAD) >cosign.pub`, `{ git log --stdin; } <cosign.key`,
-  `(shellcheck -) <cosign.key`) is not charged to the command inside, here or
-  in the rules for the other allow-listed commands below: Claude Code asks
-  before it runs any command that contains a subshell or a brace group,
-  whatever the allow rows say, and `tests/test-gate-git-diff.sh` fails if an
-  allow row that could reach one is added.
+  affected. A redirection written after a subshell, a brace group, an `if`,
+  a loop, a `case` or a `coproc` group (`(git diff HEAD) >cosign.pub`,
+  `{ git log --stdin; } <.env`, `for i in 1; do git diff HEAD; done >.env`)
+  is charged to the git or allow-listed command inside: an output
+  redirection there is refused, and for git an input one is held to the
+  read test below. So is a redirection on a call of a shell function whose
+  body runs one (`f() { git diff HEAD; }; f >.env`, `function f { ...; }`,
+  a body that calls another such function), and an `exec` that opens a file
+  for the shell itself in a string that runs git (`exec <.env; git log
+  --stdin`, also in `eval` or `trap` text). The text an `eval` runs is read
+  in its place, so `eval 'git diff HEAD' >.env` and `eval 'f() { git diff
+  HEAD; }'; f >.env` are refused as the typed forms are. Claude Code asks
+  before it runs a compound command in the default mode, but bypass and auto
+  modes ask nothing, and `tests/test-gate-git-diff.sh` still fails if an
+  allow row that could reach a group is added.
 
   The read half has a shell spelling of its own as well. An unquoted leading
   `~` is `$HOME` to Bash and a literal `~` to a scan of the typed words, and
