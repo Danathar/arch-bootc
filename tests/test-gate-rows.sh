@@ -991,8 +991,16 @@ cd tests'; git log -1" \
     'coproc { git log --stdin; } <.env' \
     'f() { git log --stdin; }; f <.env' \
     'function f while true; do git log --stdin; done; f <.env' \
-    'f() { git log --stdin; }; f <../x'; do
-    assert_hook_refuses_naming "a read after a group or a call is held to git's stdin rule: ${grouped_command}" \
+    'f() { git log --stdin; }; f <../x' \
+    '{ shellcheck -; } <.env' \
+    '( shellcheck - ) <cosign.key' \
+    'if true; then shellcheck -; fi <.env' \
+    'f() { shellcheck -; }; f <.env' \
+    'f() { g; }; g() { shellcheck -; }; f <.env' \
+    'function f { shellcheck -; }; f <.env' \
+    '{ bash -n; } <.env' \
+    'f() { bash -n; }; f <.env'; do
+    assert_hook_refuses_naming "a read after a group or a call is held to the stdin rule of the command inside: ${grouped_command}" \
       "${grouped_command}" 'ends a group holding a git command'
   done
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
@@ -1004,8 +1012,13 @@ cd tests'; git log -1" \
     '{ exec <.env; git log --stdin; }' \
     'exec <.env; bash -c '\''git log --stdin'\''' \
     'trap '\''exec <.env'\'' DEBUG; git log --stdin' \
-    'eval '\''exec <.env'\''; git log --stdin'; do
-    assert_hook_refuses_naming "an exec that opens a file for the shell is refused beside git: ${exec_command}" \
+    'eval '\''exec <.env'\''; git log --stdin' \
+    'exec <.env; shellcheck -' \
+    'exec 3<.env; shellcheck - <&3' \
+    '{ exec <.env; shellcheck -; }' \
+    'eval '\''exec <.env'\''; shellcheck -' \
+    'exec <.env; bash -n'; do
+    assert_hook_refuses_naming "an exec that opens a file for the shell is refused beside git, shellcheck or bash: ${exec_command}" \
       "${exec_command}" 'an exec in this string opens a file for reading'
   done
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
@@ -1019,7 +1032,25 @@ cd tests'; git log -1" \
     "eval 'f() { git log --stdin; }'; f <.env" \
     "eval 'f() { git diff HEAD; }'; eval f >.env" \
     "eval 'function f { git diff HEAD; }'; f >.env" \
-    "eval 'f1() { git diff HEAD; }; f2() { f1; }; f3() { f2; }'; f3 >.env"; do
+    "eval 'f1() { git diff HEAD; }; f2() { f1; }; f3() { f2; }'; f3 >.env" \
+    "{ eval 'git diff HEAD'; } >.env" \
+    "( eval 'git diff HEAD' ) >>cosign.pub" \
+    "if true; then eval 'git diff HEAD'; fi >.env" \
+    "{ eval 'git log --stdin'; } <.env" \
+    "f() { eval 'git diff HEAD'; }; f >.env" \
+    "f() { git diff HEAD; }; { eval f; } >.env" \
+    "eval 'eval \"git diff HEAD\"' >.env" \
+    "eval 'eval eval git diff HEAD' >.env" \
+    "{ eval 'eval \"git diff HEAD\"'; } >.env" \
+    "builtin eval 'git diff HEAD' >.env" \
+    "command eval 'git diff HEAD' >.env" \
+    "command -p -- eval 'git diff HEAD' >.env" \
+    "builtin eval 'git log --stdin' <.env" \
+    "builtin eval 'eval \"git diff HEAD\"' >.env" \
+    "time eval 'git diff HEAD' >.env" \
+    "! eval 'git diff HEAD' >.env" \
+    "{ eval 'shellcheck tests/run-tests.sh'; } >cosign.pub" \
+    "{ eval 'shellcheck -'; } <.env"; do
     assert_hook_refuses_naming "the text eval runs is read in its place: ${eval_command}" \
       "${eval_command}" 'eval runs its operands as shell text'
   done
@@ -1062,6 +1093,18 @@ cd tests'; git log -1" \
     'coproc git log -1' \
     'coproc { git log -1; } 2>&1' \
     'exec </dev/null; git log --stdin' \
+    'exec </dev/null; shellcheck -' \
+    '{ shellcheck -; } </dev/null' \
+    '{ shellcheck tests/run-tests.sh; } <revs.txt' \
+    'f() { shellcheck -; }; f </dev/null' \
+    '{ bash -n; } </dev/null' \
+    '{ ls; } <.env' \
+    'exec <.env; ls' \
+    "{ eval 'echo hi'; } >out; git log -1" \
+    "{ eval 'git diff HEAD'; } 2>&1" \
+    "builtin eval 'git diff HEAD' 2>&1" \
+    "command eval 'git log -1'" \
+    "{ eval 'cd tests'; } && git log -1" \
     'exec 2>&1; git log -1' \
     "eval git diff HEAD 2>&1" \
     "eval echo hi >out; git diff HEAD" \

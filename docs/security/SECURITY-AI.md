@@ -293,14 +293,19 @@ must be described as such.
   a loop, a `case` or a `coproc` group (`(git diff HEAD) >cosign.pub`,
   `{ git log --stdin; } <.env`, `for i in 1; do git diff HEAD; done >.env`)
   is charged to the git or allow-listed command inside: an output
-  redirection there is refused, and for git an input one is held to the
-  read test below. So is a redirection on a call of a shell function whose
-  body runs one (`f() { git diff HEAD; }; f >.env`, `function f { ...; }`,
-  a body that calls another such function), and an `exec` that opens a file
-  for the shell itself in a string that runs git (`exec <.env; git log
-  --stdin`, also in `eval` or `trap` text). The text an `eval` runs is read
-  in its place, so `eval 'git diff HEAD' >.env` and `eval 'f() { git diff
-  HEAD; }'; f >.env` are refused as the typed forms are. Claude Code asks
+  redirection there is refused, and for git, `shellcheck` and `bash -n` an
+  input one is held to the read test below. So is a redirection on a call
+  of a shell function whose body runs one (`f() { git diff HEAD; }; f
+  >.env`, `{ shellcheck -; } <.env`, `function f { ...; }`, a body that
+  calls another such function), and an `exec` that opens a file for the
+  shell itself in a string that runs one of the three (`exec <.env; git log
+  --stdin`, `exec <.env; shellcheck -`, also in `eval` or `trap` text). The
+  text of every `eval` that starts a command is read in its place, wherever
+  that eval stands (inside a group or a function body, nested in another
+  eval, or behind `builtin` or `command`), so `eval 'git diff HEAD' >.env`,
+  `{ eval 'git diff HEAD'; } >.env`, `builtin eval 'git diff HEAD' >.env`
+  and `eval 'f() { git diff HEAD; }'; f >.env` are refused as the typed
+  forms are. Claude Code asks
   before it runs a compound command in the default mode, but bypass and auto
   modes ask nothing, and `tests/test-gate-git-diff.sh` still fails if an
   allow row that could reach a group is added.

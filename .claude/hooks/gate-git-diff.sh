@@ -2384,7 +2384,7 @@ dirs_changed=0 # an earlier command of this string ran something that may make o
 cmd_sub=''    # the first word after the name of this command, for the git reads that make no directory
 saw_gated=0   # some command of this string is one this gate covers
 gated_words=() # 1 at each word of git or a gated prefix, from its name on
-git_words=()   # 1 at each word of a git command, from its name on
+reader_words=() # 1 at each word of a command that reads standard input back: git, shellcheck, bash -n
 saw_export=0  # some command of this string exports into every later one
 reset_command
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
@@ -2634,9 +2634,13 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   ((cmd_git || cmd_gated)) && saw_gated=1
   # The same words, kept per entry for the grouped-redirection pass below: a
   # redirection written after a group is held to the rule of the commands
-  # inside it. Git is held to both rules, a gated prefix to the write rule.
+  # inside it. Git is held to both rules, a gated prefix to the write rule,
+  # and the two gated commands that echo standard input back, shellcheck and
+  # bash -n, to the read rule too (`cmd_read`, at the end of their command).
   ((cmd_gated || cmd_git)) && gated_words[idx]=1
-  ((cmd_git)) && git_words[idx]=1
+  if ((cmd_git)) || { ((cmd_gated)) && { ((cmd_bash)) || [[ "${cmd_prefix}" == shellcheck* ]]; }; }; then
+    reader_words[idx]=1
+  fi
   # podman's profile-writing globals, checked at each word rather than at the
   # prefix because they stand after the subcommand the allow row matches.
   # `cmd_prefix` holds only the matched prefix, so the flag word is read here.
@@ -4113,11 +4117,12 @@ done
 # refusal corpus refuses these shapes.
 #
 # So the groups open at each entry are kept on a stack, each marked once git
-# or an allow-listed prefix runs inside it (`gated_words`, `git_words`, from
+# or an allow-listed prefix runs inside it (`gated_words`, `reader_words`, from
 # the scan above), and at the word that closes one the redirections up to
 # the next separator are read with the rule the commands inside would apply:
 # a write for git and every gated prefix (`redirection_writes_a_path`), and
-# for git the read `GIT_STDIN_MSG` describes (`reading_target_refused`). A
+# for git, shellcheck and bash -n the read `GIT_STDIN_MSG`,
+# `SHELLCHECK_STDIN_MSG` and `BASH_READ_MSG` describe (`reading_target_refused`). A
 # `$(...)`, `<(...)` or `>(...)` and an array's `NAME=(...)` are kept on the
 # stack so their `)` closes no group, and a substitution inside a group marks
 # the group too, since the group's streams are its streams. A reserved word
@@ -4140,7 +4145,7 @@ done
 GROUPED_REDIRECT_MSG='blocked: an output redirection (>, >>, >|, &>, &>>, N>, >&FILE, <>) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding git or an allow-listed command, or on a call of a shell function whose body holds one, and bash applies a redirection written there to every command inside, so the shell opens the file for writing before that command runs: `{ git diff HEAD; } >cosign.pub` and `f() { git diff HEAD; }; f >cosign.pub` truncate the trust anchor exactly as the refused `git diff HEAD >cosign.pub` does. Bypass and auto modes prompt for nothing, so the group is held to the rule its command is. These commands print to stdout; read that, or pipe it. Descriptor forms (2>&1, >&2, >&-) and a redirection after a group with no checked command in it are not affected.'
 
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
-GROUPED_STDIN_MSG='blocked: an input redirection (<FILE) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding a git command, or on a call of a shell function whose body holds one, and bash hands that file to every command inside on standard input, so git reads it exactly as it would with the redirection written on the command itself: `( git log --stdin ) <.env` and `f() { git log --stdin; }; f <.env` print the first line of the file as a bad revision, past the Read(...) deny rules in .claude/settings.json. The target is held to the test a < on git itself is: inside the working tree, not a secret-shaped name, and spelled out. </dev/null, a here-document or here-string (<<, <<<) and a descriptor form (<&0) are not affected.'
+GROUPED_STDIN_MSG='blocked: an input redirection (<FILE) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding a git command, a shellcheck command or a bash -n command, or on a call of a shell function whose body holds one, and bash hands that file to every command inside on standard input, so each reads it exactly as it would with the redirection written on the command itself: `( git log --stdin ) <.env` and `f() { git log --stdin; }; f <.env` print the first line of the file as a bad revision, and `{ shellcheck -; } <.env` prints its source lines, past the Read(...) deny rules in .claude/settings.json. The target is held to the test a < on git itself is: inside the working tree, not a secret-shaped name, and spelled out. </dev/null, a here-document or here-string (<<, <<<) and a descriptor form (<&0) are not affected.'
 
 # Whether the entry after the `coproc` at $1 is the NAME bash gives the
 # coprocess rather than its command: an identifier typed without quotes that
@@ -4167,7 +4172,7 @@ coproc_name_is_next() {
 group_kinds=()  # per open group: `{`, `for{` (a for ((...)) body's brace), `(`, if, for, while, until, select, case, or `$` for a substitution
 group_starts=() # the entry that opened it
 group_writes=() # 1 once git or a gated prefix runs inside it
-group_reads=()  # 1 once git runs inside it
+group_reads=()  # 1 once git, shellcheck or bash -n runs inside it
 case_states=()  # for a case: head before its `in`, pattern where a pattern stands, body in a clause
 closed_kind=''  # the group pop_group ended, or `call`, and what ran inside it
 closed_writes=0
@@ -4176,7 +4181,7 @@ fn_def_name=''   # a function's name, until the group that is its body opens
 fn_body_names=() # per entry that opened a group: the function it is the body of, or ''
 fn_body_calls=() # per entry that opened a group: the command names called inside it
 fn_writes=' '    # the functions whose body ran git or a gated prefix, space-separated
-fn_reads=' '     # those of them whose body ran git
+fn_reads=' '     # those of them whose body ran git, shellcheck or bash -n
 
 push_group() {
   group_kinds+=("$1")
@@ -4216,7 +4221,8 @@ pop_group() {
 
 # Sets call_writes and call_reads for a call of the name $1: 1 when the body
 # of a function by that name, or of any function it calls, ran git or a gated
-# prefix, and ran git. Each name is followed once.
+# prefix, and ran a command that reads standard input back. Each name is
+# followed once.
 call_runs() {
   local -a pending=("$1") more
   local seen=' ' name start
@@ -4269,7 +4275,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   if ((${gated_words[idx]:-0})); then
     for ((g = 0; g < ${#group_kinds[@]}; g++)); do
       group_writes[g]=1
-      ((${git_words[idx]:-0})) && group_reads[g]=1
+      ((${reader_words[idx]:-0})) && group_reads[g]=1
     done
   fi
   ((${body_flags[idx]:-0})) && continue
@@ -4457,19 +4463,20 @@ done
 # every later command of the string inherits it: `exec <.env; git log
 # --stdin` and `exec 3<.env; git log --stdin <&3` print the first line of the
 # file exactly as `git log --stdin <.env` does, with the redirection in a
-# command of its own with no git in it. So when the string names git
-# anywhere, quotes removed -- inside a brace group, or in a command string a
-# child shell inherits the descriptor in (`bash -c 'git log --stdin'`) -- a
-# `<` or `<>` on a command with an `exec` word in it is held to the target
-# test `GIT_STDIN_MSG` describes. Where the exec stands relative to git is
-# not weighed, and neither is whether it names a command (one that fails to
-# run keeps the shell, and its redirections, under `shopt -s execfail`); both
-# can only over-refuse. An exec in the text an `eval` runs or the action a
+# command of its own with no git in it. So when the string names git,
+# shellcheck or bash anywhere, quotes removed -- inside a brace group, or in
+# a command string a child shell inherits the descriptor in (`bash -c 'git
+# log --stdin'`) -- a `<` or `<>` on a command with an `exec` word in it is
+# held to the target test `GIT_STDIN_MSG` describes, so `exec <.env;
+# shellcheck -` is refused as `shellcheck - <.env` is. Where the exec stands
+# relative to the command is not weighed, and neither is whether it names a
+# command (one that fails to run keeps the shell, and its redirections, under
+# `shopt -s execfail`); both can only over-refuse. An exec in the text an `eval` runs or the action a
 # `trap` runs, both in this shell (`trap 'exec <.env' DEBUG`), is read the
 # same way.
 #
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
-EXEC_STDIN_MSG='blocked: an exec in this string opens a file for reading (<FILE, N<FILE, <>FILE), and an exec that keeps the shell (it runs no command, or its command fails under shopt -s execfail) opens it for the shell itself, so every later command of the string inherits it: `exec <.env; git log --stdin` and `exec 3<.env; git log --stdin <&3` print the first line of the file as a bad revision exactly as `git log --stdin <.env` does, past the Read(...) deny rules in .claude/settings.json. An exec in the text of an eval or the action of a trap runs in this shell too, and a child shell (`bash -c`) inherits the descriptor. This string also runs git, so the target is held to the test a < on git itself is: inside the working tree, not a secret-shaped name, and spelled out. Name revisions as arguments instead. exec </dev/null opens nothing to print and is not affected.'
+EXEC_STDIN_MSG='blocked: an exec in this string opens a file for reading (<FILE, N<FILE, <>FILE), and an exec that keeps the shell (it runs no command, or its command fails under shopt -s execfail) opens it for the shell itself, so every later command of the string inherits it: `exec <.env; git log --stdin` and `exec 3<.env; git log --stdin <&3` print the first line of the file as a bad revision exactly as `git log --stdin <.env` does, past the Read(...) deny rules in .claude/settings.json. An exec in the text of an eval or the action of a trap runs in this shell too, and a child shell (`bash -c`) inherits the descriptor. This string also runs git, shellcheck or bash, so the target is held to the test a < on that command itself is: inside the working tree, not a secret-shaped name, and spelled out. Name revisions as arguments instead. exec </dev/null opens nothing to print and is not affected.'
 
 # Whether a command text, quotes already removed, holds an `exec` with an
 # input redirection from a path the target test refuses. `<<`, `<<<` and
@@ -4490,8 +4497,10 @@ text_execs_an_input() {
   return 1
 }
 
-# `git` as a word of the string, quotes removed, wherever it stands.
-exec_git_re='(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_.-]|$)'
+# `git`, `shellcheck` or `bash` as a word of the string, quotes removed,
+# wherever it stands: the commands that print what they read from standard
+# input back.
+exec_git_re='(^|[^A-Za-z0-9_.-])(git|shellcheck|bash)([^A-Za-z0-9_.-]|$)'
 exec_unquoted="${command_string//[\'\"\\]/}"
 if [[ "${exec_unquoted}" =~ ${exec_git_re} ]]; then
   seg_exec=0  # a word of this command is exec
@@ -4572,16 +4581,31 @@ fi
 # again with each such eval replaced by the group bash runs, `{ TEXT` and a
 # newline and `}`, its operands taken as bash hands them to eval
 # (`unquote_word`, a leading `--` dropped), and the eval's redirections after
-# the group, and the string is refused when that reading is. Only an eval
-# whose text could hold one of those shapes is replaced: one with a
-# redirection, or a `<`, `>`, parenthesis, brace or `function` in its text.
-# An eval whose command ends at a substitution or a backtick, whose output
-# eval runs as text this gate never sees, is left to the rules above.
+# the group, and the string is refused when that reading is. An eval at the
+# start of a command is replaced wherever it stands, since a redirection
+# that is not the eval's own reaches it just the same: on a group around it
+# (`{ eval 'git diff HEAD'; } >.env`), on a call of a function whose body
+# runs it (`f() { eval 'git diff HEAD'; }; f >.env`), or on the eval itself
+# behind `builtin` or `command` (`builtin eval 'git diff HEAD' >.env`), which
+# are read as the eval alone. An eval inside the text is replaced when the
+# reading is made again, so a nest of them is read down to the commands at
+# the bottom (`eval 'eval "git diff HEAD"' >.env`). Only an eval whose text
+# could reach something checked is replaced: one with a redirection, or a
+# `<`, `>`, parenthesis, brace or `function` in its text, one whose text
+# names git or an allow-listed command, and any eval in a string that defines
+# a function, whose text may call it (`f() { git diff HEAD; }; { eval f; }
+# >.env`). The text of any other eval holds no command to charge a
+# redirection to, and is left to the directory-change reading above, which is
+# less strict than the group's. An eval whose command ends at a substitution
+# or a backtick, whose output eval runs as text this gate never sees, is left
+# to the rules above.
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 EVAL_TEXT_MSG='blocked: eval runs its operands as shell text in this shell, as part of the command it stands in, so a redirection on the eval reaches the commands in that text and a function the text defines is called by the rest of the string: `eval '"'"'git diff HEAD'"'"' >cosign.pub` truncates the trust anchor exactly as `git diff HEAD >cosign.pub` does. This string was read again with each eval replaced by the text it runs, and that reading is refused:'
 if mentions_gated_command "${command_string}"; then
   eval_rewritten="${command_string}"
   eval_rewrote=0
+  eval_defines_function=0
+  [[ "${command_string}" =~ \([[:space:]]*\)|(^|[^A-Za-z0-9_])function[[:space:]] ]] && eval_defines_function=1
   eval_limit=${#command_string} # the start of the last replacement, so two never overlap
   for ((e = ${#words[@]} - 1; e >= 0; e--)); do
     if ! { [[ "${kinds[e]}" == word && "${words[e]}" == eval ]] && ((${command_names[e]:-0})); }; then
@@ -4614,7 +4638,13 @@ if mentions_gated_command "${command_string}"; then
         eval_targets+=" ${redirects[k]}${raw_words[k]}"
         eval_special=1
       elif ((k < e)); then
-        eval_before+="${raw_words[k]} "
+        # `builtin` and `command` only name the eval that follows, and a
+        # group does not stand after either, so they are left out of the
+        # group that takes the eval's place (`command -p -- eval ...`).
+        case "${words[k]}" in
+        builtin | command | -p | --) ;;
+        *) eval_before+="${raw_words[k]} " ;;
+        esac
       elif ((k > e)); then
         unquote_word "${raw_words[k]}"
         if ((eval_operands == 0)) && [[ "${unquoted}" == -- ]]; then
@@ -4626,6 +4656,8 @@ if mentions_gated_command "${command_string}"; then
       fi
     done
     [[ "${eval_text}" == *[\<\>\(\)\{\}]* || " ${eval_text}" == *[[:space:]]function[[:space:]]* ]] && eval_special=1
+    mentions_gated_command "${eval_text}" && eval_special=1
+    ((eval_defines_function)) && eval_special=1
     ((eval_special)) || continue
     eval_rewritten="${eval_rewritten:0:eval_start} ${eval_before}{ ${eval_text}"$'\n'"}${eval_targets} ${eval_rewritten:eval_end}"
     eval_limit=${eval_start}
