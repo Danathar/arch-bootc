@@ -412,7 +412,7 @@ required check. Run it locally with `./tests/mutation-check.sh origin/main`.
   `UNTRACED_TARGETS` in the script. The fish half,
   `system_files/etc/fish/conf.d/homebrew.fish`, is not: every edit is Bash
   syntax and is dropped unless `bash -n` accepts the file.
-- The run stops after `MUTATION_BUDGET` seconds (40 minutes in CI) and fails,
+- The run stops after `MUTATION_BUDGET` seconds (140 minutes in CI) and fails,
   naming how many edits it did not reach.
 
 ## Workflow linting (zizmor)
