@@ -289,13 +289,26 @@ must be described as such.
   input redirections from a file the read test below allows, and a
   redirection on another command of the same string
   (`echo x >out; git diff HEAD`, `git diff HEAD | jq . > out`) are not
-  affected. A redirection written after a subshell or a brace group
-  (`(git diff HEAD) >cosign.pub`, `{ git log --stdin; } <cosign.key`,
-  `(shellcheck -) <cosign.key`) is not charged to the command inside, here or
-  in the rules for the other allow-listed commands below: Claude Code asks
-  before it runs any command that contains a subshell or a brace group,
-  whatever the allow rows say, and `tests/test-gate-git-diff.sh` fails if an
-  allow row that could reach one is added.
+  affected. A redirection written on a group of commands applies to every
+  command inside it, and the hook charges it to a git command there
+  ([#835](https://github.com/Danathar/arch-bootc/issues/835)): after a
+  subshell, a brace group, an `if`, `for`, `while`, `until` or `case`
+  compound or a `coproc` (`(git diff HEAD) >cosign.pub`,
+  `{ git log --stdin; } <cosign.key`), on the call of a function the string
+  defines (`f() { git diff HEAD; }; f >.env`, `function f`, or a body an
+  `eval` defines), on an `eval` or inside the text it runs, and on a bare
+  `exec` with no command, which keeps the redirection for every later command
+  (`exec <.env; git log --stdin`, also inside eval or trap text). A write to a
+  path and a read the stdin rule below refuses are refused when the group
+  names git; descriptor forms, `/dev/null`, and a group that names no git
+  (`{ echo hi; } >out; git log -1`) are not affected. For the other
+  allow-listed commands below such a redirection is still not charged to the
+  command inside (`(shellcheck -) <cosign.key`): Claude Code asks before it
+  runs any command that contains a subshell or a brace group, whatever the
+  allow rows say, and `tests/test-gate-git-diff.sh` fails if an allow row that
+  could reach one is added. A `function NAME` definition is read as
+  `NAME() ...` is, so a `cd` or a `HOME=` in its body is the directory change
+  or the settings change it would be anywhere else.
 
   The read half has a shell spelling of its own as well. An unquoted leading
   `~` is `$HOME` to Bash and a literal `~` to a scan of the typed words, and

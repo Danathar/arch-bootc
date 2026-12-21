@@ -942,6 +942,93 @@ cd tests'; git log -1" \
     assert_hook_refuses_naming "outer text is not taken out as a quoted body: ${quoted_command}" \
       "${quoted_command}" 'a double-quoted substitution cannot be checked reliably'
   done
+
+  # A redirection written on a group of commands applies to every command
+  # inside it (#835): after a compound command, on the call of a function the
+  # string defines, on an eval or inside the text it runs, and on a bare exec,
+  # which keeps it for every later command. Each row names git only inside
+  # the group, so the redirection stands on no git word.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for grouped_command in \
+    '{ git diff HEAD; } >.env' \
+    '( git diff HEAD ) >.env' \
+    '(git log --stdin) <.env' \
+    'if true; then git diff HEAD; fi >.env' \
+    'for i in 1; do git diff HEAD; done >out.txt' \
+    'while false; do git log -1; done >out' \
+    'until true; do git log -1; done >out' \
+    'select x in a; do git log -1; done >out' \
+    'case x in x) git diff HEAD;; esac >.env' \
+    'case x in (x) git log -1;; esac >out' \
+    'coproc { git diff HEAD; } >.env' \
+    'coproc NAME { git diff HEAD; } >.env' \
+    '{ /usr/bin/git log -1; } >out' \
+    '{ git log -1; } 2>err' \
+    '{ { git log -1; }; } >out' \
+    'f() { git diff HEAD; }; f >.env' \
+    'f() { git diff HEAD; }; >.env f' \
+    'function f { git log -1; }; f >out' \
+    'function f() { git log -1; }; f >out' \
+    'f() { g; }; g() { git log -1; }; f >out' \
+    'f() if true; then git log -1; fi; f >out' \
+    'function f while true; do git log --stdin; done; f <.env' \
+    'f() ( git log -1 ); f >out' \
+    "eval 'git diff HEAD' >.env" \
+    'f() { git log -1; }; eval f >out' \
+    "f() { git log -1; }; eval 'f >out'" \
+    "eval 'f() { git log -1; }'; f >out" \
+    "eval 'function f { git log -1; }'; f >out" \
+    "eval 'f() { git log -1; }; g() { f; }'; g >out" \
+    'exec >out; git log -1' \
+    'exec 3<.env; git log --stdin <&3' \
+    'exec {fd}<.env; git log -1' \
+    'exec &>out; git log -1' \
+    "eval 'exec >out'; git log -1" \
+    "trap 'exec <.env' DEBUG; git log --stdin" \
+    'exec 2>&1 >out; git log -1'; do
+    assert_hook_refuses_naming "a redirection on a group that runs git is refused: ${grouped_command}" \
+      "${grouped_command}" 'a redirection written on a group of commands'
+  done
+  # The same shapes with a descriptor form, the null device, no git inside the
+  # group, or a command substitution or process substitution, whose
+  # redirection belongs to the command around it.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for grouped_command in \
+    '{ git log -1; } 2>&1' \
+    '{ git log -1; } >/dev/null' \
+    '{ echo hi; } >out; git log -1' \
+    '( echo hi ) >out; git log -1' \
+    'f() { echo hi; }; f >out; git log -1' \
+    'function f { echo hi; }; f >out; git log -1' \
+    'f() { git log -1; }; f 2>&1' \
+    'f() { git log -1; }; f </dev/null' \
+    'f() { git log -1; }; echo f >out' \
+    'eval echo hi >out; git log -1' \
+    'eval git log -1 2>&1' \
+    "eval 'echo hi >out'; git log -1" \
+    "eval 'git log -1 2>&1'" \
+    "eval 'git log -1 <<<x'" \
+    "eval 'f() { echo hi; }'; f >out; git log -1" \
+    'exec </dev/null; git log --stdin' \
+    'exec 2>&1; git log -1' \
+    'exec >out; echo hi' \
+    'case x in x) echo hi;; esac >out; git log -1' \
+    'echo $(git log -1) >out' \
+    'diff <(git log -1) <(git log -2) >out' \
+    'coproc { git log -1; } 2>&1'; do
+    assert_hook_permits "a redirection on a group that opens no path or runs no git is unprompted: ${grouped_command}" \
+      "${grouped_command}"
+  done
+  # `function NAME` names the function, not a command, so the body after it
+  # is read as `f() { ...; }` is (#835).
+  assert_hook_refuses_naming "a cd in a function the keyword defines is a directory change" \
+    'function f { cd /tmp; }; f; git diff -- x .env' 'blocked: a directory change'
+  assert_hook_refuses_naming "a HOME assignment in a function the keyword defines is refused" \
+    'function f { HOME=/tmp; }; f; git log -p' 'settings environment'
+  assert_hook_permits "a cd into the checkout in a function the keyword defines is unprompted" \
+    'function f { cd tests; }; f; git log -1'
+  assert_hook_permits "another assignment in a function the keyword defines is unprompted" \
+    'function f { FOO=1; }; f; git log -1'
 fi
 
 group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.json)"
@@ -968,7 +1055,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="3a3a6b6966b494bc9fd7d23e77e7a4c5d7808170aec2abf376df2be7e06ff6bc"
+CORPUS_SHA256="88c73beb7c412f0320d7d0ab5f5a2b755791c1debe42d57c9006d314d11a3645"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is

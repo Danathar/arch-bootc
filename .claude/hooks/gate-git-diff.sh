@@ -351,6 +351,9 @@ BASH_ECHO_MSG='blocked: this bash -n invocation carries an option that makes bas
 BASH_READ_MSG='blocked: bash -n prints the line a syntax error stands on, so pointing it at a file prints that line back -- `bash -n .env` prints a NAME=value line whose value holds a ( -- past the Read(...) deny rules in .claude/settings.json, which gate the Read tool and say nothing about what an allow-listed Bash command opens. bash reads the script from standard input when no file is named, so `bash -n - < .env` is the same read. Every operand of a bash -n invocation, and the target of a bare < on it, must be inside the working tree and must not be one of the secret-shaped names those rules list (cosign.key, cosign.key.*, .env, .env.* *.pem, *.p12, id_rsa, id_ed25519); </dev/null stays allowed. Check the syntax of this repository'"'"'s own scripts.'
 
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
+GROUPED_REDIRECT_MSG='blocked: a redirection written on a group of commands applies to every command inside it, so it opens its target before git runs while it stands on no git command for the redirection rules to read. That covers a brace group, a subshell, an if, for, while, until or case compound and a coproc (`{ git diff HEAD; } >.env`), a call of a function this string defines (`f() { git diff HEAD; }; f >.env`, `function f`, a body eval defines), eval (`eval git diff HEAD >.env`, or the redirection inside the text eval runs), and exec with no command, which applies the redirection to every later command of the shell (`exec <.env; git log --stdin`, also inside eval or trap text). When what runs inside names git, a redirection that writes a path, or reads one the git stdin rule refuses, is refused. Descriptor forms (2>&1, >&-), </dev/null and >/dev/null are not affected, and neither is a group, function or eval that names no git. Run the git command on its own and read its output.'
+
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 REDIRECT_MSG='blocked: an output redirection (>, >>, >|, &>, &>>, N>, >&FILE, <>) inside a git invocation makes the shell open its target for writing before git runs -- `git diff HEAD >cosign.pub` truncates the trust anchor, and `>> .claude/settings.json` or `2> .claude/hooks/gate-git-diff.sh` reach any file this uid can write -- and the allow rule for git diff, git log and git show sees none of it. These commands print to stdout; read that instead. Descriptor forms (2>&1, >&2, >&-) and input redirections (<, <<, <<<, <&) are not affected, and a redirection on another command of the same string is that command'"'"'s own.'
 
 # shellcheck disable=SC2016 # the literal $HOME is what the reader has to see
@@ -1263,6 +1266,7 @@ is_env_chdir_option() {
 
 command_word_pending=1 # the next word of this command may be its name
 after_time=0           # the last name-position word was `time`, whose -p may follow
+function_name_pending=0 # the last name-position word was `function`, so this one is its name
 after_wrapper=0        # a wrapper ran: every remaining word may be the name
 command_names=()       # 1 at each index that names, or may name, a command
 xargs_wrappers=()      # 1 at each index where `xargs` runs the rest of its command
@@ -1328,6 +1332,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     command_word_pending=1
     after_wrapper=0
     after_time=0
+    function_name_pending=0
     wrapper_name=''
     wrapper_value_pending=0
     wrapper_positional_pending=0
@@ -1410,6 +1415,14 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     continue # time's own option (review on arch-bootc#322); the name is still to come
   fi
   after_time=0
+  # `function NAME`: the word after the keyword names the function being
+  # defined, not a command, and the body after it opens with a keyword the
+  # case below steps over, so `function f { cd /tmp; }` names `cd` as
+  # `f() { cd /tmp; }` does (#835).
+  if ((function_name_pending)); then
+    function_name_pending=0
+    continue
+  fi
   # An assignment, in either of bash's two operators: `+=` appends, and
   # appending to an unset variable creates it, so it is not a narrower case of
   # `=`. The test reads the word with its quotes removed: bash reads
@@ -1424,6 +1437,10 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   case "${word}" in
   time)
     after_time=1 # `time -p CMD`: the option is time's, not the name
+    continue
+    ;;
+  function)
+    function_name_pending=1
     continue
     ;;
   '{' | '}' | '!' | if | then | else | elif | fi | do | done | while | until | coproc)
@@ -3584,6 +3601,8 @@ check_settings_env_segment() {
   while ((i < n)); do
     case "${seg[i]}" in
     '{' | '!' | if | then | else | elif | do | while | until | time | coproc) ((i++)) ;;
+    # `function NAME`, then its body: `function f { HOME=/tmp; }` (#835).
+    function) i=$((i + 2)) ;;
     *) break ;;
     esac
   done
@@ -4065,6 +4084,269 @@ for ((idx = 0; idx < ${#command_string}; idx++)); do
   esac
   names_arithmetic_env "${enclosed_text//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
 done
+
+# Redirections that stand on no git command of their own (#835). The rules
+# above charge a redirection to the simple command it is written in, so
+# `git diff HEAD >.env` is git's. Bash also lets a redirection follow a
+# compound command, where it applies to every command inside: `{ git diff
+# HEAD; } >.env`, `( git log --stdin ) <.env` and `for i in 1; do git diff
+# HEAD; done >.env` open the file before git runs, and the `}`, `)` or
+# `done` it is written on is no git word. A call of a function the string
+# defines carries its redirection into the body the same way (`f() { git
+# diff HEAD; }; f >.env`), and so does eval, on its own words or inside the
+# text it runs. A bare `exec` with a redirection and no command applies it to
+# every later command of the shell, so `exec <.env; git log --stdin` reads
+# the file into git. Claude Code asks before it runs a string with a brace
+# group or a subshell, but the corpus holds every gate to the same verdict
+# rather than leaning on that prompt.
+#
+# What runs inside is decided on its words: a `git` word, or the call of a
+# function whose body has one, found by walking the definitions until no new
+# one is added, so a call that reaches git through other functions counts. A
+# definition inside a quoted word (eval's text) counts when that word names
+# git. The redirections that count are the ones the git rules refuse: a write
+# to a path and a read the git stdin rule refuses; /dev/null and descriptor
+# forms are neither.
+
+# Whether TEXT, split into words at anything that cannot be in a name, has a
+# `git` word, bare or as the last part of a path.
+text_names_git() {
+  local text=" ${1//[^A-Za-z0-9_.\/-]/ } "
+  [[ "${text}" == *[' /']git' '* ]]
+}
+
+git_functions=' ' # the functions of this string whose body runs git, space-separated
+
+# Whether TEXT names git or calls one of `git_functions`.
+text_runs_git() {
+  local token
+  local -a tokens
+  text_names_git "$1" && return 0
+  read -r -a tokens <<<"${1//[^A-Za-z0-9_.:-]/ }"
+  for token in "${tokens[@]}"; do
+    [[ "${git_functions}" == *" ${token} "* ]] && return 0
+  done
+  return 1
+}
+
+# Whether the words from index FROM to TO, a group's or a body's, run git.
+span_runs_git() {
+  local k text=''
+  for ((k = $1; k <= $2; k++)); do
+    [[ "${kinds[k]}" == word ]] && text+=" ${words[k]}"
+  done
+  text_runs_git "${text}"
+}
+
+# Whether the redirection target at index K writes a path, or reads one the
+# git stdin rule refuses.
+grouped_target_opens() {
+  local k="$1"
+  [[ "${words[k]}" == /dev/null ]] && return 1
+  redirection_writes_a_path "${redirects[k]}" "${words[k]}" && return 0
+  [[ "${redirects[k]}" == '<' ]] && reading_target_refused "${raw_words[k]}" "${words[k]}"
+}
+
+# Whether the simple command around index K, from the separator before it to
+# the one after it, has such a redirection.
+command_opens_path() {
+  local k="$1"
+  while ((k > 0)) && [[ "${kinds[k - 1]}" != sep ]]; do
+    ((k--))
+  done
+  for (( ; k < ${#words[@]}; k++)); do
+    [[ "${kinds[k]}" == sep ]] && break
+    [[ "${kinds[k]}" == target ]] && grouped_target_opens "${k}" && return 0
+  done
+  return 1
+}
+
+# The same question for redirections written inside a text, as eval's
+# operands or the text after an `exec`: each operator and the word after it.
+# `<<`, `<<<` and `<&` carry a delimiter, content or a descriptor.
+TEXT_REDIRECT_RE='(<>|>>|>\||&>>|&>|>&|<<<|<<|<&|>|<)[[:space:]]*([^[:space:];&|<>()]*)'
+text_opens_path() {
+  local text="$1" op target
+  while [[ "${text}" =~ ${TEXT_REDIRECT_RE} ]]; do
+    op="${BASH_REMATCH[1]}"
+    target="${BASH_REMATCH[2]//[\'\"]/}"
+    text="${text#*"${BASH_REMATCH[0]}"}"
+    [[ "${op}" == '<<' || "${op}" == '<<<' || "${op}" == '<&' || "${target}" == /dev/null ]] && continue
+    if [[ "${op}" == '<' ]]; then
+      reading_target_refused "${target}" "${target}" && return 0
+    else
+      redirection_writes_a_path "${op}" "${target}" && return 0
+    fi
+  done
+  return 1
+}
+
+# The compound commands of the string, matched opener to closer. `group_open`
+# holds the index of each one still open, innermost last, `group_type` its
+# opener and `group_fn` the function it is the body of. A `(` inside a case
+# compound ends or opens a pattern, not a subshell. A `$(` and a process
+# substitution are matched too but never closed as a group: a redirection
+# after one belongs to the command around it.
+group_open=()
+group_type=()
+group_fn=()
+group_closed=() # "FROM TO" of each group closed
+fn_names=()
+fn_from=()
+fn_to=()
+pending_fn=''  # a function was just named, so the next group is its body
+at_command=1   # the next word may be a command name or a keyword
+function_word=0
+for ((idx = 0; idx < ${#words[@]}; idx++)); do
+  word="${words[idx]}"
+  top=''
+  ((${#group_type[@]})) && top="${group_type[-1]}"
+  closes=''
+  case "${kinds[idx]}" in
+  target) continue ;;
+  sep)
+    at_command=1
+    case "${word}" in
+    '(')
+      # `f()`: the name before it is a function, and its body follows.
+      if ((idx > 0)) && [[ "${kinds[idx - 1]}" == word && "${kinds[idx + 1]-}" == sep && "${words[idx + 1]-}" == ')' ]]; then
+        pending_fn="${words[idx - 1]}"
+        ((idx++))
+        continue
+      fi
+      [[ "${top}" == case ]] && continue
+      opener='('
+      ((idx > 0)) && [[ "${words[idx - 1]}" == '<(' || "${words[idx - 1]}" == '>(' ]] && opener='$('
+      group_open+=("${idx}")
+      group_type+=("${opener}")
+      group_fn+=("${pending_fn}")
+      pending_fn=''
+      ;;
+    '$(')
+      group_open+=("${idx}")
+      group_type+=('$(')
+      group_fn+=('')
+      ;;
+    ')' | '$)')
+      [[ "${top}" == case && "${word}" == ')' ]] && continue
+      [[ "${top}" == '(' || "${top}" == '$(' ]] && closes="${top}"
+      ;;
+    *) ;;
+    esac
+    ;;
+  *)
+    if ((function_word)); then
+      function_word=0
+      pending_fn="${word}"
+      at_command=1
+      continue
+    fi
+    ((at_command)) || continue
+    case "${word}" in
+    function)
+      function_word=1
+      at_command=0
+      ;;
+    '{' | if | while | until | case | for | select)
+      group_open+=("${idx}")
+      group_type+=("${word}")
+      group_fn+=("${pending_fn}")
+      pending_fn=''
+      [[ "${word}" == case || "${word}" == for || "${word}" == select ]] && at_command=0
+      ;;
+    '}') [[ "${top}" == '{' ]] && closes="${top}" ;;
+    fi) [[ "${top}" == if ]] && closes="${top}" ;;
+    'esac') [[ "${top}" == case ]] && closes="${top}" ;;
+    done) [[ "${top}" == while || "${top}" == until || "${top}" == for || "${top}" == select ]] && closes="${top}" ;;
+    then | else | elif | do | '!' | time | coproc) ;;
+    *)
+      # `coproc NAME { ...; }`: NAME names the coprocess, and the group follows.
+      if ((idx > 0)) && [[ "${words[idx - 1]}" == coproc && "${words[idx + 1]-}" == '{' ]]; then
+        continue
+      fi
+      [[ "${word}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]] && continue
+      at_command=0
+      pending_fn=''
+      ;;
+    esac
+    [[ -n "${closes}" ]] && at_command=0
+    ;;
+  esac
+  [[ -n "${closes}" ]] || continue
+  from="${group_open[-1]}"
+  [[ "${closes}" == '$(' ]] || group_closed+=("${from} ${idx}")
+  if [[ -n "${group_fn[-1]}" ]]; then
+    fn_names+=("${group_fn[-1]}")
+    fn_from+=("${from}")
+    fn_to+=("${idx}")
+  fi
+  unset 'group_open[-1]' 'group_type[-1]' 'group_fn[-1]'
+done
+
+# The functions whose body runs git, directly or through another one, and the
+# ones a quoted word that names git defines (`eval 'f() { git diff HEAD; }'`).
+FUNCTION_DEF_RE='(^|[^A-Za-z0-9_.:-])(function[[:space:]]+([A-Za-z_][A-Za-z0-9_.:-]*)|([A-Za-z_][A-Za-z0-9_.:-]*)[[:space:]]*\([[:space:]]*\))'
+grew=1
+while ((grew)); do
+  grew=0
+  for ((k = 0; k < ${#fn_names[@]}; k++)); do
+    [[ "${git_functions}" == *" ${fn_names[k]} "* ]] && continue
+    span_runs_git "${fn_from[k]}" "${fn_to[k]}" || continue
+    git_functions+="${fn_names[k]} "
+    grew=1
+  done
+  for ((k = 0; k < ${#words[@]}; k++)); do
+    [[ "${kinds[k]}" == word && "${words[k]}" == *[[:space:]]* ]] || continue
+    text_runs_git "${words[k]}" || continue
+    rest="${words[k]}"
+    while [[ "${rest}" =~ ${FUNCTION_DEF_RE} ]]; do
+      rest="${rest#*"${BASH_REMATCH[0]}"}"
+      name="${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+      [[ "${git_functions}" == *" ${name} "* ]] && continue
+      git_functions+="${name} "
+      grew=1
+    done
+  done
+done
+
+# A redirection after a group that runs git.
+for span in "${group_closed[@]+"${group_closed[@]}"}"; do
+  read -r from to <<<"${span}"
+  k="${to}"
+  [[ "${kinds[to]}" == sep ]] && k=$((to + 1))
+  command_opens_path "${k}" && span_runs_git "${from}" "${to}" && refuse "${GROUPED_REDIRECT_MSG}"
+done
+
+# A redirection on the call of such a function, or on an eval, or inside the
+# text an eval runs, when that text runs git.
+for ((k = 0; k < ${#words[@]}; k++)); do
+  ((${command_names[k]:-0})) || continue
+  if [[ "${git_functions}" == *" ${words[k]} "* ]]; then
+    command_opens_path "${k}" && refuse "${GROUPED_REDIRECT_MSG}"
+  elif [[ "${words[k]}" == eval ]]; then
+    text=''
+    for ((j = k + 1; j < ${#words[@]}; j++)); do
+      [[ "${kinds[j]}" == sep ]] && break
+      [[ "${kinds[j]}" == word ]] && text+=" ${words[j]}"
+    done
+    text_runs_git "${text}" || continue
+    command_opens_path "${k}" && refuse "${GROUPED_REDIRECT_MSG}"
+    text_opens_path "${text}" && refuse "${GROUPED_REDIRECT_MSG}"
+  fi
+done
+
+# `exec` followed straight by a redirection, read off the string as typed so
+# the text of an eval or a trap counts too (`trap 'exec <.env' DEBUG`). The
+# redirections run to the end of that command. Any later git may read or
+# write through them, so a string that names git anywhere is refused.
+EXEC_REDIRECT_RE='(^|[^A-Za-z0-9_./-])exec[[:space:]]+(([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?[<>&][^;|`'$'\n'']*)'
+if text_names_git "${command_string}"; then
+  rest="${command_string}"
+  while [[ "${rest}" =~ ${EXEC_REDIRECT_RE} ]]; do
+    rest="${rest#*"${BASH_REMATCH[0]}"}"
+    text_opens_path "${BASH_REMATCH[2]}" && refuse "${GROUPED_REDIRECT_MSG}"
+  done
+fi
 
 # env -C in front of git or an allow-listed command (see `check_gated_command`).
 ((saw_env_chdir)) && refuse "${DIRCHANGE_MSG}"

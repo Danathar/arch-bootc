@@ -3572,8 +3572,10 @@ GIT_EXTERNAL_DIFF=/tmp/evil git diff HEAD'
   # `(git diff HEAD) >cosign.pub` and `{ git log --stdin; } <cosign.key`
   # write and read the same files as the refused `git diff HEAD >cosign.pub`
   # and `git log --stdin <cosign.key`, but the redirection stands outside the
-  # git command, and the hook does not charge it to git (issue #355). It does
-  # not need to while nothing here reaches those strings: Claude Code asks
+  # git command. The hook charges it to a git command inside the group since
+  # #835 (tests/test-gate-rows.sh holds those rows), but not to the other
+  # allow-listed commands (issue #355). It does not need to while nothing here
+  # reaches those strings: Claude Code asks
   # before it runs any command that contains a subshell or a brace group,
   # whatever the allow rows say about the command inside ("Contains
   # subshell", "Contains compound_statement"). Checked on 2.1.273 and 2.1.280
@@ -3618,7 +3620,7 @@ GIT_EXTERNAL_DIFF=/tmp/evil git diff HEAD'
     pass "no allow rule reaches a redirection written after a compound command"
   else
     fail "no allow rule reaches a redirection written after a compound command" \
-      "${grouped_rows//$'\n'/ } can let a command that contains a subshell, a brace group or an if/for/while compound run with no prompt, and the hook does not charge a redirection written after the group to the command inside it. Teach the hook that before adding the row."
+      "${grouped_rows//$'\n'/ } can let a command that contains a subshell, a brace group or an if/for/while compound run with no prompt, and the hook charges a redirection written after the group only to a git command inside it. Teach the hook the rest before adding the row."
   fi
   # The settings file has no row of the first list, so the check above passes
   # whatever the filter looks for. These rows hold the filter to its job.
