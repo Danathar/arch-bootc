@@ -658,6 +658,112 @@ cd tests'; git log -1" \
     assert_hook_permits "a directory change inside eval that leaves nothing gated outside is unprompted: ${chdir_command}" \
       "${chdir_command}"
   done
+  # A redirection written after a group, or on a call of a shell function or
+  # an eval, is the redirection of every command inside: bash opens the target
+  # before the command runs. The shared corpus pins the common spellings; these
+  # are the ones its rows do not spell: a group an eval text opens, a function
+  # reached through another, a redirection written before the call, a named
+  # coprocess, an exec in a trap or an eval, and a `function` header.
+  # shellcheck disable=SC2016 # literal shell text: the `$` is not to expand
+  for redirect_command in \
+    "{ eval 'git diff HEAD'; } >.env" \
+    'f() { g; }; g() { git diff HEAD; }; f >.env' \
+    'f() { git diff HEAD; }; >.env f' \
+    'f() { git diff HEAD; }; { f; } >.env' \
+    'f() { git diff HEAD; }; ( f ) >.env' \
+    'coproc NAME { git diff HEAD; } >.env' \
+    'case x in x|esac) git diff HEAD;; esac >.env' \
+    'time -p { git diff HEAD; } >.env' \
+    '{ git diff HEAD; } 2>&1 >.env' \
+    'echo $( ( git diff HEAD ) >.env )' \
+    '{ shellcheck tests/run-tests.sh; } >cosign.pub'; do
+    assert_hook_refuses_naming "the hook refuses a redirection charged to a group or a call: ${redirect_command}" \
+      "${redirect_command}" 'output redirection'
+  done
+  # shellcheck disable=SC2016 # literal shell text: the `$` is not to expand
+  for redirect_command in \
+    '{ git log --stdin; } <.env' \
+    'f() { git log --stdin; }; <.env f' \
+    'while true; do git log --stdin; done <.env' \
+    'function f() { git log --stdin; }; f <.env'; do
+    assert_hook_refuses_naming "the hook refuses an input redirection charged to a group or a call: ${redirect_command}" \
+      "${redirect_command}" 'input redirection'
+  done
+  # shellcheck disable=SC2016 # literal shell text: the `$` is not to expand
+  for redirect_command in \
+    "eval 'git diff HEAD' >.env" \
+    "eval 'git log --stdin' <.env" \
+    "eval 'f() { git diff HEAD; }'; eval f >.env" \
+    "f() { git diff HEAD; }; eval 'f >.env'" \
+    'f() { git diff HEAD; }; eval f >.env'; do
+    assert_hook_refuses_naming "the hook refuses a redirection on an eval that runs git: ${redirect_command}" \
+      "${redirect_command}" 'eval runs the words it is given'
+  done
+  # shellcheck disable=SC2016 # literal shell text: the `$` is not to expand
+  for redirect_command in \
+    'exec >.env; git diff HEAD' \
+    'exec >>.env; git diff HEAD' \
+    'exec &>.env; git diff HEAD' \
+    'exec 3>.env; git diff HEAD >&3' \
+    "eval 'exec >.env'; git diff HEAD" \
+    "trap 'exec >.env' DEBUG; git diff HEAD" \
+    'x=1 exec >.env; git diff HEAD'; do
+    assert_hook_refuses_naming "the hook refuses an exec that opens a file for writing in a string that runs git: ${redirect_command}" \
+      "${redirect_command}" 'an exec in this string opens a file for writing'
+  done
+  # shellcheck disable=SC2016 # literal shell text: the `$` is not to expand
+  for redirect_command in \
+    'exec <.env; git log --stdin' \
+    "trap 'exec <.env' DEBUG; git log --stdin" \
+    "eval 'exec 3<.env'; git log --stdin <&3"; do
+    assert_hook_refuses_naming "the hook refuses an exec that opens a file for reading in a string that reads standard input: ${redirect_command}" \
+      "${redirect_command}" 'an exec in this string opens a file for reading'
+  done
+  # shellcheck disable=SC2016 # literal shell text: the `$` is not to expand
+  assert_hook_refuses_naming "the hook refuses a trap action built by an expansion in a string that runs git" \
+    'a='\''exec <.env'\''; trap "$a" DEBUG; git log --stdin' 'the action of a trap'
+  for chdir_command in \
+    'function f { cd /tmp; }; f; git diff -- x .env' \
+    'function f() { cd /tmp; git diff -- x .env; }; f' \
+    'function f { pushd /tmp; }; f; git log -1' \
+    'function f { if true; then cd /tmp; fi; }; f; git log -1'; do
+    assert_hook_refuses_naming "the hook refuses git after a directory change made inside a function keyword body: ${chdir_command}" \
+      "${chdir_command}" 'blocked: a directory change'
+  done
+  for chdir_command in \
+    'function f { HOME=/tmp; }; f; git log -p' \
+    'function f { local HOME=/tmp; git log -p; }; f' \
+    'function f { unset GIT_CONFIG_COUNT; }; f; git log -p'; do
+    assert_hook_refuses_naming "the hook refuses a settings change made inside a function keyword body: ${chdir_command}" \
+      "${chdir_command}" 'settings environment'
+  done
+  # A group, a function or an eval that runs nothing allow-listed, a
+  # descriptor form, /dev/null, and an exec that opens nothing a command reads
+  # are left alone.
+  # shellcheck disable=SC2016 # literal shell text: the `$` is not to expand
+  for redirect_command in \
+    '{ echo hi; } >out; git log -1' \
+    '( echo hi ) >out; git log -1' \
+    '{ git log -1; } 2>&1' \
+    '( git log -1 ) 2>&1 >&2' \
+    '{ git log --stdin; } </dev/null' \
+    'f() { echo hi; }; f >out; git log -1' \
+    'f() { git log -1; }; g() { echo hi; }; g >out; f' \
+    'f() { git log -1; }; f 2>&1' \
+    'f() { git log -1; }; f >&2' \
+    "eval 'echo hi' >out; git log -1" \
+    "eval 'f() { git log -1; }'; f 2>&1" \
+    "eval 'git log -1' 2>&1" \
+    'coproc git log -1' \
+    'coproc NAME { git log -1; } 2>&1' \
+    'function f { echo hi; }; f >out; git log -1' \
+    'exec </dev/null; git log --stdin' \
+    'exec 2>&1; git log -1' \
+    'exec >/dev/null; git log -1' \
+    "f() { git log -1; }; eval 'f 2>&1'"; do
+    assert_hook_permits "a redirection with nothing gated under it is unprompted: ${redirect_command}" \
+      "${redirect_command}"
+  done
   # env -C behind a program outside that list of seven got through, because
   # only those seven marked the env word after them: `prlimit --nofile=64 env
   # -C /tmp git diff -- x .env` printed /tmp/.env (#759). Any program in
@@ -968,7 +1074,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="3a3a6b6966b494bc9fd7d23e77e7a4c5d7808170aec2abf376df2be7e06ff6bc"
+CORPUS_SHA256="88c73beb7c412f0320d7d0ab5f5a2b755791c1debe42d57c9006d314d11a3645"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is

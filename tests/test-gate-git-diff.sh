@@ -1547,13 +1547,7 @@ if ((settings_readable)); then
     'findmnt -T /srv/a@ -r'
   # The hook re-gates what the permission rules wave through. A command no
   # allow rule covers prompts on its own, and a redirection on another
-  # command of the same string is that command's own. The brace group and
-  # the subshell below are decided by Claude Code itself: it asks before it
-  # runs any command that contains one, whatever the allow rows say
-  # ("Contains compound_statement", "Contains subshell"; 2.1.273 and
-  # 2.1.280), so the hook does not restate that. The check after the
-  # unreachable rows below fails if an allow row that could reach one is
-  # added.
+  # command of the same string is that command's own.
   # shellcheck disable=SC2016 # the substitutions are spellings handed to the hook, not run here
   for redirect_command in \
     'echo x >cosign.pub' \
@@ -1563,8 +1557,8 @@ if ((settings_readable)); then
     'echo x >out; shellcheck tests/run-tests.sh' \
     'shellcheck tests/run-tests.sh | tee out' \
     '>out echo x; podman images' \
-    'bash -n tests/run-tests.sh; { bash -n missing.sh; } >cosign.pub' \
-    '(shellcheck tests/run-tests.sh) >cosign.pub' \
+    'bash -n tests/run-tests.sh; { echo x; } >cosign.pub' \
+    '(echo x) >cosign.pub' \
     'echo x > >(cat >cosign.pub)' \
     'cat < <(podman images)' \
     'cat <(podman images)' \
@@ -1578,6 +1572,29 @@ if ((settings_readable)); then
     'bash -n tests/run-tests.sh # +n' \
     'git diff HEAD # > cosign.pub'; do
     assert_hook_permits "a redirection on a command no allow rule covers is unprompted: ${redirect_command}" \
+      "${redirect_command}"
+  done
+  # A redirection written after a group that holds a gated command is that
+  # command's own: bash opens the target for writing before the command in the
+  # group runs. Claude Code asks before it runs a command that contains a
+  # subshell or a brace group in the default mode, but bypass and auto modes
+  # prompt for nothing, so the hook refuses it itself (the shared refusal
+  # corpus pins the git forms). The same strings with a group that runs
+  # nothing gated, or with a descriptor form, are left alone above and below.
+  for redirect_command in \
+    'bash -n tests/run-tests.sh; { bash -n missing.sh; } >cosign.pub' \
+    '(shellcheck tests/run-tests.sh) >cosign.pub' \
+    '{ podman images; } >cosign.pub' \
+    'if true; then df -T; fi >cosign.pub' \
+    'for i in 1; do findmnt -J; done &>cosign.pub'; do
+    assert_hook_refuses_naming "a redirection after a group holding an allow-listed command is refused: ${redirect_command}" \
+      "${redirect_command}" 'output redirection'
+  done
+  for redirect_command in \
+    '(shellcheck tests/run-tests.sh) 2>&1' \
+    '{ podman images; } >&2' \
+    '{ echo x; } >out; shellcheck tests/run-tests.sh'; do
+    assert_hook_permits "a descriptor form or a group with nothing gated in it is unprompted: ${redirect_command}" \
       "${redirect_command}"
   done
   # The flag that undoes `bash -n`. `+n` and `+o noexec` turn execution back
@@ -3571,21 +3588,23 @@ GIT_EXTERNAL_DIFF=/tmp/evil git diff HEAD'
   # compound command:
   # `(git diff HEAD) >cosign.pub` and `{ git log --stdin; } <cosign.key`
   # write and read the same files as the refused `git diff HEAD >cosign.pub`
-  # and `git log --stdin <cosign.key`, but the redirection stands outside the
-  # git command, and the hook does not charge it to git (issue #355). It does
-  # not need to while nothing here reaches those strings: Claude Code asks
-  # before it runs any command that contains a subshell or a brace group,
-  # whatever the allow rows say about the command inside ("Contains
-  # subshell", "Contains compound_statement"). Checked on 2.1.273 and 2.1.280
-  # with `Bash(git diff:*)` and `Bash(git log:*)` allowed, in the default and
-  # acceptEdits modes, and in both the `:*` and the ` *` spelling used here;
-  # the `if`, `for`, `while` and function forms were asked the same way
-  # ("Contains if_statement" and so on). The one way such a string ran with
-  # no prompt was a row that names the grouped string itself
-  # (`Bash({ git diff HEAD; } >out3.txt)` ran exactly that string), or a row
-  # that allows everything (`Bash`, `Bash(*)`). A wildcard row whose fixed
-  # part opens a compound (`Bash(if true:*)`) matches such a string the same
-  # way. This fails if a row like that is added.
+  # and `git log --stdin <cosign.key`, and the hook charges the redirection
+  # to the command inside the group (see the rows above and the shared
+  # refusal corpus). That is defence in depth: Claude Code asks before it runs
+  # any command that contains a subshell or a brace group, whatever the allow
+  # rows say about the command inside ("Contains subshell", "Contains
+  # compound_statement"; checked on 2.1.273 and 2.1.280 with `Bash(git
+  # diff:*)` and `Bash(git log:*)` allowed, in the default and acceptEdits
+  # modes, and in both the `:*` and the ` *` spelling used here; the `if`,
+  # `for`, `while` and function forms were asked the same way, "Contains
+  # if_statement" and so on), and bypass and auto modes prompt for nothing.
+  # The one way such a string ran with no prompt was a row that names the
+  # grouped string itself (`Bash({ git diff HEAD; } >out3.txt)` ran exactly
+  # that string), or a row that allows everything (`Bash`, `Bash(*)`). A
+  # wildcard row whose fixed part opens a compound (`Bash(if true:*)`)
+  # matches such a string the same way. This fails if a row like that is
+  # added, so a string the allow list could wave through is never the only
+  # thing between a redirection and a protected file.
   #
   # What counts: a row naming a compound command has a parenthesis or a brace
   # in it, or, for the keyword forms (`if ...; then ...; fi >f`), what ends
@@ -3618,7 +3637,7 @@ GIT_EXTERNAL_DIFF=/tmp/evil git diff HEAD'
     pass "no allow rule reaches a redirection written after a compound command"
   else
     fail "no allow rule reaches a redirection written after a compound command" \
-      "${grouped_rows//$'\n'/ } can let a command that contains a subshell, a brace group or an if/for/while compound run with no prompt, and the hook does not charge a redirection written after the group to the command inside it. Teach the hook that before adding the row."
+      "${grouped_rows//$'\n'/ } can let a command that contains a subshell, a brace group or an if/for/while compound run with no prompt, so a redirection written after the group would be the only thing the hook sees. Review the row before adding it."
   fi
   # The settings file has no row of the first list, so the check above passes
   # whatever the filter looks for. These rows hold the filter to its job.

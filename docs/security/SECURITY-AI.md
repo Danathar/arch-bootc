@@ -277,7 +277,11 @@ must be described as such.
   `if cd /tmp; then git diff -- x .env; fi` and `! cd /tmp || git diff -- x
   .env` are refused as the directory change described below, and `if true;
   then unset GIT_CONFIG_COUNT; git log -p; fi` as taking the settings
-  environment away.
+  environment away. A `function NAME` header is read like `NAME()`: the
+  keyword and the name are the definition's, and the first word of the body
+  stands where a command name does, so `function f { cd /tmp; }; f; git diff --
+  x .env` is refused as a directory change and `function f { HOME=/tmp; }; f;
+  git log -p` as changing the settings environment.
 
   The shell has its own spelling of the write, and it is the older one: an
   output redirection inside a git invocation — `git diff HEAD >cosign.pub`,
@@ -289,13 +293,33 @@ must be described as such.
   input redirections from a file the read test below allows, and a
   redirection on another command of the same string
   (`echo x >out; git diff HEAD`, `git diff HEAD | jq . > out`) are not
-  affected. A redirection written after a subshell or a brace group
-  (`(git diff HEAD) >cosign.pub`, `{ git log --stdin; } <cosign.key`,
-  `(shellcheck -) <cosign.key`) is not charged to the command inside, here or
-  in the rules for the other allow-listed commands below: Claude Code asks
-  before it runs any command that contains a subshell or a brace group,
-  whatever the allow rows say, and `tests/test-gate-git-diff.sh` fails if an
-  allow row that could reach one is added.
+  affected. A redirection written after a group is the redirection of every
+  command inside it, so it is held to the rule of the commands in the group:
+  the `}` of a brace group, the `)` of a subshell, and the `fi`, `done` or
+  `esac` that ends an `if`, a loop or a `case` (a `coproc` group, with or
+  without its name, as well) charge a write to git and to every other
+  allow-listed command inside (`{ git diff HEAD; } >cosign.pub`,
+  `(shellcheck tests/run-tests.sh) >cosign.pub`), and a read of a denied path
+  to git (`( git log --stdin ) <.env`). The same holds for a call of a shell
+  function whose body runs such a command, however the function is defined
+  (`f() { git diff HEAD; }; f >.env`, `function f { git diff HEAD; }; f
+  >.env`, a body that calls another function), and for an `eval` whose text
+  runs git, defines a function that runs it, or calls one
+  (`eval 'git diff HEAD' >.env`, `eval 'f() { git diff HEAD; }'; f >.env`,
+  `eval 'f >.env'`). A group, a function or an eval text that runs nothing
+  allow-listed, and a descriptor form (`{ git log -1; } 2>&1`), are not
+  affected. Claude Code asks before it runs a command that contains a subshell
+  or a brace group in the default mode, but bypass and auto modes prompt for
+  nothing, so the hook does not rest on that, and `tests/test-gate-git-diff.sh`
+  still fails if an allow row that could reach a grouped string is added.
+  An `exec` that opens a file for the shell itself reaches every later command
+  the same way: `exec <.env; git log --stdin` prints the first line of the
+  file, and `exec >.env; git diff HEAD` writes the diff into it, so in a string
+  that runs git an `exec` with a redirection to a path other than `/dev/null`
+  is refused, written on its own, in the text of an `eval` or in the action of
+  a `trap` (and a `trap` action built with `$` or a backtick is refused, since
+  its text is only known when it fires). An `exec` input redirection is refused
+  only when the string also reads revisions from standard input (`--stdin`).
 
   The read half has a shell spelling of its own as well. An unquoted leading
   `~` is `$HOME` to Bash and a literal `~` to a scan of the typed words, and
