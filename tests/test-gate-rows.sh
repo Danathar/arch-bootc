@@ -1147,6 +1147,8 @@ cd tests'; git log -1" \
     "eval 'git diff HEAD' \`true; true\` >.env" \
     "eval 'git diff HEAD' \$(echo ')') >.env" \
     "eval \$(true) -- 'git diff HEAD' >.env" \
+    "eval \$(true) -- '{ git diff HEAD; }' >.env" \
+    "eval 'git diff HEAD' x\$(true)" \
     "eval 'git diff HEAD' \`true;\` >.env" \
     "eval 'f() { git diff HEAD; }'; eval true \$(true); f >.env"; do
     assert_hook_refuses_naming "an eval's literal text is read past a substitution: ${eval_command}" \
