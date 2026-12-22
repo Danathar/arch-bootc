@@ -323,6 +323,11 @@ must be described as such.
   this shell as well, and is read the same way (`mapfile -C 'exec >.env;:'
   -c 1 a <<<x; git diff HEAD`, `mapfile -tC 'eval $x' -c 1 a <<<x; git log
   -1`), in either spelling of the option (`-C TEXT`, `-CTEXT`). The
+  callback is also read in its place as a group, as an eval's text is, so
+  an eval, a trap or another mapfile inside it is read down to the commands
+  at the bottom (`mapfile -C 'eval "exec >.env";:' -c 1 a <<<x; git diff
+  HEAD`, `mapfile -C 'trap "exec >.env" DEBUG;:' -c 1 a <<<x; git diff
+  HEAD`). The
   text of every `eval` that starts a command is read in its place, wherever
   that eval stands (inside a group or a function body, nested in another
   eval, or behind `builtin` or `command`), so `eval 'git diff HEAD' >.env`,

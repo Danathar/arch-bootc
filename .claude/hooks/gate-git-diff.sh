@@ -4526,7 +4526,9 @@ text_execs_an_input() {
 # fed here one at a time: `map_callback` is set to the callback text when the
 # word holds one, `map_next` is the option letter whose value is the word
 # after, and `map_done` is set once the options end (`--`, or the first word
-# that is no option, the array name). Each of `-d -n -O -s -u -C -c` takes a
+# that is no option, the array name). The callback is also read in its place
+# as eval's text is, by the re-reading at the end, so an eval, a trap or a
+# mapfile nested in it is read down to the commands at the bottom. Each of `-d -n -O -s -u -C -c` takes a
 # value, the rest of its own word or the next word, so a `C` that is inside
 # another option's value (`-d C`, `-dC`) is not a callback.
 map_next='' map_done=0 map_callback=''
@@ -4866,15 +4868,26 @@ if mentions_gated_command "${command_string}"; then
   [[ "${command_string}" =~ \([[:space:]]*\)|(^|[^A-Za-z0-9_])function[[:space:]] ]] && eval_defines_function=1
   eval_limit=${#command_string} # the start of the last replacement, so two never overlap
   for ((e = ${#words[@]} - 1; e >= 0; e--)); do
-    if ! { [[ "${kinds[e]}" == word && "${words[e]}" == eval ]] && ((${command_names[e]:-0})); }; then
+    if ! { [[ "${kinds[e]}" == word ]] && ((${command_names[e]:-0})); }; then
       continue
     fi
+    # A mapfile or readarray stands in the same way, its -C callback being
+    # the text it runs (`mapfile -C 'eval "exec >.env";:' -c 1 a <<<x; git
+    # diff HEAD` wrote the diff into .env, as did a callback that nests a
+    # trap or another mapfile; review on arch-bootc#841). Its other operands
+    # are options and the array name, not text, so they are not read for a `$`.
+    eval_is_map=0
+    case "${words[e]}" in
+    eval) ;;
+    mapfile | readarray) eval_is_map=1 ;;
+    *) continue ;;
+    esac
     ((${body_flags[e]:-0})) && continue
     eval_first=${e}
     while ((eval_first > 0)) && [[ "${kinds[eval_first - 1]}" != sep ]]; do ((eval_first--)); done
     eval_last=${e}
     while ((eval_last + 1 < ${#words[@]})) && [[ "${kinds[eval_last + 1]}" != sep ]]; do ((eval_last++)); done
-    for ((k = e + 1; k <= eval_last; k++)); do
+    for ((k = e + 1; k <= eval_last && !eval_is_map; k++)); do
       eval_operand="${raw_words[k]}"
       while [[ "${eval_operand}" =~ ${EVAL_SINGLE_QUOTED_RE} ]]; do
         eval_operand="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
@@ -4884,10 +4897,12 @@ if mentions_gated_command "${command_string}"; then
     eval_end=${#command_string}
     if ((eval_last + 1 < ${#words[@]})); then
       # shellcheck disable=SC2016 # the literal `$(` is the separator's name
-      case "${words[eval_last + 1]}" in
-      '$(' | '(' | '`') refuse "${EVAL_SUBST_MSG}" ;;
-      *) ;;
-      esac
+      if ((!eval_is_map)); then
+        case "${words[eval_last + 1]}" in
+        '$(' | '(' | '`') refuse "${EVAL_SUBST_MSG}" ;;
+        *) ;;
+        esac
+      fi
       eval_end=${entry_ends[eval_last + 1]}
     fi
     eval_start=0
@@ -4898,6 +4913,7 @@ if mentions_gated_command "${command_string}"; then
     eval_before=''
     eval_operands=0
     eval_special=0
+    map_next='' map_done=0
     for ((k = eval_first; k <= eval_last; k++)); do
       if [[ "${kinds[k]}" == target ]]; then
         eval_targets+=" ${redirects[k]}${raw_words[k]}"
@@ -4911,6 +4927,11 @@ if mentions_gated_command "${command_string}"; then
         *) eval_before+="${raw_words[k]} " ;;
         esac
       elif ((k > e)); then
+        if ((eval_is_map)); then
+          mapfile_callback_step "${raw_words[k]}"
+          [[ -n "${map_callback}" ]] && eval_text+="${map_callback}"$'\n'
+          continue
+        fi
         unquote_word "${raw_words[k]}"
         if ((eval_operands == 0)) && [[ "${unquoted}" == -- ]]; then
           eval_operands=1
@@ -4920,6 +4941,7 @@ if mentions_gated_command "${command_string}"; then
         eval_text+="${unquoted} "
       fi
     done
+    ((eval_is_map)) && [[ -z "${eval_text}" ]] && continue
     [[ "${eval_text}" == *[\<\>\(\)\{\}]* || " ${eval_text}" == *[[:space:]]function[[:space:]]* ]] && eval_special=1
     mentions_gated_command "${eval_text}" && eval_special=1
     ((eval_defines_function)) && eval_special=1

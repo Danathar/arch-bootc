@@ -1067,6 +1067,11 @@ cd tests'; git log -1" \
     'readarray -C '\''true && exec >.env'\'' -c 1 a <<<x; git log -1' \
     'command mapfile -C '\''exec >.env'\'' -c 1 a <<<x; git log -1' \
     'builtin readarray -C '\''x=1 exec >.env'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C '\''eval "exec >.env";:'\'' -c 1 a <<<x; git diff HEAD' \
+    'mapfile -C '\''trap "exec >.env" DEBUG;:'\'' -c 1 a <<<x; git diff HEAD' \
+    'mapfile -C '\''readarray -C "exec >.env;:" -c 1 b <<<y;:'\'' -c 1 a <<<x; git diff HEAD' \
+    'mapfile -tC '\''eval "eval \"exec 3>cosign.pub\"";:'\'' -c 1 a <<<x; git diff HEAD >&3' \
+    'command mapfile -C '\''eval "exec >.env"'\'' -c 1 a <<<x; git log -1' \
     'eval '\''exec >.env'\''; git diff HEAD'; do
     assert_hook_refuses_naming "an exec that opens a file for writing is refused beside git or an allow-listed command: ${exec_command}" \
       "${exec_command}" 'an exec in this string opens a file for writing'
@@ -1088,6 +1093,9 @@ cd tests'; git log -1" \
     'trap '\''exec >&-'\'' DEBUG; git log -1' \
     'mapfile -C '\''exec >/dev/null'\'' -c 1 a <<<x; git log -1' \
     'mapfile -C '\''exec >&2'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C '\''eval "exec >/dev/null";:'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C '\''trap "exec >&2" DEBUG;:'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C '\''readarray -C "echo hi" -c 1 b <<<y;:'\'' -c 1 a <<<x; git log -1' \
     'mapfile -C '\''echo hi >out'\'' -c 1 a <<<x' \
     'mapfile -d C a <<<x; git log -1' \
     'mapfile -dC a <<<x; git log -1' \
