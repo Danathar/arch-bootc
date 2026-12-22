@@ -4608,9 +4608,13 @@ text_execs_an_output() {
 # 'command $x' DEBUG` ran the built text with one of these in front of it
 # (review on arch-bootc#841), and so did `trap '2>/dev/null $x' DEBUG`,
 # `trap 'function f { $x; }; f' DEBUG` and `eval 'coproc N { $x; }'`. A `&`
-# that belongs to a redirection (`>&`, `<&`, `&>`) is kept by
-# `text_runs_built_text` as the \001 byte, so it is not read as a separator.
-text_redirect_re='(\{[A-Za-z_][A-Za-z0-9_]*\}|[0-9]*|'$'\001'')(<<<|<>|[<>])[[:space:]]*[^[:space:]]+'
+# that belongs to a redirection (`>&`, `<&`, `&>`), and the `|` of the
+# noclobber `>|`, are kept by `text_runs_built_text` as the \001 byte, so
+# neither is read as a separator. The target may stand after a space
+# (`>& f $x`, `2>& 1 $x`, `>| f $x`: the shell takes `f` or `1` as the target
+# and runs `$x`), so the \001 byte is followed by optional white space before
+# the target word.
+text_redirect_re='(\{[A-Za-z_][A-Za-z0-9_]*\}|[0-9]*|'$'\001'')(<<<|<>|[<>])('$'\001''[[:space:]]+)?[[:space:]]*[^[:space:]]+'
 text_prefix_re='((((function|coproc)[[:space:]]+[^[:space:]]+|if|then|else|elif|do|while|until|time|coproc|builtin|command|exec|[{!]|-[A-Za-z]+|--|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|'"${text_redirect_re}"')[[:space:]]+)*)'
 eval_word_re='^[[:space:]{!]*'"${text_prefix_re}"'eval([[:space:]]|$)'
 built_word_re='^[[:space:]{!]*'"${text_prefix_re}"'\$'
@@ -4631,6 +4635,7 @@ text_runs_built_text() {
   text="${text//>&/>$'\001'}"
   text="${text//<&/<$'\001'}"
   text="${text//&>/$'\001'>}"
+  text="${text//>|/>$'\001'}"
   text="${text//[$';|&()']/$'\n'}"
   while IFS= read -r piece; do
     bare="${piece//[\"\']/}"

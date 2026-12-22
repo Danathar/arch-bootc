@@ -1161,6 +1161,15 @@ cd tests'; git log -1" \
     'trap '\''command 2>/dev/null $x'\'' DEBUG; git log -1' \
     'trap '\''if :; then 2>/dev/null eval $x; fi'\'' DEBUG; git log -1' \
     'trap '\''2>&1 eval $x'\'' DEBUG; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; trap '\''>& f $x'\'' DEBUG; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; trap '\''2>& 1 $x'\'' DEBUG; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; trap '\''<& 0 $x'\'' DEBUG; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; trap '\''>|f $x'\'' DEBUG; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; trap '\''2>|f $x'\'' DEBUG; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; trap '\''>| f $x'\'' DEBUG; git log -1' \
+    'trap '\''>& f eval $x'\'' DEBUG; git log -1' \
+    'trap '\''>|f eval $x'\'' DEBUG; git log -1' \
+    'eval '\''>|f $x'\''; git log -1' \
     'trap '\''function f { $x; }; f'\'' DEBUG; git log -1' \
     'trap '\''function f { eval $x; }; f'\'' DEBUG; git log -1' \
     'trap '\''coproc N { $x; }'\'' DEBUG; git log -1' \
@@ -1191,6 +1200,10 @@ cd tests'; git log -1" \
     'trap '\''echo hi 2>/dev/null'\'' DEBUG; git log -1' \
     'trap '\''2>/dev/null echo $x'\'' DEBUG; git log -1' \
     'trap '\''2>&1 echo hi'\'' DEBUG; git log -1' \
+    'trap '\''2>& 1 echo hi'\'' DEBUG; git log -1' \
+    'trap '\''>& f echo $x'\'' DEBUG; git log -1' \
+    'trap '\''>|f echo hi'\'' DEBUG; git log -1' \
+    'trap '\''>| f echo $x'\'' DEBUG; git log -1' \
     'trap '\''echo hi &>out $x'\'' DEBUG; git log -1' \
     'trap '\''> $x'\'' DEBUG; git log -1' \
     'trap '\''echo hi & echo $x'\'' DEBUG; git log -1' \
