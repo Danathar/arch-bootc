@@ -299,13 +299,19 @@ must be described as such.
   >.env`, `{ shellcheck -; } <.env`, `function f { ...; }`, a body that
   calls another such function), and an `exec` that opens a file for the
   shell itself in a string that runs one of the three (`exec <.env; git log
-  --stdin`, `exec <.env; shellcheck -`, also in `eval` or `trap` text). The
-  text of every `eval` that starts a command is read in its place, wherever
-  that eval stands (inside a group or a function body, nested in another
-  eval, or behind `builtin` or `command`), so `eval 'git diff HEAD' >.env`,
-  `{ eval 'git diff HEAD'; } >.env`, `builtin eval 'git diff HEAD' >.env`
-  and `eval 'f() { git diff HEAD; }'; f >.env` are refused as the typed
-  forms are. Claude Code asks
+  --stdin`, `exec <.env; shellcheck -`, also in `eval` or `trap` text). An
+  `exec` that opens a file for writing (`exec >cosign.pub; git diff HEAD`,
+  `exec 3>.env`, `>>`, `>|`, `&>`, `>&file`) is refused in a string that
+  runs git or an allow-listed command, also in `eval` or `trap` text;
+  `/dev/null` and the descriptor forms (`exec 2>&1`, `exec >&-`) are not
+  affected. The text of every `eval` that starts a command is read in its
+  place, wherever that eval stands (inside a group or a function body,
+  nested in another eval, or behind `builtin` or `command`), so `eval 'git
+  diff HEAD' >.env`, `{ eval 'git diff HEAD'; } >.env`, `builtin eval 'git
+  diff HEAD' >.env` and `eval 'f() { git diff HEAD; }'; f >.env` are
+  refused as the typed forms are. An eval whose command also holds a
+  substitution (`eval 'git diff HEAD' >.env $(true)`) has its literal text
+  and every redirection of its command read the same way. Claude Code asks
   before it runs a compound command in the default mode, but bypass and auto
   modes ask nothing, and `tests/test-gate-git-diff.sh` still fails if an
   allow row that could reach a group is added.

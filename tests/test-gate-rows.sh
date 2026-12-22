@@ -1065,6 +1065,96 @@ cd tests'; git log -1" \
     assert_hook_refuses_naming "the text eval runs is read in its place: ${eval_command}" \
       "${eval_command}" 'eval runs its operands as shell text'
   done
+  # An exec that opens a file for writing for the shell is refused beside
+  # git or an allow-listed command, as the write on that command is: every
+  # later command of the string writes into the file. The same holds for an
+  # exec in the action of a trap or the text of an eval.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for exec_command in \
+    'exec >.env; git diff HEAD' \
+    'exec >cosign.pub; git diff HEAD' \
+    'exec 3>.env; git diff HEAD >&3' \
+    'exec >>.env; git diff HEAD' \
+    'exec &>.env; git log -1' \
+    'exec >&.env; git log -1' \
+    'exec >|.env; git log -1' \
+    'exec {fd}>.env; git log -1' \
+    'exec >out.txt; git log -1' \
+    'exec <>revs.txt; git log -1' \
+    'exec > >(cat); git log -1' \
+    'exec >out; podman images' \
+    'exec >out; shellcheck tests/run-tests.sh' \
+    '{ exec >.env; git diff HEAD; }' \
+    'exec >.env; bash -c '\''git diff HEAD'\''' \
+    'trap '\''exec >.env'\'' DEBUG; git diff HEAD' \
+    'trap '\''exec 2>&1 >.env'\'' DEBUG; git log -1' \
+    'eval '\''exec >.env'\''; git diff HEAD'; do
+    assert_hook_refuses_naming "an exec that opens a file for writing is refused beside git or an allow-listed command: ${exec_command}" \
+      "${exec_command}" 'an exec in this string opens a file for writing'
+  done
+  # The exec spellings that stay allowed: /dev/null, a descriptor form, a
+  # string with nothing gated in it, a write on a command of its own, and a
+  # trap action whose write is on a later command of the action.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for exec_command in \
+    'exec >/dev/null; git log -1' \
+    'exec 2>/dev/null; git log -1' \
+    'exec &>/dev/null; git log -1' \
+    'exec >&-; git log -1' \
+    'exec 3>&-; git log -1' \
+    'exec >&2; git log -1' \
+    'exec >out; ls' \
+    'exec <.env; podman images' \
+    'exec 2>&1; echo hi >out; git log -1' \
+    'trap '\''exec 2>&1'\'' DEBUG; git log -1' \
+    'trap '\''exec >/dev/null'\'' DEBUG; git log -1' \
+    'trap '\''exec 2>&1 && echo hi >out'\'' DEBUG; git log -1' \
+    'trap '\''exec 2>&1 || echo hi >out'\'' DEBUG; git log -1' \
+    'trap '\''exec 2>&1; echo hi >out'\'' DEBUG; git log -1' \
+    'eval '\''exec 2>&1'\''; git log -1'; do
+    assert_hook_permits "an exec that writes no path, or writes beside nothing gated, is unprompted: ${exec_command}" \
+      "${exec_command}"
+  done
+  # An eval whose command goes on past a substitution, a process
+  # substitution or a backtick pair still has its literal operands and every
+  # redirection of its command read as the group it runs, with the functions
+  # defined before it: the substitution's output is more text, and the rest
+  # stays what it was.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for eval_command in \
+    "eval 'git diff HEAD' >.env \$(true)" \
+    "eval 'git diff HEAD' \$(true) >.env" \
+    "eval 'git diff HEAD' \$(true) >cosign.pub" \
+    "eval 'git diff HEAD' >.env \`true\`" \
+    "eval 'git diff HEAD' \`true\` >.env" \
+    "eval 'git diff HEAD' >.env <(true)" \
+    "eval 'git diff HEAD' <(true) >.env" \
+    "eval 'git diff HEAD' \$( (true) ) >.env" \
+    "eval 'git diff HEAD' \$(echo \$(true)) >.env" \
+    "eval 'git log --stdin' <.env \$(true)" \
+    "f() { git diff HEAD; }; eval f \$(true) >.env" \
+    "if true; then eval 'git diff HEAD' \$(true) >.env; fi" \
+    "x=\$(eval 'git diff HEAD' \$(true) >.env)"; do
+    assert_hook_refuses_naming "an eval's literal text is read past a substitution: ${eval_command}" \
+      "${eval_command}" 'eval runs its operands as shell text'
+  done
+  # Its neighbours that stay allowed: no redirection, a descriptor form, a
+  # redirection on the next command, and an eval inside a backtick pair,
+  # whose closing backtick ends its command.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for eval_command in \
+    "eval 'git diff HEAD' \$(true)" \
+    "eval 'git log -1' \$(true) 2>&1" \
+    "eval 'git log -1' \$(true); echo hi >out" \
+    "eval 'git log -1' \`true\`; echo hi >out" \
+    "eval 'git log -1' <(true); echo hi >out" \
+    "eval 'git log -1' \$( (true) ); echo hi >out" \
+    "eval 'git log -1' \$(echo \$(true)); echo hi >out" \
+    "x=\$(eval 'git log -1' \$(true)); echo hi >out" \
+    "echo \`eval 'git log -1' \$(true)\` \`>.env\`"; do
+    assert_hook_permits "an eval read past a substitution adds nothing its text does not run: ${eval_command}" \
+      "${eval_command}"
+  done
   for function_command in \
     'function f { cd /tmp; }; f; git diff -- x .env' \
     'function f { cd /tmp; git diff -- x .env; }; f' \
