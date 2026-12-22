@@ -4632,12 +4632,28 @@ built_word_re='^[[:space:]{!]*'"${text_prefix_re}"'\$'
 text_runs_built_text() {
   local text="$1" piece bare rest plain inner
   [[ "${text}" == *'`'* ]] && return 0
+  # A backslash-escaped `\`, `>`, `<`, `&` or `|` is a literal character, not
+  # an operator: `echo \>|$x` is an `echo` and then `$x` as a command of its
+  # own, and the rewrites below must not take the escaped `>` and the real `|`
+  # for one `>|` (review on arch-bootc#841). Each is held as a control byte
+  # (`\\` first, so `\\>|` keeps its real `>|`) until the text is split, then
+  # put back in the piece.
+  text="${text//\\\\/$'\002'}"
+  text="${text//\\>/$'\003'}"
+  text="${text//\\</$'\004'}"
+  text="${text//\\&/$'\005'}"
+  text="${text//\\|/$'\006'}"
   text="${text//>&/>$'\001'}"
   text="${text//<&/<$'\001'}"
   text="${text//&>/$'\001'>}"
   text="${text//>|/>$'\001'}"
   text="${text//[$';|&()']/$'\n'}"
   while IFS= read -r piece; do
+    piece="${piece//$'\002'/\\\\}"
+    piece="${piece//$'\003'/\\>}"
+    piece="${piece//$'\004'/\\<}"
+    piece="${piece//$'\005'/'\&'}" # quoted, so patsub_replacement keeps the & literal
+    piece="${piece//$'\006'/\\|}"
     bare="${piece//[\"\']/}"
     [[ "${bare}" =~ ${built_word_re} ]] && return 0
     [[ "${bare}" =~ ${eval_word_re} ]] || continue

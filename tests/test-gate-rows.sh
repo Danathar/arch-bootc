@@ -1170,6 +1170,12 @@ cd tests'; git log -1" \
     'trap '\''>& f eval $x'\'' DEBUG; git log -1' \
     'trap '\''>|f eval $x'\'' DEBUG; git log -1' \
     'eval '\''>|f $x'\''; git log -1' \
+    'trap '\''echo \>|$x'\'' DEBUG; git log -1' \
+    'trap '\''echo a\>|$x'\'' DEBUG; git log -1' \
+    'trap '\''echo \>&$x'\'' DEBUG; git log -1' \
+    'trap '\''echo \<&$x'\'' DEBUG; git log -1' \
+    'trap '\''echo \&|$x'\'' DEBUG; git log -1' \
+    'trap '\''echo \\\>|$x'\'' DEBUG; git log -1' \
     'trap '\''function f { $x; }; f'\'' DEBUG; git log -1' \
     'trap '\''function f { eval $x; }; f'\'' DEBUG; git log -1' \
     'trap '\''coproc N { $x; }'\'' DEBUG; git log -1' \
@@ -1204,6 +1210,8 @@ cd tests'; git log -1" \
     'trap '\''>& f echo $x'\'' DEBUG; git log -1' \
     'trap '\''>|f echo hi'\'' DEBUG; git log -1' \
     'trap '\''>| f echo $x'\'' DEBUG; git log -1' \
+    'trap '\''echo \\>|$x'\'' DEBUG; git log -1' \
+    'trap '\''echo \>|echo $x'\'' DEBUG; git log -1' \
     'trap '\''echo hi &>out $x'\'' DEBUG; git log -1' \
     'trap '\''> $x'\'' DEBUG; git log -1' \
     'trap '\''echo hi & echo $x'\'' DEBUG; git log -1' \
