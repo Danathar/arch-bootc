@@ -308,7 +308,12 @@ must be described as such.
   the string runs is refused in such a string too: one whose command holds a
   `$(...)`, a backtick or a process substitution, or a `$` outside single
   quotes in an operand (`eval $(printf 'git diff HEAD >.env')`, `eval 'git
-  diff' $(printf '>.env')`, `eval $x`), since nothing here sees that text. The
+  diff' $(printf '>.env')`, `eval $x`), since nothing here sees that text.
+  The same holds for the text an `eval` or a `trap` runs: an `eval` inside it
+  with a `$` outside single quotes (`trap 'eval $x' DEBUG`), a backtick in
+  it, or a command in it that starts with a `$` (`eval '$x'`, `trap '$x'
+  DEBUG`) is refused, since the variable can hold `eval git diff HEAD
+  >.env`. The
   text of every `eval` that starts a command is read in its place, wherever
   that eval stands (inside a group or a function body, nested in another
   eval, or behind `builtin` or `command`), so `eval 'git diff HEAD' >.env`,

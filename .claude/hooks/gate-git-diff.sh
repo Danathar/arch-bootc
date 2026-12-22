@@ -376,7 +376,7 @@ GATED_EXPORT_MSG='blocked: an export in a string that also runs an allow-listed 
 GIT_GLOBAL_MSG='blocked: a git global option written before the subcommand reaches the same primitives from outside the part an allow rule matches. `-c diff.external=/tmp/evil` runs that program once per changed path -- the config spelling of GIT_EXTERNAL_DIFF, verified against git 2.39.5 -- and `-c core.sshCommand`, `-c credential.helper` and `-c alias.x=!cmd` are the same shape; `--config-env` names an environment variable to take the value from; `-C <dir>` moves git to another directory, so `git -C /home/<user> diff -- .netrc .profile` printed a file outside this checkout while the containment test below resolved both operands inside it; and `--exec-path` is the value form of GIT_EXEC_PATH, which the environment rule refuses in every other spelling. `--git-dir <dir>` and `--bare` (which is `--git-dir=.`) point git at another repository and so at its config: a bare repository committed into a branch names a diff.x.textconv program that `git --git-dir=evil log -p` runs, and safe.bareRepository=explicit in .claude/settings.json allows exactly this spelling, because naming the directory is what makes it explicit; and `--work-tree <dir>` makes git compare tracked paths against another directory, which prints a file outside this checkout as -C does. So -c, -C, --config-env, --exec-path, --git-dir, --bare and --work-tree are refused in a git invocation rather than stepped over. The options that only rename what git reports -- --namespace, --super-prefix, --attr-source -- are stepped over as before, so the subcommand behind them is still found. A `-c` after the subcommand is git'"'"'s combined-diff flag and is not affected.'
 
 # shellcheck disable=SC2016 # the message quotes shell spellings as literal text
-EVAL_SUBST_MSG='blocked: an eval in this string runs text that is built when the string runs: its command holds a $(...) or backtick substitution, a <(...) or >(...) process substitution, or a $ outside single quotes in an operand ($x, ${x}, $'"'"'...'"'"', $((...))). eval runs whatever that prints or holds as shell text in this shell, so `eval $(printf '"'"'git diff HEAD >.env'"'"')`, `eval '"'"'git diff'"'"' $(printf '"'"'>.env'"'"')` and `x='"'"'git diff HEAD >.env'"'"'; eval $x` write the diff into .env, and this gate never sees that text. This string also runs git or an allow-listed command, so it is refused whatever the text turns out to be. Write the command eval would run out in full, or keep its $ inside single quotes.'
+EVAL_SUBST_MSG='blocked: an eval in this string runs text that is built when the string runs: its command holds a $(...) or backtick substitution, a <(...) or >(...) process substitution, or a $ outside single quotes in an operand ($x, ${x}, $'"'"'...'"'"', $((...))). eval runs whatever that prints or holds as shell text in this shell, so `eval $(printf '"'"'git diff HEAD >.env'"'"')`, `eval '"'"'git diff'"'"' $(printf '"'"'>.env'"'"')` and `x='"'"'git diff HEAD >.env'"'"'; eval $x` write the diff into .env, and this gate never sees that text. This string also runs git or an allow-listed command, so it is refused whatever the text turns out to be. The text of an eval or a trap is read the same way: a backtick in it, an eval inside it with a $ outside single quotes, or a command in it that starts with a $ (`trap` or `eval` of just $x, quoted or not) runs whatever the variable holds, and it may hold `eval git diff HEAD >.env`. Write the command eval would run out in full, or keep its $ inside single quotes.'
 
 # A single-quoted span of an operand as typed, taken out to find a `$` outside it.
 EVAL_SINGLE_QUOTED_RE="^([^']*)'[^']*'(.*)\$"
@@ -4598,22 +4598,66 @@ text_execs_an_output() {
   return 1
 }
 
+# Whether shell text, as `eval` or a trap runs it, builds what it runs when it
+# runs. The text is read the way `text_execs_an_output` reads it, and is built
+# when: it holds a backtick; a command in it starts with a `$` (`$x`, `"$x"`,
+# `${x}`, `$(...)`), since the variable may hold `eval git diff HEAD >.env`;
+# or a command in it is an `eval` whose operands hold a `$` outside single
+# quotes, or whose own text is built in turn, read by the same rules once its
+# quotes are removed (`eval '$x'` runs `$x`). The top-level eval operands are
+# read for the `$` above this; the text of an eval inside an eval or a trap is
+# read only here, and `trap 'eval $x' DEBUG; git log -1` wrote the diff into
+# .env with nothing else to see it (review on arch-bootc#841).
+eval_word_re='^[[:space:]{!]*((builtin|command|-p|--|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*eval([[:space:]]|$)'
+text_runs_built_text() {
+  local text="$1" piece bare rest plain inner
+  [[ "${text}" == *'`'* ]] && return 0
+  text="${text//[$';|&()']/$'\n'}"
+  while IFS= read -r piece; do
+    bare="${piece//[\"\']/}"
+    [[ "${bare}" =~ ^[[:space:]{!]*\$ ]] && return 0
+    [[ "${bare}" =~ ${eval_word_re} ]] || continue
+    rest="${piece#*eval}"
+    plain="${rest}"
+    while [[ "${plain}" =~ ${EVAL_SINGLE_QUOTED_RE} ]]; do
+      plain="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+    done
+    [[ "${plain}" == *\$* ]] && return 0
+    unquote_word "${rest}"
+    inner="${unquoted}"
+    text_runs_built_text "${inner}" && return 0
+  done <<<"${text}"
+  return 1
+}
+
 if mentions_gated_command "${command_string}"; then
   exec_named=0  # a word of this command is an exec in a command name's place
   exec_writes=0 # a redirection of this command opens a path for writing
-  exec_text=0   # this command is an eval or a trap, whose words are shell text
+  exec_text=0 text_words='' # this command is an eval or a trap, whose words are shell text; the words so far, joined
   for ((idx = 0; idx <= ${#words[@]}; idx++)); do
     if ((idx == ${#words[@]})) || [[ "${kinds[idx]}" == sep ]]; then
       ((exec_named && exec_writes)) && refuse "${EXEC_WRITE_MSG}"
+      [[ -n "${text_words}" ]] && text_runs_built_text "${text_words}" && refuse "${EVAL_SUBST_MSG}"
       exec_named=0
       exec_writes=0
-      exec_text=0
+      exec_text=0 text_words=''
     elif [[ "${kinds[idx]}" == target ]]; then
       exec_target_writes "${redirects[idx]}" "${words[idx]}" && exec_writes=1
     else
       ((${exec_names[idx]:-0})) && exec_named=1
-      ((exec_text)) && text_execs_an_output "${words[idx]}" && refuse "${EXEC_WRITE_MSG}"
-      ((${command_names[idx]:-0})) && [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]] && exec_text=1
+      if ((exec_text)); then
+        text_execs_an_output "${words[idx]}" && refuse "${EXEC_WRITE_MSG}"
+        # eval joins its operands into the text it runs, and a trap's action is
+        # the first of its own, so the words are read joined, a leading `--`
+        # the command's own and left out. What follows a trap's action is a
+        # signal name, which reads as a word of no command.
+        if [[ -n "${text_words}" || "${words[idx]}" != -- ]]; then
+          unquote_word "${raw_words[idx]}"
+          text_words+="${unquoted} "
+        fi
+      elif ((${command_names[idx]:-0})) && [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]]; then
+        exec_text=1
+      fi
     fi
   done
 fi

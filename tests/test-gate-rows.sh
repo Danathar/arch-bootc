@@ -1107,6 +1107,52 @@ cd tests'; git log -1" \
     assert_hook_refuses_naming "an eval of text built at run time is refused beside git or an allow-listed command: ${eval_command}" \
       "${eval_command}" 'an eval in this string runs text that is built when the string runs'
   done
+  # The same text inside a trap action or an eval's own text, and an eval text
+  # whose first word is a variable in single quotes, which eval expands when
+  # it runs the text: `x='git diff HEAD >.env'; trap 'eval $x' DEBUG` and
+  # `x='eval git diff HEAD >.env'; eval '$x'` each wrote the diff into .env
+  # and exited 0 (review on #841).
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for eval_command in \
+    'x='\''git diff HEAD >.env'\''; trap '\''eval $x'\'' DEBUG; git log -1' \
+    'x='\''git diff HEAD >.env'\''; trap '\''eval "$x"'\'' DEBUG; git log -1' \
+    'x='\''git diff HEAD >.env'\''; trap '\''eval `echo $x`'\'' DEBUG; git log -1' \
+    'trap '\''eval $(printf hi)'\'' DEBUG; git log -1' \
+    'trap -- '\''eval $x'\'' DEBUG; git log -1' \
+    'trap '\''echo hi; eval $x'\'' EXIT; git log -1' \
+    'trap '\''command eval $x'\'' DEBUG; git log -1' \
+    'trap '\''$x'\'' DEBUG; git log -1' \
+    'trap -- '\''$x'\'' DEBUG; git log -1' \
+    'trap '\''echo hi `date`'\'' DEBUG; git log -1' \
+    'trap '\''eval echo hi $x'\'' DEBUG; git log -1' \
+    'trap '\''true && $x'\'' DEBUG; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; trap "eval '\''\$x'\''" DEBUG; git log -1' \
+    'eval '\''eval $x'\''; git log -1' \
+    'eval '\''echo hi; eval $x'\''; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; eval '\''$x'\''' \
+    'x='\''eval git diff HEAD >.env'\''; eval '\''"$x"'\''' \
+    'eval -- '\''$x'\''; git log -1' \
+    'eval '\''echo hi; $x'\''; git log -1' \
+    'eval echo '\'';'\'' '\''$x'\''; git log -1'; do
+    assert_hook_refuses_naming "an eval or trap text built at run time is refused beside git or an allow-listed command: ${eval_command}" \
+      "${eval_command}" 'an eval in this string runs text that is built when the string runs'
+  done
+  # The same shapes with the text written out, a `$` that is not where a
+  # command or an eval's operand stands, or nothing gated, are unprompted.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for eval_command in \
+    'trap '\''eval "echo hi"'\'' DEBUG; git log -1' \
+    "trap 'eval '\\''echo \$HOME'\\''' DEBUG; git log -1" \
+    'trap '\''echo $HOME'\'' DEBUG; git log -1' \
+    'trap '\''echo hi'\'' EXIT '\''$x'\''; git log -1' \
+    'eval echo '\''$HOME'\''; git log -1' \
+    'eval '\''echo hi'\'' '\''$x'\''; git log -1' \
+    'eval -- '\''echo hi'\''; git log -1' \
+    'trap '\''eval $x'\'' DEBUG; ls' \
+    'eval '\''$x'\''; ls'; do
+    assert_hook_permits "an eval or trap text written out, or a string with nothing gated, is unprompted: ${eval_command}" \
+      "${eval_command}"
+  done
   # A `$` inside single quotes is text eval reads and this gate reads with it,
   # a double-quoted operand holding only a single-quoted span holds no `$`,
   # and a string that runs nothing gated is not read.
@@ -1318,8 +1364,8 @@ cd tests'; git log -1" \
   # command, so a gated body is refused whether or not it is rewritten.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
-    'git log -1; eval '\''$x'\'' >out' \
-    'git log -1; eval '\''{ $x; }'\''' \
+    'git log -1; eval '\''a$x >out'\''' \
+    'git log -1; eval '\''{ a$x; }'\''' \
     "eval -- 'function f { git diff HEAD; }'; f >.env"; do
     assert_hook_refuses_naming "the eval reading keeps what its text runs: ${eval_command}" \
       "${eval_command}" 'eval runs its operands as shell text'
