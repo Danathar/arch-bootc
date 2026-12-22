@@ -1273,6 +1273,7 @@ command_word_pending=1 # the next word of this command may be its name
 after_time=0           # the last name-position word was `time`, whose -p may follow
 after_wrapper=0        # a wrapper ran: every remaining word may be the name
 command_names=()       # 1 at each index that names, or may name, a command
+exec_names=()          # 1 at each index where the exec builtin is the command run
 xargs_wrappers=()      # 1 at each index where `xargs` runs the rest of its command
 argv0_words=()         # 1 at each exec/env option that sets the zeroth argument
 chdir_words=()         # 1 at each env option that changes the directory
@@ -1524,6 +1525,12 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     esac
     after_wrapper=1
     wrapper_name="${wrapper_base}"
+    # An exec in a name position, which the exec pass below reads: a word
+    # that is only spelled exec (`podman exec CTR ls`, `echo exec`) is an
+    # argument to a command that never reaches this test, and opens nothing
+    # for the shell. `command exec`, `builtin exec`, `VAR=1 exec` and `env
+    # exec` all reach it, since each leaves the name still to come.
+    [[ "${wrapper_base}" == exec ]] && exec_names[idx]=1
     [[ "${wrapper_name}" == timeout ]] && wrapper_positional_pending=1
     if [[ "${wrapper_name}" == xargs ]]; then
       xargs_wrappers[idx]=1
@@ -4467,7 +4474,8 @@ done
 # command of its own with no git in it. So when the string names git, bash
 # or shellcheck anywhere, quotes removed -- inside a brace group, or in
 # a command string a child shell inherits the descriptor in (`bash -c 'git
-# log --stdin'`) -- a `<` or `<>` on a command with an `exec` word in it is
+# log --stdin'`) -- a `<` or `<>` on a command that is an `exec` (the exec
+# builtin in a name position, as the writing pass below reads it) is
 # held to the target test `GIT_STDIN_MSG` describes, so `exec <.env; shellcheck
 # -` is refused as `shellcheck - <.env` is. Where the exec stands
 # relative to the command is not weighed, and neither is whether it names a
@@ -4505,9 +4513,12 @@ text_execs_an_input() {
 # the redirection in a command of its own with no git in it (review on
 # arch-bootc#836). So in a string that names git or an allow-listed command
 # anywhere (see `mentions_gated_command`), any operator that opens a path for
-# writing (see `redirection_writes_a_path`) on a command with an `exec` word in
-# it is refused, as it is on git's own command, except a target of /dev/null,
-# which keeps nothing. A descriptor form (`2>&1`, `>&-`) opens no path. The
+# writing (see `redirection_writes_a_path`) on a command that is an `exec`, the
+# builtin in a name position, is refused, as it is on git's own command, except
+# a target of /dev/null, which keeps nothing. A word that is only spelled exec
+# (`podman exec CTR ls >out`, `echo exec >notes`) is an argument, and opens
+# nothing for the shell, so it is not read. A descriptor form (`2>&1`, `>&-`)
+# opens no path. The
 # action a `trap` runs is read the same way, and the text an `eval` runs is
 # read in its place below, where this pass sees its exec.
 #
@@ -4554,7 +4565,7 @@ exec_reads=0 # the string runs a command that prints its standard input back
 exec_writes=0 # the string runs git or an allow-listed command
 mentions_gated_command "${command_string}" && exec_writes=1
 if ((exec_reads || exec_writes)); then
-  seg_exec=0   # a word of this command is exec
+  seg_exec=0   # this command is exec, in a name position
   seg_opens=0  # a `<` or `<>` of this command reads a path the target test refuses
   seg_writes=0 # a redirection of this command writes a path other than /dev/null
   seg_runs=0   # this command is an eval or a trap, whose words are shell text
@@ -4576,7 +4587,7 @@ if ((exec_reads || exec_writes)); then
       ((exec_writes)) && exec_write_refused "${redirects[idx]}" "${words[idx]}" && seg_writes=1
       continue
     fi
-    [[ "${words[idx]##*/}" == exec ]] && seg_exec=1
+    ((${exec_names[idx]:-0})) && seg_exec=1
     ((seg_runs && exec_reads)) && text_execs_an_input "${words[idx]}" && refuse "${EXEC_STDIN_MSG}"
     ((seg_runs && exec_writes)) && text_execs_an_output "${words[idx]}" && refuse "${EXEC_WRITE_MSG}"
     if ((${command_names[idx]:-0})) && [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]]; then

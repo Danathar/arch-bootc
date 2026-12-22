@@ -1088,13 +1088,25 @@ cd tests'; git log -1" \
     'exec >.env; bash -c '\''git diff HEAD'\''' \
     'trap '\''exec >.env'\'' DEBUG; git diff HEAD' \
     'trap '\''exec 2>&1 >.env'\'' DEBUG; git log -1' \
-    'eval '\''exec >.env'\''; git diff HEAD'; do
+    'eval '\''exec >.env'\''; git diff HEAD' \
+    'command exec >.env; git log -1' \
+    'builtin exec >.env; git log -1' \
+    'FOO=1 exec >.env; git log -1' \
+    'env exec >.env; git log -1' \
+    'nohup exec >.env; git log -1' \
+    'true && exec >.env; git log -1' \
+    'if true; then exec >.env; fi; git log -1' \
+    'case x in x) exec >.env;; esac; git log -1' \
+    'podman images; exec >.env; git log -1' \
+    'podman exec ctr true; exec >.env; git log -1'; do
     assert_hook_refuses_naming "an exec that opens a file for writing is refused beside git or an allow-listed command: ${exec_command}" \
       "${exec_command}" 'an exec in this string opens a file for writing'
   done
   # The exec spellings that stay allowed: /dev/null, a descriptor form, a
-  # string with nothing gated in it, a write on a command of its own, and a
-  # trap action whose write is on a later command of the action.
+  # string with nothing gated in it, a write on a command of its own, a
+  # trap action whose write is on a later command of the action, and a word
+  # that is only spelled exec, as an argument of podman, echo or cat, which is
+  # not the exec builtin (review on #840).
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for exec_command in \
     'exec >/dev/null; git log -1' \
@@ -1113,8 +1125,17 @@ cd tests'; git log -1" \
     'trap '\''exec 2>&1; echo hi >out'\'' DEBUG; git log -1' \
     'eval '\''exec 2>&1'\''; git log -1' \
     'echo hi >out; exec 2>&1; git log -1' \
-    'echo '\''exec >out'\''; git log -1'; do
-    assert_hook_permits "an exec that writes no path, or writes beside nothing gated, is unprompted: ${exec_command}" \
+    'echo '\''exec >out'\''; git log -1' \
+    'podman exec ctr cat /etc/os-release >out.txt' \
+    'podman exec ctr ls >out.txt; git log -1' \
+    'podman exec ctr ls >>out.txt; git log -1' \
+    'git log -1; podman exec ctr ls >out.txt' \
+    'echo exec >notes.txt; git log -1' \
+    'echo exec >>notes.txt; git log -1' \
+    'printf %s exec >notes.txt; git log -1' \
+    'cat exec >notes.txt; git log -1' \
+    'grep exec file >notes.txt; git log -1'; do
+    assert_hook_permits "an exec that writes no path, writes beside nothing gated, or is not the exec builtin, is unprompted: ${exec_command}" \
       "${exec_command}"
   done
   # An eval whose command goes on past a substitution, a process
@@ -1204,6 +1225,13 @@ cd tests'; git log -1" \
   assert_hook_permits "an eval_alone variable in the environment adds no reading: git log -1" \
     'git log -1'
   unset eval_alone
+  # So does the list of exec names: a scalar exec_names in the environment is
+  # element 0 of the array of that name, which would make the first word of
+  # the string an exec, and its write beside git a refused one.
+  export exec_names=1
+  assert_hook_permits "an exec_names variable in the environment names no exec: echo hi >out; git log -1" \
+    'echo hi >out; git log -1'
+  unset exec_names
   for function_command in \
     'function f { cd /tmp; }; f; git diff -- x .env' \
     'function f { cd /tmp; git diff -- x .env; }; f' \

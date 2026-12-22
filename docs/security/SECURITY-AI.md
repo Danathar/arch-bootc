@@ -304,7 +304,10 @@ must be described as such.
   `exec 3>.env`, `>>`, `>|`, `&>`, `>&file`) is refused in a string that
   runs git or an allow-listed command, also in `eval` or `trap` text;
   `/dev/null` and the descriptor forms (`exec 2>&1`, `exec >&-`) are not
-  affected. The text of every `eval` that starts a command is read in its
+  affected, and neither is a word that is only spelled exec and is not the
+  command run (`podman exec ctr ls >out.txt`, `echo exec >notes.txt`); `command
+  exec`, `builtin exec`, `env exec` and `VAR=1 exec` are the exec builtin and
+  stay refused. The text of every `eval` that starts a command is read in its
   place, wherever that eval stands (inside a group or a function body,
   nested in another eval, or behind `builtin` or `command`), so `eval 'git
   diff HEAD' >.env`, `{ eval 'git diff HEAD'; } >.env`, `builtin eval 'git
