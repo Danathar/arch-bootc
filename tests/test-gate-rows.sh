@@ -1203,26 +1203,34 @@ cd tests'; git log -1" \
     assert_hook_refuses_naming "an eval's literal text is read past a substitution: ${eval_command}" \
       "${eval_command}" 'eval runs its operands as shell text'
   done
-  # Its neighbours that stay allowed: no redirection, a descriptor form, a
-  # redirection on the next command, and a group or `if` the eval stands in
-  # that nothing redirects. An eval inside a backtick pair is read to the
-  # closing backtick, where the plain spelling is refused as well (git in
-  # backticks), so no allowed row stands for it.
+  # Its neighbours that stay allowed: a process substitution, whose opening
+  # is a path to eval and no text, with no redirection to a file and none on
+  # the eval. An eval inside a backtick pair is read to the closing backtick,
+  # where the plain spelling is refused as well (git in backticks), so no
+  # allowed row stands for it.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  assert_hook_permits "an eval read past a process substitution adds nothing its text does not run: eval 'git log -1' <(true); echo hi >out" \
+    "eval 'git log -1' <(true); echo hi >out"
+  # An eval whose operands open a `$(` or a backtick pair is refused in a
+  # string that names git or an allow-listed command, with a redirection or
+  # without one: the substitution's output is more text eval runs, and the
+  # gate never sees it (arch-bootc#839, folded in from the review of #840).
   # Whether a backtick after the eval closes a pair the eval stands in, or
-  # opens one, is the parity of the backticks before it, not of the
-  # separators: a function an eval inside a pair defines is called after the
-  # pair closes (`echo \`eval 'g() {...}' $(true)\`; g >.env`), also with
-  # another separator in front, and a pair the eval does not stand in is
-  # skipped whole, also with a separator in front.
+  # opens one, is the parity of the backticks before it; a function an eval
+  # inside a pair defines is called after the pair closes.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
+    "eval \$(printf 'git diff HEAD >.env')" \
+    "eval 'git diff' \$(printf '>.env')" \
+    "eval 'git diff' \$(printf '>cosign.pub')" \
+    "eval \`printf 'git diff HEAD >.env'\`" \
+    "eval 'git diff' \`printf '>.env'\`" \
     "eval 'git diff HEAD' \$(true)" \
     "eval 'git log -1' \$(true) 2>&1" \
     "eval 'git log -1' \$(true); echo hi >out" \
     "eval 'g() { git diff HEAD; }' \$(true); g" \
     "eval 'g() { git diff HEAD; }' \$(true); g; echo hi >out" \
     "eval 'git log -1' \`true\`; echo hi >out" \
-    "eval 'git log -1' <(true); echo hi >out" \
     "true; eval 'git log -1' \`true\`; echo hi >out" \
     "eval 'git log -1' \$( (true) ); echo hi >out" \
     "eval 'git log -1' \$(echo \$(true)); echo hi >out" \
@@ -1230,10 +1238,16 @@ cd tests'; git log -1" \
     "{ eval 'git log -1' \$(true); }" \
     "{ eval 'git log -1' \$(true); } 2>&1" \
     "{ eval 'git log -1' \$(true); }; echo hi >out" \
-    "if true; then eval 'git log -1' \$(true); fi; echo hi >out"; do
-    assert_hook_permits "an eval read past a substitution adds nothing its text does not run: ${eval_command}" \
-      "${eval_command}"
+    "if true; then eval 'git log -1' \$(true); fi; echo hi >out" \
+    "f() { eval 'git diff' \$(printf '>.env'); }; f"; do
+    assert_hook_refuses_naming "an eval with a substitution among its operands is refused: ${eval_command}" \
+      "${eval_command}" 'eval runs the output of a $(...) or backtick substitution'
   done
+  # A string that names no git or allow-listed command is left to the
+  # directory-change reading, which refuses the spellings that leave the
+  # checkout and permits the rest.
+  assert_hook_permits "an eval of a substitution in a string with no git or allow-listed command is unprompted: eval \$(printf 'echo hi'); true" \
+    "eval \$(printf 'echo hi'); true"
   # The readings the eval pass makes start empty: a variable of the same name
   # in the hook's environment adds none.
   export eval_alone='git diff HEAD >.env'

@@ -318,7 +318,12 @@ must be described as such.
   diff HEAD' >.env` and `eval 'f() { git diff HEAD; }'; f >.env` are
   refused as the typed forms are. An eval whose command also holds a
   substitution (`eval 'git diff HEAD' >.env $(true)`) has its literal text
-  and every redirection of its command read the same way. Claude Code asks
+  and every redirection of its command read the same way. An eval with an
+  unquoted `$(...)` or backtick among its operands is refused outright in a
+  string that names git or an allow-listed command, since eval runs the
+  output as text this gate never sees (`eval $(printf 'git diff HEAD
+  >.env')`, `eval 'git diff' $(printf '>.env')`); a process substitution is
+  a path to eval, not text, and is not affected. Claude Code asks
   before it runs a compound command in the default mode, but bypass and auto
   modes ask nothing, and `tests/test-gate-git-diff.sh` still fails if an
   allow row that could reach a group is added.

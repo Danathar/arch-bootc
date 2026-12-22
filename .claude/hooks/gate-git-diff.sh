@@ -4673,12 +4673,21 @@ fi
 # group on their own, after the string up to that command and the rest of the
 # string from where the command ends, so a redirection on a group, loop, `if`
 # or function the eval stands in reaches it too (`{ eval 'git diff HEAD'
-# $(true); } >.env`; review on arch-bootc#836 and #840).
+# $(true); } >.env`; review on arch-bootc#836 and #840). An eval whose operands
+# open a `$(` or a backtick pair is refused after those readings are made,
+# with EVAL_SUBST_MSG when they refuse nothing: the output of that
+# substitution is more text for eval to run, and this gate never sees it
+# (`eval $(printf 'git diff HEAD >.env')`, `eval 'git diff' $(printf
+# '>.env')`), whether or not git comes after the substitution. A process substitution is a path
+# to eval, not text, and is read as above.
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 EVAL_TEXT_MSG='blocked: eval runs its operands as shell text in this shell, as part of the command it stands in, so a redirection on the eval reaches the commands in that text and a function the text defines is called by the rest of the string: `eval '"'"'git diff HEAD'"'"' >cosign.pub` truncates the trust anchor exactly as `git diff HEAD >cosign.pub` does. This string was read again with each eval replaced by the text it runs, and that reading is refused:'
+# shellcheck disable=SC2016 # the backticks and `$(` quote command spellings for the reader
+EVAL_SUBST_MSG='blocked: eval runs the output of a $(...) or backtick substitution among its operands as shell text, and this gate cannot read that output: `eval $(printf '"'"'git diff HEAD >.env'"'"')` and `eval '"'"'git diff'"'"' $(printf '"'"'>cosign.pub'"'"')` write the diff into the file exactly as `git diff HEAD >.env` does. This string also runs git or an allow-listed command, so the eval is refused. Run the command itself instead of building it with eval, or run the pieces as separate calls.'
 if mentions_gated_command "${command_string}"; then
   eval_rewritten="${command_string}"
   eval_rewrote=0
+  eval_opaque=0 # an eval has a `$(` or a backtick pair among its operands
   eval_alone=() # the readings to make: the string rewritten, and each eval whose command goes on past a substitution
   eval_defines_function=0
   [[ "${command_string}" =~ \([[:space:]]*\)|(^|[^A-Za-z0-9_])function[[:space:]] ]] && eval_defines_function=1
@@ -4704,6 +4713,19 @@ if mentions_gated_command "${command_string}"; then
       esac
     fi
     if ((eval_subst)); then
+      # A `$(` or a backtick pair among the operands hands eval text this
+      # gate never sees. A backtick that closes a pair the eval stands in
+      # (an odd number of them before the eval) is not an operand.
+      eval_ticks=0
+      for ((k = 0; k < e; k++)); do
+        [[ "${kinds[k]}" == sep && "${words[k]}" == '`' ]] && eval_ticks=$((eval_ticks + 1))
+      done
+      # shellcheck disable=SC2016 # the literal `$(` is the separator's name
+      case "${words[eval_last + 1]}" in
+      '$(') eval_opaque=1 ;;
+      '`') ((eval_ticks % 2)) || eval_opaque=1 ;;
+      *) ;;
+      esac
       # The command goes on past each substitution, process substitution
       # or backtick pair to the separator that ends it, and the words there
       # are the eval's too: `eval 'git diff HEAD' $(true) >.env`. A body is
@@ -4820,6 +4842,8 @@ if mentions_gated_command "${command_string}"; then
       CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
       refuse "${EVAL_TEXT_MSG} ${reason:-the reading failed}"
   done
+  # After the readings, so a string they refuse keeps the reason they give.
+  ((eval_opaque)) && refuse "${EVAL_SUBST_MSG}"
 fi
 
 exit 0
