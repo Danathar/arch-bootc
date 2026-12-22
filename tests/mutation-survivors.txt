@@ -27,6 +27,9 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # chdir_words is only read as ${chdir_words[idx]:-0}, which reads 0 for an
 # index never set, so the empty declaration changes nothing.
 .claude/hooks/gate-git-diff.sh	delete	chdir_words=()         # 1 at each env option that changes the directory
+# exec_names is only read as ${exec_names[idx]:-0}, which reads 0 for an
+# index never set, so the empty declaration changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	exec_names=()          # 1 at each `exec` that stands where a command name does
 # reset_command runs right after these declarations and sets
 # cmd_runner_env=0 again before it is read.
 .claude/hooks/gate-git-diff.sh	delete	cmd_runner_env=0 # an `env` word stood in this command, before any `git` word

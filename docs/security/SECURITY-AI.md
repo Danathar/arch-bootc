@@ -299,7 +299,16 @@ must be described as such.
   >.env`, `{ shellcheck -; } <.env`, `function f { ...; }`, a body that
   calls another such function), and an `exec` that opens a file for the
   shell itself in a string that runs one of the three (`exec <.env; git log
-  --stdin`, `exec <.env; shellcheck -`, also in `eval` or `trap` text). The
+  --stdin`, `exec <.env; shellcheck -`, also in `eval` or `trap` text). An
+  `exec` that opens a file for writing for the shell itself (`exec >.env;
+  git diff HEAD`, `exec 3>.env; git diff HEAD >&3`, also in `eval` or `trap`
+  text) is refused in a string that runs git or an allow-listed command,
+  whatever the target; `exec >/dev/null` and the descriptor forms (`exec
+  2>&1`, `exec >&-`) are not affected. An `eval` whose text is built when
+  the string runs is refused in such a string too: one whose command holds a
+  `$(...)`, a backtick or a process substitution, or a `$` outside single
+  quotes in an operand (`eval $(printf 'git diff HEAD >.env')`, `eval 'git
+  diff' $(printf '>.env')`, `eval $x`), since nothing here sees that text. The
   text of every `eval` that starts a command is read in its place, wherever
   that eval stands (inside a group or a function body, nested in another
   eval, or behind `builtin` or `command`), so `eval 'git diff HEAD' >.env`,

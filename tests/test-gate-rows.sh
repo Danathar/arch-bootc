@@ -1032,6 +1032,94 @@ cd tests'; git log -1" \
     assert_hook_refuses_naming "an exec that opens a file for the shell is refused beside git, shellcheck or bash: ${exec_command}" \
       "${exec_command}" 'an exec in this string opens a file for reading'
   done
+  # The same exec opening a file for writing: every later command of the
+  # string writes into it, so `exec >.env; git diff HEAD` writes the diff into
+  # .env as `git diff HEAD >.env` does (#837). Each of these exited 0 before.
+  # An exec with a descriptor form first is still read to its write, and one
+  # behind `command`, `builtin` or an assignment still names its command.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for exec_command in \
+    'exec >.env; git diff HEAD' \
+    'exec >cosign.pub; git diff HEAD' \
+    'exec 3>.env; git diff HEAD >&3' \
+    'exec >>.env; git diff HEAD' \
+    'exec >|.env; git diff HEAD' \
+    'exec &>.env; git diff HEAD' \
+    'exec 2>.env; git log -1' \
+    'exec {fd}>.env; git log -1' \
+    'exec 2>&1 >.env; git log -1' \
+    '>.env exec; git diff HEAD' \
+    'command exec >.env; git diff HEAD' \
+    'builtin exec >.env; git diff HEAD' \
+    'x=1 exec >.env; git diff HEAD' \
+    '{ exec >.env; git diff HEAD; }' \
+    'exec >cosign.pub; podman ps' \
+    'trap '\''exec >.env'\'' DEBUG; git diff HEAD' \
+    'trap '\''exec 3>.env'\'' DEBUG; git diff HEAD >&3' \
+    'trap '\''echo hi; exec >cosign.pub'\'' DEBUG; git log -1' \
+    'trap '\''exec 2>&1 >.env'\'' DEBUG; git log -1' \
+    'eval '\''exec >.env'\''; git diff HEAD'; do
+    assert_hook_refuses_naming "an exec that opens a file for writing is refused beside git or an allow-listed command: ${exec_command}" \
+      "${exec_command}" 'an exec in this string opens a file for writing'
+  done
+  # /dev/null and the descriptor forms open no file, a word only spelled
+  # exec names no exec, a write on another command stays that command's, and
+  # a string that runs nothing gated is not read.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for exec_command in \
+    'exec >/dev/null; git log -1' \
+    'exec 2>/dev/null; git log -1' \
+    'exec >&-; git log -1' \
+    'exec >&2; git log -1' \
+    'exec 3>&-; git log -1' \
+    'exec 2>&1; echo hi >out; git log -1' \
+    'echo hi >out; exec 2>&1; git log -1' \
+    'trap '\''exec >/dev/null'\'' DEBUG; git log -1' \
+    'trap '\''exec 2>&1'\'' DEBUG; git log -1' \
+    'trap '\''exec >&-'\'' DEBUG; git log -1' \
+    'trap '\''echo hi >out && exec 2>&1'\'' DEBUG; git log -1' \
+    'trap '\''echo hi >out; exec 2>&1'\'' DEBUG; git log -1' \
+    'trap '\''echo hi >out'\'' EXIT; git log -1' \
+    'trap - DEBUG; echo '\''exec >out'\''; git log -1' \
+    'echo '\''exec >out'\''; git log -1' \
+    'echo trap '\''exec >out'\''; git log -1' \
+    'echo exec >notes.txt; git log -1' \
+    'podman exec ctr ls >out.txt' \
+    'exec >out; ls'; do
+    assert_hook_permits "an exec that opens no file for writing, or a string with nothing gated, is unprompted: ${exec_command}" \
+      "${exec_command}"
+  done
+  # An eval whose text is built when the string runs: by a substitution in
+  # its command, or by a `$` outside single quotes in an operand. eval runs
+  # that output as text no reading here sees, so each of these wrote the
+  # diff into .env or exited 0 before (#839).
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for eval_command in \
+    "eval \$(printf 'git diff HEAD >.env')" \
+    "eval 'git diff' \$(printf '>.env')" \
+    "eval 'git diff HEAD' \`printf '>.env'\`" \
+    "eval 'git diff HEAD' <(true)" \
+    "eval 'git log -1' \$(true) 2>&1" \
+    "x='git diff HEAD >.env'; eval \$x" \
+    "x='>.env'; eval exec \$x; git diff HEAD" \
+    'eval "$x"; git log -1' \
+    'eval ${x}; git log -1'; do
+    assert_hook_refuses_naming "an eval of text built at run time is refused beside git or an allow-listed command: ${eval_command}" \
+      "${eval_command}" 'an eval in this string runs text that is built when the string runs'
+  done
+  # A `$` inside single quotes is text eval reads and this gate reads with it,
+  # a double-quoted operand holding only a single-quoted span holds no `$`,
+  # and a string that runs nothing gated is not read.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for eval_command in \
+    "eval 'echo \$HOME'; git log -1" \
+    "eval \"echo 'a'\"; git log -1" \
+    "eval 'echo a' 'b'; git log -1" \
+    'eval $x; ls' \
+    "eval \$(printf 'echo hi'); ls"; do
+    assert_hook_permits "an eval whose text is all written out, or a string with nothing gated, is unprompted: ${eval_command}" \
+      "${eval_command}"
+  done
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
     "eval 'git diff HEAD' >.env" \
