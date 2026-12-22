@@ -1217,6 +1217,32 @@ cd tests'; git log -1" \
     assert_hook_permits "a word the stack reads as no command name, a pattern, or an exec apart from its read is unprompted: ${grouped_command}" \
       "${grouped_command}"
   done
+
+  # The eval reading under the mutation check. Only a leading `--` is eval's
+  # own and dropped, once: a later `--` is text, and so is a second one. A
+  # redirection on the eval, or a `<`, `>`, parenthesis or brace in its text,
+  # is enough to read it again even when the text names nothing gated, so a
+  # command name built at run time inside it is still found. Each eval's
+  # text starts empty. An eval inside a here-document body is text, and of
+  # two evals in one command only the later is replaced, so the rest of the
+  # string after them is read where it stands.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for eval_command in \
+    'git log -1; eval '\''$x'\'' >out' \
+    'git log -1; eval '\''{ $x; }'\''' \
+    "eval -- 'function f { git diff HEAD; }'; f >.env"; do
+    assert_hook_refuses_naming "the eval reading keeps what its text runs: ${eval_command}" \
+      "${eval_command}" 'eval runs its operands as shell text'
+  done
+  for eval_command in \
+    'eval git diff HEAD -- AGENTS.md' \
+    "eval -- -- 'function f { git log -1; }'; f >out" \
+    "eval echo hi >out; eval 'git log -1'" \
+    "command eval eval 'git log --stdin'; ls -l <.env" \
+    $'cat <<\'EOF\'\neval \'git diff HEAD >.env\'\nEOF\ngit log -1'; do
+    assert_hook_permits "the eval reading adds nothing its text does not run: ${eval_command}" \
+      "${eval_command}"
+  done
 fi
 
 group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.json)"
