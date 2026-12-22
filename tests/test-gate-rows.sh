@@ -1223,9 +1223,11 @@ cd tests'; git log -1" \
   # redirection on the eval, or a `<`, `>`, parenthesis or brace in its text,
   # is enough to read it again even when the text names nothing gated, so a
   # command name built at run time inside it is still found. Each eval's
-  # text starts empty. An eval inside a here-document body is text, and of
-  # two evals in one command only the later is replaced, so the rest of the
-  # string after them is read where it stands.
+  # text starts empty. An eval inside a here-document body is text and is
+  # not rewritten, and of two evals in one command only the later is
+  # replaced, so the rest of the string after them is read where it stands.
+  # The body here names nothing gated: the hook reads every body line as a
+  # command, so a gated body is refused whether or not it is rewritten.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
     'git log -1; eval '\''$x'\'' >out' \
@@ -1239,7 +1241,7 @@ cd tests'; git log -1" \
     "eval -- -- 'function f { git log -1; }'; f >out" \
     "eval echo hi >out; eval 'git log -1'" \
     "command eval eval 'git log --stdin'; ls -l <.env" \
-    $'cat <<\'EOF\'\neval \'git diff HEAD >.env\'\nEOF\ngit log -1'; do
+    $'cat <<\'EOF\'\neval \'git log -1\'\nEOF\ngit log -1'; do
     assert_hook_permits "the eval reading adds nothing its text does not run: ${eval_command}" \
       "${eval_command}"
   done
