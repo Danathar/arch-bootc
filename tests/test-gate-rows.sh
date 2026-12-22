@@ -1121,7 +1121,12 @@ cd tests'; git log -1" \
   # substitution or a backtick pair still has its literal operands and every
   # redirection of its command read as the group it runs, with the functions
   # defined before it: the substitution's output is more text, and the rest
-  # stays what it was.
+  # stays what it was. A backtick pair is skipped to its closing backtick,
+  # past a separator inside it; the text of a word glued to a `$(` is kept;
+  # a `--` after a word that is only the `$` of a `$(` still ends eval's
+  # options, so the assignment after it stays in front of git; and an
+  # earlier eval is still read in its place with the whole rest of the
+  # string, where the function it defines is called.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
     "eval 'git diff HEAD' >.env \$(true)" \
@@ -1140,7 +1145,11 @@ cd tests'; git log -1" \
     "true; eval 'git diff HEAD' \`true\` >.env" \
     "eval 'git diff HEAD' \`true; true\` >.env" \
     "eval 'git diff HEAD' \$(echo ')') >.env" \
-    "eval \$(true) -- 'git diff HEAD' >.env"; do
+    "eval \$(true) -- 'git diff HEAD' >.env" \
+    "eval 'git diff HEAD' \`true;\` >.env" \
+    "eval 'git diff HEAD >.env'\$(true)" \
+    "eval \$(true) -- 'GIT_EXTERNAL_DIFF=/tmp/evil git diff HEAD'" \
+    "eval 'f() { git diff HEAD; }'; eval true \$(true); f >.env"; do
     assert_hook_refuses_naming "an eval's literal text is read past a substitution: ${eval_command}" \
       "${eval_command}" 'eval runs its operands as shell text'
   done
