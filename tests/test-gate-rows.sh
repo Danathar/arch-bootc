@@ -1098,10 +1098,16 @@ cd tests'; git log -1" \
     'if true; then exec >.env; fi; git log -1' \
     'case x in x) exec >.env;; esac; git log -1' \
     'podman images; exec >.env; git log -1' \
-    'podman exec ctr true; exec >.env; git log -1'; do
+    'podman exec ctr true; exec >.env; git log -1' \
+    'eval '\''echo exec >out'\''; git log -1' \
+    'trap '\''podman exec c ls >out'\'' EXIT; git log -1' \
+    'trap "echo exec >out" EXIT; git log -1'; do
     assert_hook_refuses_naming "an exec that opens a file for writing is refused beside git or an allow-listed command: ${exec_command}" \
       "${exec_command}" 'an exec in this string opens a file for writing'
   done
+  # The text of an eval and the action of a trap are read by the spelling of
+  # the word alone, so a word that is only spelled exec in them is refused
+  # too, which can only over-refuse (the last three rows above).
   # The exec spellings that stay allowed: /dev/null, a descriptor form, a
   # string with nothing gated in it, a write on a command of its own, a
   # trap action whose write is on a later command of the action, and a word
@@ -1191,7 +1197,9 @@ cd tests'; git log -1" \
     "{ eval 'git diff HEAD' \$(true); } >cosign.pub" \
     "{ eval 'git diff HEAD' \`true\`; } >.env" \
     "{ eval 'git diff HEAD' <(true); } >.env" \
-    "echo \`eval 'git log -1' \$(true)\` \`>.env\`"; do
+    "echo \`eval 'git log -1' \$(true)\` \`>.env\`" \
+    "echo \`eval 'g() { git diff HEAD; }' \$(true)\`; g >.env" \
+    "true; echo \`eval 'g() { git diff HEAD; }' \$(true)\`; g >.env"; do
     assert_hook_refuses_naming "an eval's literal text is read past a substitution: ${eval_command}" \
       "${eval_command}" 'eval runs its operands as shell text'
   done
@@ -1200,6 +1208,12 @@ cd tests'; git log -1" \
   # that nothing redirects. An eval inside a backtick pair is read to the
   # closing backtick, where the plain spelling is refused as well (git in
   # backticks), so no allowed row stands for it.
+  # Whether a backtick after the eval closes a pair the eval stands in, or
+  # opens one, is the parity of the backticks before it, not of the
+  # separators: a function an eval inside a pair defines is called after the
+  # pair closes (`echo \`eval 'g() {...}' $(true)\`; g >.env`), also with
+  # another separator in front, and a pair the eval does not stand in is
+  # skipped whole, also with a separator in front.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
     "eval 'git diff HEAD' \$(true)" \
@@ -1209,6 +1223,7 @@ cd tests'; git log -1" \
     "eval 'g() { git diff HEAD; }' \$(true); g; echo hi >out" \
     "eval 'git log -1' \`true\`; echo hi >out" \
     "eval 'git log -1' <(true); echo hi >out" \
+    "true; eval 'git log -1' \`true\`; echo hi >out" \
     "eval 'git log -1' \$( (true) ); echo hi >out" \
     "eval 'git log -1' \$(echo \$(true)); echo hi >out" \
     "x=\$(eval 'git log -1' \$(true)); echo hi >out" \

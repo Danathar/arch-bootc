@@ -305,7 +305,11 @@ must be described as such.
   runs git or an allow-listed command, also in `eval` or `trap` text;
   `/dev/null` and the descriptor forms (`exec 2>&1`, `exec >&-`) are not
   affected, and neither is a word that is only spelled exec and is not the
-  command run (`podman exec ctr ls >out.txt`, `echo exec >notes.txt`); `command
+  command run (`podman exec ctr ls >out.txt`, `echo exec >notes.txt`), when
+  it stands in the string itself. In the text of an `eval` or the action of a
+  `trap` an `exec` write is read by its spelling alone, so `eval 'echo exec
+  >out'; git log -1` and `trap 'podman exec c ls >out' EXIT; git log -1` are
+  refused too, which can only over-refuse; `command
   exec`, `builtin exec`, `env exec` and `VAR=1 exec` are the exec builtin and
   stay refused. The text of every `eval` that starts a command is read in its
   place, wherever that eval stands (inside a group or a function body,

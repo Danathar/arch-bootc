@@ -4518,9 +4518,11 @@ text_execs_an_input() {
 # a target of /dev/null, which keeps nothing. A word that is only spelled exec
 # (`podman exec CTR ls >out`, `echo exec >notes`) is an argument, and opens
 # nothing for the shell, so it is not read. A descriptor form (`2>&1`, `>&-`)
-# opens no path. The
-# action a `trap` runs is read the same way, and the text an `eval` runs is
-# read in its place below, where this pass sees its exec.
+# opens no path. The action a `trap` runs is read the same way, by the
+# spelling of the word alone (`text_execs_an_output`), so `trap 'echo exec
+# >out' EXIT` is refused too, which can only over-refuse. The text an `eval`
+# runs is read in its place below, where this pass sees its exec, and by the
+# same spelling.
 #
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 EXEC_WRITE_MSG='blocked: an exec in this string opens a file for writing (>, >>, >|, &>, N>, >&FILE, <>), and an exec that keeps the shell opens it for the shell itself, so every later command of the string writes into it: `exec >cosign.pub; git diff HEAD` truncates the trust anchor and writes the diff into it exactly as `git diff HEAD >cosign.pub` does. An exec in the text of an eval or the action of a trap runs in this shell too. This string also runs git or an allow-listed command, so the write is refused as an output redirection on that command is. Redirect to /dev/null, or use a descriptor form such as exec 2>&1 or exec >&-, or run the exec in a separate call.'

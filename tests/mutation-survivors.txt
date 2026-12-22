@@ -128,3 +128,10 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # A body line that names a gated command is refused by the first reading
 # either way, so no command's verdict changes.
 .claude/hooks/gate-git-diff.sh	delete	((${body_flags[e]:-0})) && continue
+# An eval whose command goes on past a substitution has its reading queued in
+# eval_alone just above this line. Without the `continue` the eval is also cut
+# out of eval_rewritten, which is then read as well: the same prefix and group
+# as the queued reading, without the rest of the string, so whatever it refuses
+# the queued reading refuses too. The limit it sets can only matter to an eval
+# earlier in the string, whose command ends before this eval starts.
+.claude/hooks/gate-git-diff.sh	delete	continue
