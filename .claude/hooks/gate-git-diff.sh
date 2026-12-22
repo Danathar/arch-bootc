@@ -4294,7 +4294,6 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     # A redirection before a group's first word leaves it where a command
     # name stands (`time -p >out { ...; }`).
     group_time=${after_group_time}
-    continue
   elif [[ "${kinds[idx]}" == sep ]]; then
     # shellcheck disable=SC2016 # the literal `$(` and `$)` are separator names
     case "${words[idx]}" in
@@ -4342,8 +4341,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
           group_command=1
           for_brace_pending=1
         elif ((top_start == idx - 1)); then
-          # `name()`: the function's compound body follows.
-          closed_kind=''
+          # `name()`: the function's compound body follows. The `()` held
+          # nothing, so there is nothing to check after it.
           group_command=1
           fn_def_name="${words[idx - 2]:-}"
         fi

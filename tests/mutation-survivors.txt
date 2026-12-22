@@ -116,3 +116,9 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # runs as a command name, so a group after it can close only in a syntax
 # error that runs nothing, and a row could only pin an over-refusal.
 .claude/hooks/gate-git-diff.sh	delete	group_time=0
+# top_state is read only beside a test that top_kind is case, and top_kind is
+# case only when a group is open, where the lines after this one set
+# top_state again, so the reset changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	top_state=''
+# The line is already `:`; the edit only drops its comment.
+.claude/hooks/gate-git-diff.sh	delete	: # a case pattern's optional opening paren
