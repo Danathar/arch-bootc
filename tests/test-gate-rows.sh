@@ -1133,7 +1133,22 @@ cd tests'; git log -1" \
     'x='\''eval git diff HEAD >.env'\''; eval '\''"$x"'\''' \
     'eval -- '\''$x'\''; git log -1' \
     'eval '\''echo hi; $x'\''; git log -1' \
-    'eval echo '\'';'\'' '\''$x'\''; git log -1'; do
+    'eval echo '\'';'\'' '\''$x'\''; git log -1' \
+    'trap '\''if :; then eval $x; fi'\'' DEBUG; git log -1' \
+    'git log -1 | trap '\''command $x'\'' DEBUG' \
+    'git log -1 | trap '\''builtin $x'\'' DEBUG' \
+    'git log -1 | trap '\''exec $x'\'' DEBUG' \
+    'git log -1 | trap '\''time $x'\'' DEBUG' \
+    'git log -1 | trap '\''y=1 $x'\'' DEBUG' \
+    'git log -1 | trap '\''while :; do $x; break; done'\'' DEBUG' \
+    'git log -1 | trap '\''if :; then command eval $x; else :; fi'\'' DEBUG' \
+    'git log -1 | trap '\''until :; do time eval $x; done'\'' DEBUG' \
+    'git log -1 | trap '\''! $x'\'' DEBUG' \
+    'git log -1 | trap '\''{ command -- $x; }'\'' DEBUG' \
+    'x='\''eval git diff HEAD >.env'\''; eval '\''command $x'\''; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; eval '\''if :; then $x; fi'\''; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; eval '\''if :; then eval $x; fi'\''; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; eval '\''time $x'\''; git log -1'; do
     assert_hook_refuses_naming "an eval or trap text built at run time is refused beside git or an allow-listed command: ${eval_command}" \
       "${eval_command}" 'an eval in this string runs text that is built when the string runs'
   done
@@ -1145,6 +1160,10 @@ cd tests'; git log -1" \
     "trap 'eval '\\''echo \$HOME'\\''' DEBUG; git log -1" \
     'trap '\''echo $HOME'\'' DEBUG; git log -1' \
     'trap '\''echo hi'\'' EXIT '\''$x'\''; git log -1' \
+    'trap '\''if :; then echo $x; fi'\'' DEBUG; git log -1' \
+    'trap '\''command echo $x'\'' DEBUG; git log -1' \
+    'trap '\''while :; do echo hi; break; done'\'' DEBUG; git log -1' \
+    'trap '\''y=$x echo hi'\'' DEBUG; git log -1' \
     'eval echo '\''$HOME'\''; git log -1' \
     'eval '\''echo hi'\'' '\''$x'\''; git log -1' \
     'eval -- '\''echo hi'\''; git log -1' \

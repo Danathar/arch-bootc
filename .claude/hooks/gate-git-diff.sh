@@ -4598,6 +4598,15 @@ text_execs_an_output() {
   return 1
 }
 
+# What may stand before a command's own word: a reserved word (`then`, `do`,
+# `else`, `while`, `time`, ...), `{` or `!`, `command`, `builtin` or `exec`
+# with its options, and `NAME=value` assignments. `trap 'if :; then eval $x;
+# fi' DEBUG` and `trap 'command $x' DEBUG` ran the built text with one of
+# these in front of it (review on arch-bootc#841).
+text_prefix_re='(((if|then|else|elif|do|while|until|time|coproc|builtin|command|exec|[{!]|-[A-Za-z]+|--|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*)'
+eval_word_re='^[[:space:]{!]*'"${text_prefix_re}"'eval([[:space:]]|$)'
+built_word_re='^[[:space:]{!]*'"${text_prefix_re}"'\$'
+
 # Whether shell text, as `eval` or a trap runs it, builds what it runs when it
 # runs. The text is read the way `text_execs_an_output` reads it, and is built
 # when: it holds a backtick; a command in it starts with a `$` (`$x`, `"$x"`,
@@ -4608,14 +4617,13 @@ text_execs_an_output() {
 # read for the `$` above this; the text of an eval inside an eval or a trap is
 # read only here, and `trap 'eval $x' DEBUG; git log -1` wrote the diff into
 # .env with nothing else to see it (review on arch-bootc#841).
-eval_word_re='^[[:space:]{!]*((builtin|command|-p|--|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*eval([[:space:]]|$)'
 text_runs_built_text() {
   local text="$1" piece bare rest plain inner
   [[ "${text}" == *'`'* ]] && return 0
   text="${text//[$';|&()']/$'\n'}"
   while IFS= read -r piece; do
     bare="${piece//[\"\']/}"
-    [[ "${bare}" =~ ^[[:space:]{!]*\$ ]] && return 0
+    [[ "${bare}" =~ ${built_word_re} ]] && return 0
     [[ "${bare}" =~ ${eval_word_re} ]] || continue
     rest="${piece#*eval}"
     plain="${rest}"
