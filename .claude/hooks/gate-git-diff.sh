@@ -4657,8 +4657,10 @@ fi
 # runs as text this gate never sees, is not replaced where it stands: its
 # literal operands and every redirection of its command, past the
 # substitution too (`eval 'git diff HEAD' $(true) >.env`), are read as the
-# group on their own, after the string up to that command (review on
-# arch-bootc#836).
+# group on their own, after the string up to that command and the rest of the
+# string from where the command ends, so a redirection on a group, loop, `if`
+# or function the eval stands in reaches it too (`{ eval 'git diff HEAD'
+# $(true); } >.env`; review on arch-bootc#836 and #840).
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 EVAL_TEXT_MSG='blocked: eval runs its operands as shell text in this shell, as part of the command it stands in, so a redirection on the eval reaches the commands in that text and a function the text defines is called by the rest of the string: `eval '"'"'git diff HEAD'"'"' >cosign.pub` truncates the trust anchor exactly as `git diff HEAD >cosign.pub` does. This string was read again with each eval replaced by the text it runs, and that reading is refused:'
 if mentions_gated_command "${command_string}"; then
@@ -4785,14 +4787,13 @@ if mentions_gated_command "${command_string}"; then
       # eval is not replaced where it stands: the group its literal words
       # run, with its redirections, is read on its own after the string as
       # far as the eval's command, where a function defined before it is
-      # still known. The rest of the string follows only an eval whose text
-      # defines a function, the one thing a later command can call that this
-      # reading leaves out; a plain eval has nothing there to find.
-      if [[ "${eval_text}" =~ \([[:space:]]*\)|(^|[^A-Za-z0-9_])function[[:space:]] ]] && ((eval_stop < ${#words[@]})); then
-        eval_cut=${entry_ends[eval_stop]}
-      else
-        eval_cut=${#command_string}
-      fi
+      # still known. The rest of the string follows from the separator the
+      # walk stopped at, whatever the eval's text is: a function it defines
+      # is called there, and a group, loop, `if` or function the eval stands
+      # in is closed there, with the redirection that reaches the eval's
+      # output (`{ eval 'git diff HEAD' $(true); } >.env`).
+      eval_cut=${#command_string}
+      ((eval_stop < ${#words[@]})) && eval_cut=${entry_ends[eval_stop]}
       eval_alone+=("${command_string:0:eval_start} ${eval_before}{ ${eval_text}"$'\n'"}${eval_targets} ${command_string:eval_cut}")
       continue
     fi

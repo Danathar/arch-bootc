@@ -1125,7 +1125,8 @@ cd tests'; git log -1" \
   # past a separator inside it; and an earlier eval is still read in its
   # place with the whole rest of the string, where the function it defines
   # is called, and a function the eval itself defines is called by the rest
-  # of the string. An eval whose quoted text has a substitution glued to it, or
+  # of the string, where a group, loop, `if` or function the eval stands in
+  # is closed with the redirection that reaches its output. An eval whose quoted text has a substitution glued to it, or
   # whose `--` follows a `$(` word before an assignment, is stopped by the
   # unchecked-program refusal before the eval pass runs, so no row here
   # can reach it.
@@ -1160,13 +1161,24 @@ cd tests'; git log -1" \
     "eval 'function g { git diff HEAD; }' \$(true); g >.env" \
     "eval 'g ( ) { git diff HEAD; }' \$(true); g >.env" \
     "x=\$(eval 'g() { git diff HEAD; }' \$(true); g >.env)" \
-    "echo \`eval 'g() { git diff HEAD; }' \$(true); g >.env\`"; do
+    "echo \`eval 'g() { git diff HEAD; }' \$(true); g >.env\`" \
+    "{ eval 'git diff HEAD' \$(true); } >.env" \
+    "( eval 'git diff HEAD' \$(true) ) >.env" \
+    "if true; then eval 'git diff HEAD' \$(true); fi >.env" \
+    "while eval 'git diff HEAD' \$(true); do break; done >.env" \
+    "f() { eval 'git diff HEAD' \$(true); }; f >.env" \
+    "{ eval 'git diff HEAD' \$(true); } >cosign.pub" \
+    "{ eval 'git diff HEAD' \`true\`; } >.env" \
+    "{ eval 'git diff HEAD' <(true); } >.env" \
+    "echo \`eval 'git log -1' \$(true)\` \`>.env\`"; do
     assert_hook_refuses_naming "an eval's literal text is read past a substitution: ${eval_command}" \
       "${eval_command}" 'eval runs its operands as shell text'
   done
   # Its neighbours that stay allowed: no redirection, a descriptor form, a
-  # redirection on the next command, and an eval inside a backtick pair,
-  # whose closing backtick ends its command.
+  # redirection on the next command, and a group or `if` the eval stands in
+  # that nothing redirects. An eval inside a backtick pair is read to the
+  # closing backtick, where the plain spelling is refused as well (git in
+  # backticks), so no allowed row stands for it.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
     "eval 'git diff HEAD' \$(true)" \
@@ -1179,7 +1191,10 @@ cd tests'; git log -1" \
     "eval 'git log -1' \$( (true) ); echo hi >out" \
     "eval 'git log -1' \$(echo \$(true)); echo hi >out" \
     "x=\$(eval 'git log -1' \$(true)); echo hi >out" \
-    "echo \`eval 'git log -1' \$(true)\` \`>.env\`"; do
+    "{ eval 'git log -1' \$(true); }" \
+    "{ eval 'git log -1' \$(true); } 2>&1" \
+    "{ eval 'git log -1' \$(true); }; echo hi >out" \
+    "if true; then eval 'git log -1' \$(true); fi; echo hi >out"; do
     assert_hook_permits "an eval read past a substitution adds nothing its text does not run: ${eval_command}" \
       "${eval_command}"
   done
