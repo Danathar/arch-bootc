@@ -1024,6 +1024,8 @@ cd tests'; git log -1" \
     'exec <.env; bash -c '\''git log --stdin'\''' \
     'trap '\''exec <.env'\'' DEBUG; git log --stdin' \
     'eval '\''exec <.env'\''; git log --stdin' \
+    'mapfile -C '\''exec <.env'\'' -c 1 a <<<x; git log --stdin' \
+    'readarray -tC '\''exec <.env'\'' -c 1 a <<<x; git log --stdin' \
     'exec <.env; shellcheck -' \
     'exec 3<.env; shellcheck - <&3' \
     '{ exec <.env; shellcheck -; }' \
@@ -1058,6 +1060,13 @@ cd tests'; git log -1" \
     'trap '\''exec 3>.env'\'' DEBUG; git diff HEAD >&3' \
     'trap '\''echo hi; exec >cosign.pub'\'' DEBUG; git log -1' \
     'trap '\''exec 2>&1 >.env'\'' DEBUG; git log -1' \
+    'mapfile -t -C '\''exec >.env;:'\'' -c 1 a <<<x; git diff HEAD' \
+    'mapfile -tC '\''exec >.env;:'\'' -c 1 a <<<x; git diff HEAD' \
+    'mapfile -C'\''exec >.env;:'\'' -c 1 a <<<x; git diff HEAD' \
+    'mapfile -c 1 -C '\''exec 3>cosign.pub'\'' a <<<x; git diff HEAD >&3' \
+    'readarray -C '\''true && exec >.env'\'' -c 1 a <<<x; git log -1' \
+    'command mapfile -C '\''exec >.env'\'' -c 1 a <<<x; git log -1' \
+    'builtin readarray -C '\''x=1 exec >.env'\'' -c 1 a <<<x; git log -1' \
     'eval '\''exec >.env'\''; git diff HEAD'; do
     assert_hook_refuses_naming "an exec that opens a file for writing is refused beside git or an allow-listed command: ${exec_command}" \
       "${exec_command}" 'an exec in this string opens a file for writing'
@@ -1077,6 +1086,14 @@ cd tests'; git log -1" \
     'trap '\''exec >/dev/null'\'' DEBUG; git log -1' \
     'trap '\''exec 2>&1'\'' DEBUG; git log -1' \
     'trap '\''exec >&-'\'' DEBUG; git log -1' \
+    'mapfile -C '\''exec >/dev/null'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C '\''exec >&2'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C '\''echo hi >out'\'' -c 1 a <<<x' \
+    'mapfile -d C a <<<x; git log -1' \
+    'mapfile -dC a <<<x; git log -1' \
+    'mapfile -c 1 -- -C '\''exec >.env'\'' a <<<x; git log -1' \
+    'mapfile -t a; echo '\''exec >.env'\''; git log -1' \
+    'mapfile -C '\''exec >.env'\'' -c 1 a <<<x' \
     'trap '\''echo hi >out && exec 2>&1'\'' DEBUG; git log -1' \
     'trap '\''echo hi >out; exec 2>&1'\'' DEBUG; git log -1' \
     'trap '\''echo hi >out'\'' EXIT; git log -1' \
@@ -1182,7 +1199,16 @@ cd tests'; git log -1" \
     'eval '\''coproc N { $x; }'\''; git log -1' \
     'eval '\''function f { $x; }'\''; git log -1' \
     'eval '\''2>/dev/null $x'\''; git log -1' \
-    'eval '\''</dev/null eval $x'\''; git log -1'; do
+    'eval '\''</dev/null eval $x'\''; git log -1' \
+    'mapfile -C '\''eval $x'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C '\''$x'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C "$x" -c 1 a <<<x; git log -1' \
+    'mapfile -tC '\''eval $x'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C'\''eval $x'\'' -c 1 a <<<x; git log -1' \
+    'readarray -c 1 -C '\''true && $x'\'' a <<<x; git log -1' \
+    'mapfile -C $(printf '\''eval git diff HEAD >.env'\'') -c 1 a <<<x; git log -1' \
+    'mapfile -C `printf '\''eval git diff HEAD >.env'\''` -c 1 a <<<x; git log -1' \
+    'mapfile -C x`printf '\'' >.env'\''` -c 1 a <<<x; git log -1'; do
     assert_hook_refuses_naming "an eval or trap text built at run time is refused beside git or an allow-listed command: ${eval_command}" \
       "${eval_command}" 'an eval in this string runs text that is built when the string runs'
   done
@@ -1203,6 +1229,11 @@ cd tests'; git log -1" \
     'eval -- '\''echo hi'\''; git log -1' \
     'trap '\''eval $x'\'' DEBUG; ls' \
     'trap '\''2>/dev/null $x'\'' DEBUG; ls' \
+    'mapfile -C '\''eval $x'\'' -c 1 a <<<x; ls' \
+    'mapfile -C '\''echo $x'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C '\''eval "echo hi"'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -t a < <(git log --format=%H); git log -1' \
+    'mapfile -t -C cb -c 1 a < <(git log --format=%H)' \
     'trap '\''echo hi 2>/dev/null'\'' DEBUG; git log -1' \
     'trap '\''2>/dev/null echo $x'\'' DEBUG; git log -1' \
     'trap '\''2>&1 echo hi'\'' DEBUG; git log -1' \

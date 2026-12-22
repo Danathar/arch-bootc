@@ -4517,6 +4517,47 @@ text_execs_an_input() {
   return 1
 }
 
+# The callback of `mapfile` or `readarray`. `-C TEXT` (or `-CTEXT`, or inside
+# a cluster of options: `-tC TEXT`) is run as shell text, in this shell, once
+# per `-c` lines it reads, as `eval` runs its operands, so `mapfile -C 'exec
+# >.env;:' -c 1 a <<<x; git diff HEAD` wrote the diff into .env and `mapfile
+# -C 'eval $x' -c 1 a <<<x; git log -1` ran built text, with nothing else to
+# see either (review on arch-bootc#841). The words after the command are
+# fed here one at a time: `map_callback` is set to the callback text when the
+# word holds one, `map_next` is the option letter whose value is the word
+# after, and `map_done` is set once the options end (`--`, or the first word
+# that is no option, the array name). Each of `-d -n -O -s -u -C -c` takes a
+# value, the rest of its own word or the next word, so a `C` that is inside
+# another option's value (`-d C`, `-dC`) is not a callback.
+map_next='' map_done=0 map_callback=''
+mapfile_callback_step() {
+  local word i ch rest
+  map_callback=''
+  unquote_word "$1"
+  word="${unquoted}"
+  if [[ -n "${map_next}" ]]; then
+    [[ "${map_next}" == C ]] && map_callback="${word}"
+    map_next=''
+    return 0
+  fi
+  ((map_done)) && return 0
+  if [[ "${word}" == -- || "${word}" != -?* ]]; then
+    map_done=1
+    return 0
+  fi
+  for ((i = 1; i < ${#word}; i++)); do
+    ch="${word:i:1}"
+    [[ "${ch}" == [dnOsuCc] ]] || continue
+    rest="${word:i+1}"
+    if [[ -z "${rest}" ]]; then
+      map_next="${ch}"
+    elif [[ "${ch}" == C ]]; then
+      map_callback="${rest}"
+    fi
+    return 0
+  done
+}
+
 # `git`, `shellcheck` or `bash` as a word of the string, quotes removed,
 # wherever it stands: the commands that print what they read from standard
 # input back.
@@ -4526,12 +4567,14 @@ if [[ "${exec_unquoted}" =~ ${exec_git_re} ]]; then
   seg_exec=0  # a word of this command is exec
   seg_opens=0 # a `<` or `<>` of this command reads a path the target test refuses
   seg_runs=0  # this command is an eval or a trap, whose words are shell text
+  seg_map=0   # this command is a mapfile or readarray, whose -C value is shell text
   for ((idx = 0; idx <= ${#words[@]}; idx++)); do
     if ((idx == ${#words[@]})) || [[ "${kinds[idx]}" == sep ]]; then
       ((seg_exec && seg_opens)) && refuse "${EXEC_STDIN_MSG}"
       seg_exec=0
       seg_opens=0
       seg_runs=0
+      seg_map=0
       continue
     fi
     if [[ "${kinds[idx]}" == target ]]; then
@@ -4543,8 +4586,14 @@ if [[ "${exec_unquoted}" =~ ${exec_git_re} ]]; then
     fi
     [[ "${words[idx]##*/}" == exec ]] && seg_exec=1
     ((seg_runs)) && text_execs_an_input "${words[idx]}" && refuse "${EXEC_STDIN_MSG}"
-    if ((${command_names[idx]:-0})) && [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]]; then
+    if ((seg_map)); then
+      mapfile_callback_step "${raw_words[idx]}"
+      [[ -n "${map_callback}" ]] && text_execs_an_input "${map_callback}" && refuse "${EXEC_STDIN_MSG}"
+    elif ((${command_names[idx]:-0})) && [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]]; then
       seg_runs=1
+    elif ((${command_names[idx]:-0})) && [[ "${words[idx]}" == mapfile || "${words[idx]}" == readarray ]]; then
+      seg_map=1
+      map_next='' map_done=0
     fi
   done
 fi
@@ -4674,13 +4723,24 @@ if mentions_gated_command "${command_string}"; then
   exec_named=0  # a word of this command is an exec in a command name's place
   exec_writes=0 # a redirection of this command opens a path for writing
   exec_text=0 text_words='' # this command is an eval or a trap, whose words are shell text; the words so far, joined
+  exec_map=0 # this command is a mapfile or readarray, whose -C value is shell text
+  exec_map_value=0 # the word just read is a callback, or the -C whose value comes next
   for ((idx = 0; idx <= ${#words[@]}; idx++)); do
     if ((idx == ${#words[@]})) || [[ "${kinds[idx]}" == sep ]]; then
       ((exec_named && exec_writes)) && refuse "${EXEC_WRITE_MSG}"
+      # A substitution that follows the callback, or the -C that wants one, is
+      # part of the text mapfile runs, as it is for an eval (see below).
+      # shellcheck disable=SC2016 # the literal `$(` is the separator's name
+      if ((exec_map && exec_map_value)); then
+        case "${words[idx]:-}" in
+        '$(' | '`') refuse "${EVAL_SUBST_MSG}" ;;
+        *) ;;
+        esac
+      fi
       [[ -n "${text_words}" ]] && text_runs_built_text "${text_words}" && refuse "${EVAL_SUBST_MSG}"
       exec_named=0
       exec_writes=0
-      exec_text=0 text_words=''
+      exec_text=0 text_words='' exec_map=0 exec_map_value=0
     elif [[ "${kinds[idx]}" == target ]]; then
       exec_target_writes "${redirects[idx]}" "${words[idx]}" && exec_writes=1
     else
@@ -4695,8 +4755,22 @@ if mentions_gated_command "${command_string}"; then
           unquote_word "${raw_words[idx]}"
           text_words+="${unquoted} "
         fi
+      elif ((exec_map)); then
+        # A callback is read as eval's text is: an exec in it that opens a file
+        # for writing, and text it builds when it runs. The shell appends the
+        # index and the line to its words, which read as arguments.
+        mapfile_callback_step "${raw_words[idx]}"
+        exec_map_value=0
+        [[ -n "${map_callback}" || "${map_next}" == C ]] && exec_map_value=1
+        if [[ -n "${map_callback}" ]]; then
+          text_execs_an_output "${map_callback}" && refuse "${EXEC_WRITE_MSG}"
+          text_runs_built_text "${map_callback}" && refuse "${EVAL_SUBST_MSG}"
+        fi
       elif ((${command_names[idx]:-0})) && [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]]; then
         exec_text=1
+      elif ((${command_names[idx]:-0})) && [[ "${words[idx]}" == mapfile || "${words[idx]}" == readarray ]]; then
+        exec_map=1
+        map_next='' map_done=0
       fi
     fi
   done

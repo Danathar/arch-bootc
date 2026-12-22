@@ -319,7 +319,10 @@ must be described as such.
   DEBUG`), nor does a redirection (`trap '2>/dev/null $x' DEBUG`, `trap
   '2>&1 eval $x' DEBUG`) or the head of a function definition or a named
   coprocess (`trap 'function f { $x; }; f' DEBUG`, `eval 'coproc N { $x;
-  }'`). The
+  }'`). The `-C` callback of `mapfile` and `readarray` is shell text run in
+  this shell as well, and is read the same way (`mapfile -C 'exec >.env;:'
+  -c 1 a <<<x; git diff HEAD`, `mapfile -tC 'eval $x' -c 1 a <<<x; git log
+  -1`), in either spelling of the option (`-C TEXT`, `-CTEXT`). The
   text of every `eval` that starts a command is read in its place, wherever
   that eval stands (inside a group or a function body, nested in another
   eval, or behind `builtin` or `command`), so `eval 'git diff HEAD' >.env`,
