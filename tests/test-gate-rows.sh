@@ -1111,7 +1111,9 @@ cd tests'; git log -1" \
     'trap '\''exec 2>&1 && echo hi >out'\'' DEBUG; git log -1' \
     'trap '\''exec 2>&1 || echo hi >out'\'' DEBUG; git log -1' \
     'trap '\''exec 2>&1; echo hi >out'\'' DEBUG; git log -1' \
-    'eval '\''exec 2>&1'\''; git log -1'; do
+    'eval '\''exec 2>&1'\''; git log -1' \
+    'echo hi >out; exec 2>&1; git log -1' \
+    'echo '\''exec >out'\''; git log -1'; do
     assert_hook_permits "an exec that writes no path, or writes beside nothing gated, is unprompted: ${exec_command}" \
       "${exec_command}"
   done
@@ -1134,7 +1136,13 @@ cd tests'; git log -1" \
     "eval 'git log --stdin' <.env \$(true)" \
     "f() { git diff HEAD; }; eval f \$(true) >.env" \
     "if true; then eval 'git diff HEAD' \$(true) >.env; fi" \
-    "x=\$(eval 'git diff HEAD' \$(true) >.env)"; do
+    "x=\$(eval 'git diff HEAD' \$(true) >.env)" \
+    "true; eval 'git diff HEAD' \`true\` >.env" \
+    "eval 'git diff HEAD' \`true; true\` >.env" \
+    "eval 'git diff HEAD' \$(echo ')') >.env" \
+    "eval 'git diff HEAD'\$(true) >.env" \
+    "eval \$(true) -- 'git diff HEAD' >.env" \
+    "eval 'git log -1' \$(true); eval 'git diff HEAD' >.env"; do
     assert_hook_refuses_naming "an eval's literal text is read past a substitution: ${eval_command}" \
       "${eval_command}" 'eval runs its operands as shell text'
   done
@@ -1155,6 +1163,12 @@ cd tests'; git log -1" \
     assert_hook_permits "an eval read past a substitution adds nothing its text does not run: ${eval_command}" \
       "${eval_command}"
   done
+  # The readings the eval pass makes start empty: a variable of the same name
+  # in the hook's environment adds none.
+  export eval_alone='git diff HEAD >.env'
+  assert_hook_permits "an eval_alone variable in the environment adds no reading: git log -1" \
+    'git log -1'
+  unset eval_alone
   for function_command in \
     'function f { cd /tmp; }; f; git diff -- x .env' \
     'function f { cd /tmp; git diff -- x .env; }; f' \
