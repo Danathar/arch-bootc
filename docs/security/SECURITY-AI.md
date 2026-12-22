@@ -313,7 +313,10 @@ must be described as such.
   with a `$` outside single quotes (`trap 'eval $x' DEBUG`), a backtick in
   it, or a command in it that starts with a `$` (`eval '$x'`, `trap '$x'
   DEBUG`) is refused, since the variable can hold `eval git diff HEAD
-  >.env`. The
+  >.env`. A reserved word (`then`, `do`, `else`, `while`, `time`), `command`,
+  `builtin`, `exec` or a `NAME=value` assignment in front of that command does
+  not hide it (`trap 'if :; then eval $x; fi' DEBUG`, `trap 'command $x'
+  DEBUG`). The
   text of every `eval` that starts a command is read in its place, wherever
   that eval stands (inside a group or a function body, nested in another
   eval, or behind `builtin` or `command`), so `eval 'git diff HEAD' >.env`,
