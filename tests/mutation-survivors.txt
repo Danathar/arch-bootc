@@ -134,4 +134,4 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # as the queued reading, without the rest of the string, so whatever it refuses
 # the queued reading refuses too. The limit it sets can only matter to an eval
 # earlier in the string, whose command ends before this eval starts.
-.claude/hooks/gate-git-diff.sh	delete	continue
+.claude/hooks/gate-git-diff.sh	delete	continue # queued in eval_alone; not also cut out of eval_rewritten

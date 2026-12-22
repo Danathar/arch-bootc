@@ -4808,7 +4808,7 @@ if mentions_gated_command "${command_string}"; then
       eval_cut=${#command_string}
       ((eval_stop < ${#words[@]})) && eval_cut=${entry_ends[eval_stop]}
       eval_alone+=("${command_string:0:eval_start} ${eval_before}{ ${eval_text}"$'\n'"}${eval_targets} ${command_string:eval_cut}")
-      continue
+      continue # queued in eval_alone; not also cut out of eval_rewritten
     fi
     eval_rewritten="${eval_rewritten:0:eval_start} ${eval_before}{ ${eval_text}"$'\n'"}${eval_targets} ${eval_rewritten:eval_end}"
     eval_limit=${eval_start}

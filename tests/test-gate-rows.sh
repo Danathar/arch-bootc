@@ -1153,10 +1153,10 @@ cd tests'; git log -1" \
   # place with the whole rest of the string, where the function it defines
   # is called, and a function the eval itself defines is called by the rest
   # of the string, where a group, loop, `if` or function the eval stands in
-  # is closed with the redirection that reaches its output. An eval whose quoted text has a substitution glued to it, or
-  # whose `--` follows a `$(` word before an assignment, is stopped by the
-  # unchecked-program refusal before the eval pass runs, so no row here
-  # can reach it.
+  # is closed with the redirection that reaches its output. An eval whose
+  # quoted text has a substitution glued to it, or whose `--` follows a `$(`
+  # word before an assignment, is stopped by the unchecked-program refusal
+  # before the eval pass runs, so no row here can reach it.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
     "eval 'git diff HEAD' >.env \$(true)" \
