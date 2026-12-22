@@ -4730,6 +4730,12 @@ if mentions_gated_command "${command_string}"; then
         *) break ;;
         esac
       done
+      # The rest of the string is read with the group when the eval's text
+      # defines a function, which the rest calls: `eval 'g() { git diff
+      # HEAD; }' $(true); g >.env`. The prefix opened any `$(` or backtick
+      # pair the eval stands in, and the separator the walk stopped at
+      # closes it.
+      eval_stop=${k}
     fi
     eval_start=0
     ((eval_first > 0)) && eval_start=$((entry_ends[eval_first - 1] + 1))
@@ -4779,8 +4785,15 @@ if mentions_gated_command "${command_string}"; then
       # eval is not replaced where it stands: the group its literal words
       # run, with its redirections, is read on its own after the string as
       # far as the eval's command, where a function defined before it is
-      # still known.
-      eval_alone+=("${command_string:0:eval_start} ${eval_before}{ ${eval_text}"$'\n'"}${eval_targets}")
+      # still known. The rest of the string follows only an eval whose text
+      # defines a function, the one thing a later command can call that this
+      # reading leaves out; a plain eval has nothing there to find.
+      if [[ "${eval_text}" =~ \([[:space:]]*\)|(^|[^A-Za-z0-9_])function[[:space:]] ]] && ((eval_stop < ${#words[@]})); then
+        eval_cut=${entry_ends[eval_stop]}
+      else
+        eval_cut=${#command_string}
+      fi
+      eval_alone+=("${command_string:0:eval_start} ${eval_before}{ ${eval_text}"$'\n'"}${eval_targets} ${command_string:eval_cut}")
       continue
     fi
     eval_rewritten="${eval_rewritten:0:eval_start} ${eval_before}{ ${eval_text}"$'\n'"}${eval_targets} ${eval_rewritten:eval_end}"

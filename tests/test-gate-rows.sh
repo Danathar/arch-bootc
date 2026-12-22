@@ -1124,7 +1124,8 @@ cd tests'; git log -1" \
   # stays what it was. A backtick pair is skipped to its closing backtick,
   # past a separator inside it; and an earlier eval is still read in its
   # place with the whole rest of the string, where the function it defines
-  # is called. An eval whose quoted text has a substitution glued to it, or
+  # is called, and a function the eval itself defines is called by the rest
+  # of the string. An eval whose quoted text has a substitution glued to it, or
   # whose `--` follows a `$(` word before an assignment, is stopped by the
   # unchecked-program refusal before the eval pass runs, so no row here
   # can reach it.
@@ -1150,7 +1151,16 @@ cd tests'; git log -1" \
     "eval \$(true) -- '{ git diff HEAD; }' >.env" \
     "eval 'git diff HEAD' x\$(true)" \
     "eval 'git diff HEAD' \`true;\` >.env" \
-    "eval 'f() { git diff HEAD; }'; eval true \$(true); f >.env"; do
+    "eval 'f() { git diff HEAD; }'; eval true \$(true); f >.env" \
+    "eval 'g() { git diff HEAD; }' \$(true); g >.env" \
+    "eval 'g() { git diff HEAD; }' \$(true); g >cosign.pub" \
+    "eval 'g() { git diff HEAD; }' \`true\`; g >.env" \
+    "eval 'g() { git diff HEAD; }' <(true); g >.env" \
+    "eval 'g() { git diff HEAD; }' \$(true) && g >.env" \
+    "eval 'function g { git diff HEAD; }' \$(true); g >.env" \
+    "eval 'g ( ) { git diff HEAD; }' \$(true); g >.env" \
+    "x=\$(eval 'g() { git diff HEAD; }' \$(true); g >.env)" \
+    "echo \`eval 'g() { git diff HEAD; }' \$(true); g >.env\`"; do
     assert_hook_refuses_naming "an eval's literal text is read past a substitution: ${eval_command}" \
       "${eval_command}" 'eval runs its operands as shell text'
   done
@@ -1162,6 +1172,8 @@ cd tests'; git log -1" \
     "eval 'git diff HEAD' \$(true)" \
     "eval 'git log -1' \$(true) 2>&1" \
     "eval 'git log -1' \$(true); echo hi >out" \
+    "eval 'g() { git diff HEAD; }' \$(true); g" \
+    "eval 'g() { git diff HEAD; }' \$(true); g; echo hi >out" \
     "eval 'git log -1' \`true\`; echo hi >out" \
     "eval 'git log -1' <(true); echo hi >out" \
     "eval 'git log -1' \$( (true) ); echo hi >out" \
