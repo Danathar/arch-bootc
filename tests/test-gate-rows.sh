@@ -1148,7 +1148,26 @@ cd tests'; git log -1" \
     'x='\''eval git diff HEAD >.env'\''; eval '\''command $x'\''; git log -1' \
     'x='\''eval git diff HEAD >.env'\''; eval '\''if :; then $x; fi'\''; git log -1' \
     'x='\''eval git diff HEAD >.env'\''; eval '\''if :; then eval $x; fi'\''; git log -1' \
-    'x='\''eval git diff HEAD >.env'\''; eval '\''time $x'\''; git log -1'; do
+    'x='\''eval git diff HEAD >.env'\''; eval '\''time $x'\''; git log -1' \
+    'x='\''eval git diff HEAD >.env'\''; trap '\''2>/dev/null $x'\'' DEBUG; git log -1' \
+    'trap '\''</dev/null $x'\'' DEBUG; git log -1' \
+    'trap '\''2>&1 $x'\'' DEBUG; git log -1' \
+    'trap '\''2> /dev/null $x'\'' DEBUG; git log -1' \
+    'trap '\''{fd}>out $x'\'' DEBUG; git log -1' \
+    'trap '\''&>out $x'\'' DEBUG; git log -1' \
+    'trap '\''>&2 $x'\'' DEBUG; git log -1' \
+    'trap '\''<&3 $x'\'' DEBUG; git log -1' \
+    'trap '\''echo hi >out && 2>&1 $x'\'' DEBUG; git log -1' \
+    'trap '\''command 2>/dev/null $x'\'' DEBUG; git log -1' \
+    'trap '\''if :; then 2>/dev/null eval $x; fi'\'' DEBUG; git log -1' \
+    'trap '\''2>&1 eval $x'\'' DEBUG; git log -1' \
+    'trap '\''function f { $x; }; f'\'' DEBUG; git log -1' \
+    'trap '\''function f { eval $x; }; f'\'' DEBUG; git log -1' \
+    'trap '\''coproc N { $x; }'\'' DEBUG; git log -1' \
+    'eval '\''coproc N { $x; }'\''; git log -1' \
+    'eval '\''function f { $x; }'\''; git log -1' \
+    'eval '\''2>/dev/null $x'\''; git log -1' \
+    'eval '\''</dev/null eval $x'\''; git log -1'; do
     assert_hook_refuses_naming "an eval or trap text built at run time is refused beside git or an allow-listed command: ${eval_command}" \
       "${eval_command}" 'an eval in this string runs text that is built when the string runs'
   done
@@ -1168,6 +1187,16 @@ cd tests'; git log -1" \
     'eval '\''echo hi'\'' '\''$x'\''; git log -1' \
     'eval -- '\''echo hi'\''; git log -1' \
     'trap '\''eval $x'\'' DEBUG; ls' \
+    'trap '\''2>/dev/null $x'\'' DEBUG; ls' \
+    'trap '\''echo hi 2>/dev/null'\'' DEBUG; git log -1' \
+    'trap '\''2>/dev/null echo $x'\'' DEBUG; git log -1' \
+    'trap '\''2>&1 echo hi'\'' DEBUG; git log -1' \
+    'trap '\''echo hi &>out $x'\'' DEBUG; git log -1' \
+    'trap '\''> $x'\'' DEBUG; git log -1' \
+    'trap '\''echo hi & echo $x'\'' DEBUG; git log -1' \
+    'trap '\''function f { echo $x; }; f'\'' DEBUG; git log -1' \
+    'trap '\''coproc N { echo $x; }'\'' DEBUG; git log -1' \
+    'trap '\''2>/dev/null eval "echo hi"'\'' DEBUG; git log -1' \
     'eval '\''$x'\''; ls'; do
     assert_hook_permits "an eval or trap text written out, or a string with nothing gated, is unprompted: ${eval_command}" \
       "${eval_command}"

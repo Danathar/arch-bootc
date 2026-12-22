@@ -4600,10 +4600,18 @@ text_execs_an_output() {
 
 # What may stand before a command's own word: a reserved word (`then`, `do`,
 # `else`, `while`, `time`, ...), `{` or `!`, `command`, `builtin` or `exec`
-# with its options, and `NAME=value` assignments. `trap 'if :; then eval $x;
-# fi' DEBUG` and `trap 'command $x' DEBUG` ran the built text with one of
-# these in front of it (review on arch-bootc#841).
-text_prefix_re='(((if|then|else|elif|do|while|until|time|coproc|builtin|command|exec|[{!]|-[A-Za-z]+|--|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*)'
+# with its options, `NAME=value` assignments, the head of a function
+# definition or a named coprocess (`function f {`, `coproc N {`, whose body
+# then starts at the `{`), and a redirection (`2>/dev/null`, `</dev/null`,
+# `2>&1`, `{fd}>f`, `> f`), which the shell takes out of the command before
+# it runs the word after it. `trap 'if :; then eval $x; fi' DEBUG` and `trap
+# 'command $x' DEBUG` ran the built text with one of these in front of it
+# (review on arch-bootc#841), and so did `trap '2>/dev/null $x' DEBUG`,
+# `trap 'function f { $x; }; f' DEBUG` and `eval 'coproc N { $x; }'`. A `&`
+# that belongs to a redirection (`>&`, `<&`, `&>`) is kept by
+# `text_runs_built_text` as the \001 byte, so it is not read as a separator.
+text_redirect_re='(\{[A-Za-z_][A-Za-z0-9_]*\}|[0-9]*|'$'\001'')(<<<|<>|[<>])[[:space:]]*[^[:space:]]+'
+text_prefix_re='((((function|coproc)[[:space:]]+[^[:space:]]+|if|then|else|elif|do|while|until|time|coproc|builtin|command|exec|[{!]|-[A-Za-z]+|--|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|'"${text_redirect_re}"')[[:space:]]+)*)'
 eval_word_re='^[[:space:]{!]*'"${text_prefix_re}"'eval([[:space:]]|$)'
 built_word_re='^[[:space:]{!]*'"${text_prefix_re}"'\$'
 
@@ -4620,6 +4628,9 @@ built_word_re='^[[:space:]{!]*'"${text_prefix_re}"'\$'
 text_runs_built_text() {
   local text="$1" piece bare rest plain inner
   [[ "${text}" == *'`'* ]] && return 0
+  text="${text//>&/>$'\001'}"
+  text="${text//<&/<$'\001'}"
+  text="${text//&>/$'\001'>}"
   text="${text//[$';|&()']/$'\n'}"
   while IFS= read -r piece; do
     bare="${piece//[\"\']/}"

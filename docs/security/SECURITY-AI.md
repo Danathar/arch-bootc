@@ -316,7 +316,10 @@ must be described as such.
   >.env`. A reserved word (`then`, `do`, `else`, `while`, `time`), `command`,
   `builtin`, `exec` or a `NAME=value` assignment in front of that command does
   not hide it (`trap 'if :; then eval $x; fi' DEBUG`, `trap 'command $x'
-  DEBUG`). The
+  DEBUG`), nor does a redirection (`trap '2>/dev/null $x' DEBUG`, `trap
+  '2>&1 eval $x' DEBUG`) or the head of a function definition or a named
+  coprocess (`trap 'function f { $x; }; f' DEBUG`, `eval 'coproc N { $x;
+  }'`). The
   text of every `eval` that starts a command is read in its place, wherever
   that eval stands (inside a group or a function body, nested in another
   eval, or behind `builtin` or `command`), so `eval 'git diff HEAD' >.env`,
