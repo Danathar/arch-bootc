@@ -942,6 +942,309 @@ cd tests'; git log -1" \
     assert_hook_refuses_naming "outer text is not taken out as a quoted body: ${quoted_command}" \
       "${quoted_command}" 'a double-quoted substitution cannot be checked reliably'
   done
+
+  # A redirection written after a group, on a call of a shell function, or
+  # by an exec that keeps the shell reaches git or an allow-listed command
+  # inside, as the same redirection written on that command does. Bash
+  # applies it to every command the group or the function's body runs, and
+  # an exec's file is inherited by every later command. The text an eval
+  # runs is read in its place, and a `function NAME` header no longer hides
+  # the body's first word. A here-document line that is only a brace closes
+  # nothing, so the group around it still ends at the real one. After
+  # coproc, a NAME is any word before a compound command (bash expands it), a
+  # reserved word opens its group, and a function name followed by anything
+  # else is a call; a closer reaches past a group still open inside it to its
+  # own.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for grouped_command in \
+    '{ git diff HEAD; } >cosign.pub' \
+    '( git diff HEAD ) >>.env' \
+    'if true; then git diff HEAD; fi >.env' \
+    'for i in 1; do git diff HEAD; done >.env' \
+    'while true; do git log -1; done >.env' \
+    'until false; do git diff HEAD; done >.env' \
+    'select x in a; do git diff HEAD; done >.env' \
+    'for ((i = 0; i != 1; i++)); do git diff HEAD; done >.env' \
+    'for ((i = 0; i != 1; i++)) { git diff HEAD; } >.env' \
+    'echo $( ( git diff HEAD ) >.env )' \
+    'case x in x) git diff HEAD;; esac >.env' \
+    'coproc { git diff HEAD; } >.env' \
+    'coproc NAME { git diff HEAD; } >.env' \
+    'time -p { git diff HEAD; } >.env' \
+    '{ { git diff HEAD; }; } >.env' \
+    '{ echo $(git log -1); } >.env' \
+    '(shellcheck tests/run-tests.sh) >cosign.pub' \
+    'f() { git diff HEAD; }; f >.env' \
+    'function f { git diff HEAD; }; f >.env' \
+    'function f() { git diff HEAD; }; f >.env' \
+    'f() ( git diff HEAD ); f >.env' \
+    'f() if true; then git diff HEAD; fi; f >.env' \
+    'f() { g; }; g() { git diff HEAD; }; f >.env' \
+    'f() { git diff HEAD; }; >.env f' \
+    'f() { git diff HEAD; }; { f; } >.env' \
+    'f() { shellcheck tests/run-tests.sh; }; f >cosign.pub' \
+    "coproc 'N' { git diff HEAD; } >.env" \
+    'coproc ( ( git diff HEAD ) ) >.env' \
+    'coproc if true; then git diff HEAD; fi >.env' \
+    'f() { git diff HEAD; }; { coproc f; } >.env' \
+    'f() { git diff HEAD; }; coproc f x >.env' \
+    'f() { git diff HEAD; }; >.env coproc f' \
+    '{ git diff HEAD; ( echo hi; } >.env' \
+    $'{ git log -1; cat <<\'EOF\'\n}\nEOF\n} >out'; do
+    assert_hook_refuses_naming "a write after a group or a call is charged to the command inside: ${grouped_command}" \
+      "${grouped_command}" 'ends a group holding git or an allow-listed command'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for grouped_command in \
+    '{ git log --stdin; } <.env' \
+    '( git log --stdin ) <cosign.key' \
+    'if true; then git log --stdin; fi <.env' \
+    'coproc { git log --stdin; } <.env' \
+    'f() { git log --stdin; }; f <.env' \
+    'function f while true; do git log --stdin; done; f <.env' \
+    'f() { git log --stdin; }; f <../x' \
+    '{ shellcheck -; } <.env' \
+    '( shellcheck - ) <cosign.key' \
+    'if true; then shellcheck -; fi <.env' \
+    'f() { shellcheck -; }; f <.env' \
+    'f() { g; }; g() { shellcheck -; }; f <.env' \
+    'function f { shellcheck -; }; f <.env' \
+    '{ bash -n; } <.env' \
+    'f() { bash -n; }; f <.env'; do
+    assert_hook_refuses_naming "a read after a group or a call is held to the stdin rule of the command inside: ${grouped_command}" \
+      "${grouped_command}" 'ends a group holding a git command'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for exec_command in \
+    'exec <.env; git log --stdin' \
+    'exec 0<.env; git log --stdin' \
+    'exec 3<.env; git log --stdin <&3' \
+    'exec <>.env; git log --stdin' \
+    '{ exec <.env; git log --stdin; }' \
+    'exec <.env; bash -c '\''git log --stdin'\''' \
+    'trap '\''exec <.env'\'' DEBUG; git log --stdin' \
+    'eval '\''exec <.env'\''; git log --stdin' \
+    'exec <.env; shellcheck -' \
+    'exec 3<.env; shellcheck - <&3' \
+    '{ exec <.env; shellcheck -; }' \
+    'eval '\''exec <.env'\''; shellcheck -' \
+    'exec <.env; bash -n'; do
+    assert_hook_refuses_naming "an exec that opens a file for the shell is refused beside git, shellcheck or bash: ${exec_command}" \
+      "${exec_command}" 'an exec in this string opens a file for reading'
+  done
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for eval_command in \
+    "eval 'git diff HEAD' >.env" \
+    "eval 'git log --stdin' <.env" \
+    "eval -- 'git diff HEAD' >.env" \
+    "f() { git diff HEAD; }; eval 'f >.env'" \
+    'f() { git diff HEAD; }; eval f >.env' \
+    "eval 'f() { git diff HEAD; }'; f >.env" \
+    "eval 'f() { git log --stdin; }'; f <.env" \
+    "eval 'f() { git diff HEAD; }'; eval f >.env" \
+    "eval 'function f { git diff HEAD; }'; f >.env" \
+    "eval 'f1() { git diff HEAD; }; f2() { f1; }; f3() { f2; }'; f3 >.env" \
+    "{ eval 'git diff HEAD'; } >.env" \
+    "( eval 'git diff HEAD' ) >>cosign.pub" \
+    "if true; then eval 'git diff HEAD'; fi >.env" \
+    "{ eval 'git log --stdin'; } <.env" \
+    "f() { eval 'git diff HEAD'; }; f >.env" \
+    "f() { git diff HEAD; }; { eval f; } >.env" \
+    "eval 'eval \"git diff HEAD\"' >.env" \
+    "eval 'eval eval git diff HEAD' >.env" \
+    "{ eval 'eval \"git diff HEAD\"'; } >.env" \
+    "builtin eval 'git diff HEAD' >.env" \
+    "command eval 'git diff HEAD' >.env" \
+    "command -p -- eval 'git diff HEAD' >.env" \
+    "builtin eval 'git log --stdin' <.env" \
+    "builtin eval 'eval \"git diff HEAD\"' >.env" \
+    "time eval 'git diff HEAD' >.env" \
+    "! eval 'git diff HEAD' >.env" \
+    "{ eval 'shellcheck tests/run-tests.sh'; } >cosign.pub" \
+    "{ eval 'shellcheck -'; } <.env"; do
+    assert_hook_refuses_naming "the text eval runs is read in its place: ${eval_command}" \
+      "${eval_command}" 'eval runs its operands as shell text'
+  done
+  for function_command in \
+    'function f { cd /tmp; }; f; git diff -- x .env' \
+    'function f { cd /tmp; git diff -- x .env; }; f' \
+    'function f { pushd /tmp; }; f; git log -1' \
+    'function f() { cd /tmp; }; f; git log -1'; do
+    assert_hook_refuses_naming "a function keyword header does not hide a directory change: ${function_command}" \
+      "${function_command}" 'blocked: a directory change'
+  done
+  # A separator right after `function` ends the header, so the word after it
+  # stands where a command name does again.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads this command
+  assert_hook_refuses_naming "a separator after the function keyword leaves the next word a command name" \
+    'function; $G diff' 'not spelled literally'
+  for function_command in \
+    'function f { HOME=/tmp; }; f; git log -p' \
+    'function f { local HOME=/tmp; git log -p; }; f' \
+    'function f { unset GIT_CONFIG_COUNT; }; f; git log -p'; do
+    assert_hook_refuses_naming "a function keyword header does not hide a settings change: ${function_command}" \
+      "${function_command}" 'takes git'
+  done
+  # The neighbours that stay allowed: a descriptor form, /dev/null, a file
+  # inside the checkout on git's stdin, a group or a function with nothing
+  # checked in it, a call with no redirection, a redirection on another
+  # command, a case pattern's paren, an array's values, and an exec that
+  # opens nothing a git read refuses. A gated command that reads nothing back
+  # from standard input (podman images) holds no read, a call follows only
+  # the body of the function it names and each name once (so a function that
+  # calls itself through another ends), only the group right after a
+  # definition is its body, and a coprocess NAME before a subshell is not a
+  # call of the function by that name.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for grouped_command in \
+    '{ git log -1; } 2>&1' \
+    '( git log -1 ) >&2' \
+    '{ git log --stdin; } </dev/null' \
+    '( git log --stdin ) <revs.txt' \
+    '{ echo hi; } >out.txt; git log -1' \
+    '{ git log -1; }; echo hi >out.txt' \
+    'case x in (x) echo hi;; esac >out; git log -1' \
+    'a=(git log) >out' \
+    'f() { echo hi; }; f >out; git diff HEAD' \
+    'function f { x=1; }; f; git log -1' \
+    'f() { git diff HEAD; }; f' \
+    'f() { git diff HEAD; }; f 2>&1' \
+    'f() { git log --stdin; }; f </dev/null' \
+    'f() { git log -1; }; g() { echo hi; }; g >out' \
+    'coproc git log -1' \
+    'coproc { git log -1; } 2>&1' \
+    'exec </dev/null; git log --stdin' \
+    'exec </dev/null; shellcheck -' \
+    '{ shellcheck -; } </dev/null' \
+    '{ shellcheck tests/run-tests.sh; } <revs.txt' \
+    'f() { shellcheck -; }; f </dev/null' \
+    '{ bash -n; } </dev/null' \
+    '{ ls; } <.env' \
+    'exec <.env; ls' \
+    "{ eval 'echo hi'; } >out; git log -1" \
+    "{ eval 'git diff HEAD'; } 2>&1" \
+    "builtin eval 'git diff HEAD' 2>&1" \
+    "command eval 'git log -1'" \
+    "{ eval 'cd tests'; } && git log -1" \
+    'exec 2>&1; git log -1' \
+    "eval git diff HEAD 2>&1" \
+    "eval echo hi >out; git diff HEAD" \
+    "eval 'f() { git diff HEAD; }'; f 2>&1" \
+    "eval '{ echo hi; } >out'; git log -1" \
+    '{ podman images; } <.env' \
+    'f() { podman images; }; f <.env' \
+    'f() { g; }; g() { f; }; f >out' \
+    'f() { git diff HEAD; }; h() { f; }; g() { echo hi; }; g >out' \
+    'f() { echo hi; }; { git log -1; }; f >out' \
+    'f() { git diff HEAD; }; { coproc f ( echo hi ); } >out'; do
+    assert_hook_permits "a redirection after a group that reaches nothing checked is unprompted: ${grouped_command}" \
+      "${grouped_command}"
+  done
+
+  # The group stack under the mutation check. A for ((...)) header's brace
+  # flag lasts only to the next word, so a later group is not taken for its
+  # body, and a body brace closes the for with it. time keeps its -p (and
+  # --) across a redirection. A case pattern's `(`, its `)`, `;;` and the
+  # first `esac` move the case between pattern and body, and a group in a
+  # clause body is still a group; `esac` after `|` is a pattern, and `&&`
+  # is no `;;`. An array's or a process substitution's `(`, and a `$(`, open
+  # a level of their own, so their `)` closes no subshell around them, and a
+  # command name stands after each. A call charges its own write and read to
+  # the groups it stands in, whatever group closed before it, and a group
+  # holding only a gated command that reads nothing still holds a write. An
+  # exec's read is found past an earlier target that opens nothing. Some
+  # rows are strings bash rejects outright; they pin what the hook reads
+  # there, which only over-refuses.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for grouped_command in \
+    'for ((i = 0; i != 1; i++)) do { echo hi; }; git diff HEAD; done >.env' \
+    '( for ((i = 0; i != 1; i++)) { echo hi; }; git diff HEAD ) >.env' \
+    'time 2>&1 -p { git diff HEAD; } >.env' \
+    'time -p -- { git diff HEAD; } >.env' \
+    'case x in (x) { git diff HEAD; } >.env;; esac' \
+    'case x in x) { git diff HEAD; } >.env;; esac' \
+    'case x in x) ( git diff HEAD ) >.env;; esac' \
+    'case x in x) true && { git diff HEAD; } >.env;; esac' \
+    'case x in x) git diff HEAD; esac >.env' \
+    'case x in esac; { git diff HEAD; } >.env' \
+    'case x in a | esac) { git diff HEAD; } >.env;; esac' \
+    "case x in '|' esac; { git diff HEAD; } >.env" \
+    '( git diff HEAD ) >.env; a=' \
+    '( a=(x); git diff HEAD ) >.env' \
+    '( cat <(echo hi); git diff HEAD ) >.env' \
+    'cat <({ git diff HEAD; } >.env)' \
+    '( echo $(git log -1) ) >.env' \
+    'echo $( { git diff HEAD; } >.env )' \
+    '( echo $(echo hi); git diff HEAD ) >.env' \
+    'function ) f { true; git diff HEAD; }; f >.env' \
+    'f() { git diff HEAD; }; { true; }; f >.env' \
+    '{ podman images; } >out'; do
+    assert_hook_refuses_naming "a write after a group the stack keeps track of is charged to the command inside: ${grouped_command}" \
+      "${grouped_command}" 'ends a group holding git or an allow-listed command'
+  done
+  for grouped_command in \
+    'f() { git log --stdin; }; { true; }; f <.env' \
+    'f() { git log --stdin; }; { f; } <.env'; do
+    assert_hook_refuses_naming "a read on a call, or after a group holding one, is held to the stdin rule: ${grouped_command}" \
+      "${grouped_command}" 'ends a group holding a git command'
+  done
+  assert_hook_refuses_naming "an exec's later read is found past one that opens nothing" \
+    "trap 'exec 3</dev/null <.env' DEBUG; git log --stdin" 'an exec in this string opens a file for reading'
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for grouped_command in \
+    'cat <(git log -1) >out' \
+    'echo $(git log -1) >out' \
+    'f() { git diff HEAD; }; echo $(true;) f >out' \
+    'f() { git diff HEAD; }; cat <(true;) f >out' \
+    'for ((i = $(git rev-list --count HEAD); i != 0; i--)) { echo hi >out; }' \
+    'f() { git diff HEAD; }; case x in x) ;; f) ;; esac >out' \
+    'f() { git diff HEAD; }; for f in 1; do true; done >out' \
+    'f() { git diff HEAD; }; -p f >out' \
+    'f() { podman images; }; { f; } <.env' \
+    "trap 'exec 2>&1; cat <.env' DEBUG; git log -1" \
+    'exec 2>&1; cat <.env; git log -1' \
+    'cat <.env; exec 2>&1; git log -1' \
+    "trap - DEBUG; echo 'exec <.env'; git log -1" \
+    'cat <.env >exec; git log -1' \
+    "echo 'exec <.env'; git log -1" \
+    'f() { git diff HEAD; }; true; ) f >out' \
+    'f() { git diff HEAD; }; case x in x) ;; esac f >out' \
+    'f() { git diff HEAD; }; { true; } f >out' \
+    'f() { git diff HEAD; }; if true; then true; fi f >out' \
+    'f() { git diff HEAD; }; while false; do true; done f >out' \
+    'f() { git diff HEAD; }; case x in x) true; esac f >out' \
+    'case x esac; { git diff HEAD; } >out'; do
+    assert_hook_permits "a word the stack reads as no command name, a pattern, or an exec apart from its read is unprompted: ${grouped_command}" \
+      "${grouped_command}"
+  done
+
+  # The eval reading under the mutation check. Only a leading `--` is eval's
+  # own and dropped, once: a later `--` is text, and so is a second one. A
+  # redirection on the eval, or a `<`, `>`, parenthesis or brace in its text,
+  # is enough to read it again even when the text names nothing gated, so a
+  # command name built at run time inside it is still found. Each eval's
+  # text starts empty. An eval inside a here-document body is text and is
+  # not rewritten, and of two evals in one command only the later is
+  # replaced, so the rest of the string after them is read where it stands.
+  # The body here names nothing gated: the hook reads every body line as a
+  # command, so a gated body is refused whether or not it is rewritten.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for eval_command in \
+    'git log -1; eval '\''$x'\'' >out' \
+    'git log -1; eval '\''{ $x; }'\''' \
+    "eval -- 'function f { git diff HEAD; }'; f >.env"; do
+    assert_hook_refuses_naming "the eval reading keeps what its text runs: ${eval_command}" \
+      "${eval_command}" 'eval runs its operands as shell text'
+  done
+  for eval_command in \
+    'eval git diff HEAD -- AGENTS.md' \
+    "eval -- -- 'function f { git log -1; }'; f >out" \
+    "eval echo hi >out; eval 'git log -1'" \
+    "command eval eval 'git log --stdin'; ls -l <.env" \
+    $'cat <<\'EOF\'\neval \'git log -1\'\nEOF\ngit log -1'; do
+    assert_hook_permits "the eval reading adds nothing its text does not run: ${eval_command}" \
+      "${eval_command}"
+  done
 fi
 
 group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.json)"
@@ -968,7 +1271,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="3a3a6b6966b494bc9fd7d23e77e7a4c5d7808170aec2abf376df2be7e06ff6bc"
+CORPUS_SHA256="88c73beb7c412f0320d7d0ab5f5a2b755791c1debe42d57c9006d314d11a3645"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is

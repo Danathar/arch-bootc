@@ -64,3 +64,67 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # redirection of the nested eval to a file, so no directory change happens
 # and a row could only pin an over-refusal.
 .claude/hooks/gate-git-diff.sh	delete	word+="${ch}" # kept in the redirection word
+# The hook starts fresh on every call. Every entry appends to body_flags and
+# entry_ends (push_word, push_sep); body_flags is read only as
+# ${body_flags[i]:-0} and entry_ends only at an index an entry set, so the
+# empty declarations change nothing.
+.claude/hooks/gate-git-diff.sh	delete	body_flags=() # 1 for an entry read from a here-document body, which is text to bash
+.claude/hooks/gate-git-diff.sh	delete	entry_ends=() # where each entry ends in the string: past a word, at a separator
+# gated_words and reader_words are written only by index and read only as
+# ${gated_words[idx]:-0} and ${reader_words[idx]:-0}, so the empty
+# declarations change nothing.
+.claude/hooks/gate-git-diff.sh	delete	gated_words=() # 1 at each word of git or a gated prefix, from its name on
+.claude/hooks/gate-git-diff.sh	delete	reader_words=() # 1 at each word of a command that reads standard input back: git, shellcheck, bash -n
+# push_group appends to these before anything reads them, and they are read
+# only at the index of a group that is open, so the empty declarations change
+# nothing.
+.claude/hooks/gate-git-diff.sh	delete	group_starts=() # the entry that opened it
+.claude/hooks/gate-git-diff.sh	delete	group_writes=() # 1 once git or a gated prefix runs inside it
+.claude/hooks/gate-git-diff.sh	delete	group_reads=()  # 1 once git, shellcheck or bash -n runs inside it
+.claude/hooks/gate-git-diff.sh	delete	case_states=()  # for a case: head before its `in`, pattern where a pattern stands, body in a clause
+# The group loop sets closed_kind='' at the top of every step before anything
+# reads it, and closed_writes and closed_reads are read only once closed_kind
+# is set, which pop_group and a call do together with both, so these
+# declarations change nothing.
+.claude/hooks/gate-git-diff.sh	delete	closed_kind=''  # the group pop_group ended, or `call`, and what ran inside it
+.claude/hooks/gate-git-diff.sh	delete	closed_writes=0
+.claude/hooks/gate-git-diff.sh	delete	closed_reads=0
+# push_group sets fn_body_names at every group it opens before pop_group reads
+# it there, call_runs lists it with ${!fn_body_names[@]}, which set -u allows
+# on an unset array, and fn_body_calls is appended by index and read as
+# ${fn_body_calls[start]:-}, so the empty declarations change nothing.
+.claude/hooks/gate-git-diff.sh	delete	fn_body_names=() # per entry that opened a group: the function it is the body of, or ''
+.claude/hooks/gate-git-diff.sh	delete	fn_body_calls=() # per entry that opened a group: the command names called inside it
+# pop_group is the only user of p and no caller loops over p, so a global p
+# changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	local p
+# Every step of the group loop sets closed_kind='' before it calls pop_group,
+# and the one step that calls it twice (a `}` ending a `for{`) calls it the
+# second time only after the first found the `for{`, which always has its
+# `for` open below it, so a call that finds nothing never sees an old kind.
+.claude/hooks/gate-git-diff.sh	delete	closed_kind='' # stays empty when no group of those kinds is open
+# No caller of check_group_redirections loops over k, and the later loops
+# that use k (the eval reading) set it before they read it, so a global k
+# changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	local k # the entry being read
+# For any entry but a target, redirects[k] is empty: redirection_writes_a_path
+# returns 1 on its first test (no `>`) and the read test wants `<`, so
+# neither refusal can fire without the skip.
+.claude/hooks/gate-git-diff.sh	delete	[[ "${kinds[k]}" == target ]] || continue
+# group_time is read only by the `-p | --` branch. Left at 1 after `time`, it
+# changes only a later `-p` or `--` where a command name stands, which bash
+# runs as a command name, so a group after it can close only in a syntax
+# error that runs nothing, and a row could only pin an over-refusal.
+.claude/hooks/gate-git-diff.sh	delete	group_time=0
+# top_state is read only beside a test that top_kind is case, and top_kind is
+# case only when a group is open, where the lines after this one set
+# top_state again, so the reset changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	top_state=''
+# The line is already `:`; the edit only drops its comment.
+.claude/hooks/gate-git-diff.sh	delete	: # a case pattern's optional opening paren
+# An eval inside a here-document body is text. Without this skip the pass
+# rewrites it in place, so the new text stays between the same here-document
+# header and delimiter and the second reading skips it as a body line again.
+# A body line that names a gated command is refused by the first reading
+# either way, so no command's verdict changes.
+.claude/hooks/gate-git-diff.sh	delete	((${body_flags[e]:-0})) && continue
