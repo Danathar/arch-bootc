@@ -376,6 +376,12 @@ GATED_EXPORT_MSG='blocked: an export in a string that also runs an allow-listed 
 GIT_GLOBAL_MSG='blocked: a git global option written before the subcommand reaches the same primitives from outside the part an allow rule matches. `-c diff.external=/tmp/evil` runs that program once per changed path -- the config spelling of GIT_EXTERNAL_DIFF, verified against git 2.39.5 -- and `-c core.sshCommand`, `-c credential.helper` and `-c alias.x=!cmd` are the same shape; `--config-env` names an environment variable to take the value from; `-C <dir>` moves git to another directory, so `git -C /home/<user> diff -- .netrc .profile` printed a file outside this checkout while the containment test below resolved both operands inside it; and `--exec-path` is the value form of GIT_EXEC_PATH, which the environment rule refuses in every other spelling. `--git-dir <dir>` and `--bare` (which is `--git-dir=.`) point git at another repository and so at its config: a bare repository committed into a branch names a diff.x.textconv program that `git --git-dir=evil log -p` runs, and safe.bareRepository=explicit in .claude/settings.json allows exactly this spelling, because naming the directory is what makes it explicit; and `--work-tree <dir>` makes git compare tracked paths against another directory, which prints a file outside this checkout as -C does. So -c, -C, --config-env, --exec-path, --git-dir, --bare and --work-tree are refused in a git invocation rather than stepped over. The options that only rename what git reports -- --namespace, --super-prefix, --attr-source -- are stepped over as before, so the subcommand behind them is still found. A `-c` after the subcommand is git'"'"'s combined-diff flag and is not affected.'
 
 # shellcheck disable=SC2016 # the message quotes shell spellings as literal text
+EVAL_SUBST_MSG='blocked: an eval in this string runs text that is built when the string runs: its command holds a $(...) or backtick substitution, a <(...) or >(...) process substitution, or a $ outside single quotes in an operand ($x, ${x}, $'"'"'...'"'"', $((...))). eval runs whatever that prints or holds as shell text in this shell, so `eval $(printf '"'"'git diff HEAD >.env'"'"')`, `eval '"'"'git diff'"'"' $(printf '"'"'>.env'"'"')` and `x='"'"'git diff HEAD >.env'"'"'; eval $x` write the diff into .env, and this gate never sees that text. This string also runs git or an allow-listed command, so it is refused whatever the text turns out to be. Write the command eval would run out in full, or keep its $ inside single quotes.'
+
+# A single-quoted span of an operand as typed, taken out to find a `$` outside it.
+EVAL_SINGLE_QUOTED_RE="^([^']*)'[^']*'(.*)\$"
+
+# shellcheck disable=SC2016 # the message quotes shell spellings as literal text
 SETTINGS_ENV_MSG='blocked: this command takes git'"'"'s settings environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) away from git or overwrites it. .claude/settings.json sets safe.bareRepository=explicit through those variables so git refuses a bare repository a branch commits; without them git falls back to safe.bareRepository=all, and `git log -p` loads the planted folder'"'"'s config and runs the diff textconv program it names. `unset GIT_CONFIG_COUNT`, `export -n`, `declare +x` / `typeset +x` / `local +x`, `env -u GIT_CONFIG_COUNT` (or --unset), a bare `GIT_CONFIG_COUNT=0` statement, a statement of its own that assigns HOME or PATH (both already exported, so it reaches the git after it), `env -a NAME` / `--argv0 NAME` followed by any of these (the NAME is not the command), a builtin that stores a value in one of those variables or in HOME or PATH (`read`, `mapfile` / `readarray`, `printf -v`, the name of a `for` / `select` loop, a `let` expression; so does a substring offset or length, or an operand of a `[[ ]]` number test, that names one, even to read it), a `{HOME}>` descriptor variable, a `declare` / `typeset` / `local` -i value that names one, a later assignment or `for` loop that stores such a name in an -i or -n variable, `read`, `printf -v` and the like into an -i or -n variable whatever the value (use a plain variable, declared without -i or -n), and the two that empty the whole environment -- `env -i` (or a lone -, or --ignore-environment) and bash'"'"'s `exec -c` -- each made the planted program run, so they are refused wherever they stand in the string, behind any wrapper, whatever command follows. Run the command without touching those variables; removing or un-exporting any other variable is not affected.'
 
 # shellcheck disable=SC2016 # the option spellings are what the reader has to see
@@ -2036,6 +2042,7 @@ eval_directory_change() {
   # The operand arrays are not cleared: only a set `cmd_dir` makes them read,
   # and `reset_command` empties them when the command ends.
   cmd_dir=''
+  cmd_dir_built=0
 }
 
 # The text an `eval` runs, read as commands: succeeds, with `cmd_dir` and its
@@ -2171,6 +2178,10 @@ eval_command_leaves() {
   case "${parts[0]}" in
   '[' | '[[') ;;
   *'$'* | *'`'* | *'{'* | *'}'* | *'*'* | *'?'* | *'['*)
+    # An eval whose whole text is one word built when the string runs
+    # (`eval "$x"`, `eval ${x}`) holds no command to read: a later git is
+    # refused for that (`EVAL_SUBST_MSG`), not as a plain directory change.
+    ((${#parts[@]} == 1)) && [[ "${parts[0]}" =~ ^\"?\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)\"?$ ]] && cmd_dir_built=1
     cmd_dir='cd'
     cmd_dir_words=('$')
     cmd_dir_raws=('$')
@@ -2205,7 +2216,7 @@ check_gated_command() {
   # unshare, so `cd /tmp && flock /tmp/l git diff -- x .env` ran git in /tmp
   # and printed /tmp/.env (#748). `cd /tmp && echo git` is the
   # over-refusal that buys it, as for the environment rule below.
-  [[ -n "${dir_left}" ]] && ((cmd_gated || cmd_git)) && refuse "${DIRCHANGE_MSG}"
+  [[ -n "${dir_left}" ]] && ((cmd_gated || cmd_git)) && { ((dir_left_built)) && refuse "${EVAL_SUBST_MSG}"; refuse "${DIRCHANGE_MSG}"; }
   # `env -C DIR` in front of git or an allow-listed command: the same move
   # made by the wrapper rather than by an earlier command. Refused wherever
   # DIR points, as `git -C DIR` is, so `env -C . git log` is refused too.
@@ -2218,6 +2229,7 @@ check_gated_command() {
   if [[ -n "${cmd_dir}" && -z "${dir_left}" ]] && dirchange_leaves; then
     dir_left="${cmd_dir} ${cmd_dir_words[*]-}"
     dir_left_at=${idx}
+    dir_left_built=${cmd_dir_built}
   fi
   # A command that is no directory change and no git read of the tree may
   # make or replace a directory a later `cd` follows (see `dirchange_leaves`).
@@ -2333,6 +2345,7 @@ reset_command() {
   cmd_env_chdir=0
   cmd_runner_env=0
   cmd_dir=''
+  cmd_dir_built=0
   cmd_dir_words=()
   cmd_dir_raws=()
   cmd_eval_text=''
@@ -2384,6 +2397,8 @@ cmd_eval_text='' # the words after `eval`, space-joined, which eval runs as comm
 cmd_stack=()  # the outer command's state, while a `$(...)` is being read
 dir_left=''   # the first directory change of this string that may leave the checkout
 dir_left_at=-1 # the index of the separator that ended it, so later commands can be told apart
+dir_left_built=0 # whether that change was an eval name built when the string runs
+cmd_dir_built=0
 dirs_changed=0 # an earlier command of this string ran something that may make or replace a directory
 cmd_sub=''    # the first word after the name of this command, for the git reads that make no directory
 saw_gated=0   # some command of this string is one this gate covers
@@ -4684,9 +4699,6 @@ fi
 # allow-listed command; `eval 'echo $HOME'` keeps its `$` in single quotes,
 # where eval reads it as text this gate does see.
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
-EVAL_SUBST_MSG='blocked: an eval in this string runs text that is built when the string runs: its command holds a $(...) or backtick substitution, a <(...) or >(...) process substitution, or a $ outside single quotes in an operand ($x, ${x}, $'"'"'...'"'"', $((...))). eval runs whatever that prints or holds as shell text in this shell, so `eval $(printf '"'"'git diff HEAD >.env'"'"')`, `eval '"'"'git diff'"'"' $(printf '"'"'>.env'"'"')` and `x='"'"'git diff HEAD >.env'"'"'; eval $x` write the diff into .env, and this gate never sees that text. This string also runs git or an allow-listed command, so it is refused whatever the text turns out to be. Write the command eval would run out in full, or keep its $ inside single quotes.'
-# A single-quoted span of an operand as typed, taken out to find a `$` outside it.
-EVAL_SINGLE_QUOTED_RE="^([^']*)'[^']*'(.*)\$"
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 EVAL_TEXT_MSG='blocked: eval runs its operands as shell text in this shell, as part of the command it stands in, so a redirection on the eval reaches the commands in that text and a function the text defines is called by the rest of the string: `eval '"'"'git diff HEAD'"'"' >cosign.pub` truncates the trust anchor exactly as `git diff HEAD >cosign.pub` does. This string was read again with each eval replaced by the text it runs, and that reading is refused:'
 if mentions_gated_command "${command_string}"; then
