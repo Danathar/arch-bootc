@@ -618,6 +618,16 @@ cd /tmp'; git log -1" \
     assert_hook_refuses_naming "the hook refuses git after a directory change made inside eval: ${chdir_command}" \
       "${chdir_command}" 'blocked: a directory change'
   done
+  # A typed cd whose target a substitution builds is read where the
+  # substitution starts, not at the end of the command, and is refused as a
+  # plain directory change: no eval built it.
+  # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
+  for chdir_command in \
+    'cd $(pwd) && git log -1' \
+    'pushd $(pwd); git log -1'; do
+    assert_hook_refuses_naming "the hook refuses git after a directory change to a built target: ${chdir_command}" \
+      "${chdir_command}" 'blocked: a directory change'
+  done
   # A change inside eval that stays in the checkout, one with no git or
   # allow-listed command after it, and an eval that changes nothing are left
   # alone.
@@ -1014,6 +1024,10 @@ cd tests'; git log -1" \
     assert_hook_refuses_naming "a read after a group or a call is held to the stdin rule of the command inside: ${grouped_command}" \
       "${grouped_command}" 'ends a group holding a git command'
   done
+  # A callback that also leaves the checkout is named for its exec by the
+  # reading of the callback's words: the reading of the callback in its place
+  # meets the cd first and names that. A second mapfile, and a trap after a
+  # mapfile, are each read as their own command.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for exec_command in \
     'exec <.env; git log --stdin' \
@@ -1026,6 +1040,9 @@ cd tests'; git log -1" \
     'eval '\''exec <.env'\''; git log --stdin' \
     'mapfile -C '\''exec <.env'\'' -c 1 a <<<x; git log --stdin' \
     'readarray -tC '\''exec <.env'\'' -c 1 a <<<x; git log --stdin' \
+    'mapfile -C '\''exec <.env; cd /tmp'\'' -c 1 a <<<x; git log --stdin' \
+    'mapfile -t a <<<x; mapfile -C '\''exec <.env; cd /tmp'\'' -c 1 b <<<y; git log --stdin' \
+    'mapfile -t a <<<x; trap '\''exec <.env'\'' DEBUG; git log --stdin' \
     'exec <.env; shellcheck -' \
     'exec 3<.env; shellcheck - <&3' \
     '{ exec <.env; shellcheck -; }' \
@@ -1038,7 +1055,9 @@ cd tests'; git log -1" \
   # string writes into it, so `exec >.env; git diff HEAD` writes the diff into
   # .env as `git diff HEAD >.env` does (#837). Each of these exited 0 before.
   # An exec with a descriptor form first is still read to its write, and one
-  # behind `command`, `builtin` or an assignment still names its command.
+  # behind `command`, `builtin` or an assignment still names its command. A
+  # callback that also leaves the checkout is named for its exec, and a C
+  # inside a joined callback's text starts no second one.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for exec_command in \
     'exec >.env; git diff HEAD' \
@@ -1072,13 +1091,17 @@ cd tests'; git log -1" \
     'mapfile -C '\''readarray -C "exec >.env;:" -c 1 b <<<y;:'\'' -c 1 a <<<x; git diff HEAD' \
     'mapfile -tC '\''eval "eval \"exec 3>cosign.pub\"";:'\'' -c 1 a <<<x; git diff HEAD >&3' \
     'command mapfile -C '\''eval "exec >.env"'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C '\''exec >.env; cd /tmp'\'' -c 1 a <<<x; git log -1' \
+    'mapfile -C'\''exec >.env; echo Callback'\'' -c 1 a <<<x; git diff HEAD' \
     'eval '\''exec >.env'\''; git diff HEAD'; do
     assert_hook_refuses_naming "an exec that opens a file for writing is refused beside git or an allow-listed command: ${exec_command}" \
       "${exec_command}" 'an exec in this string opens a file for writing'
   done
   # /dev/null and the descriptor forms open no file, a word only spelled
   # exec names no exec, a write on another command stays that command's, and
-  # a string that runs nothing gated is not read.
+  # a string that runs nothing gated is not read. A C in the array name is no
+  # -C, and a -C after a command that is no mapfile, or a word only spelled
+  # mapfile, takes no callback.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for exec_command in \
     'exec >/dev/null; git log -1' \
@@ -1102,6 +1125,11 @@ cd tests'; git log -1" \
     'mapfile -c 1 -- -C '\''exec >.env'\'' a <<<x; git log -1' \
     'mapfile -t a; echo '\''exec >.env'\''; git log -1' \
     'mapfile -C '\''exec >.env'\'' -c 1 a <<<x' \
+    'mapfile <<<x; git log -1' \
+    'mapfile -t '\''xCexec >.env'\'' <<<x; git log -1' \
+    'echo -C '\''exec >.env'\''; git log -1' \
+    'echo -C '\''exec <.env'\''; git log -1' \
+    'echo mapfile -C '\'';exec >.env'\''; git log -1' \
     'trap '\''echo hi >out && exec 2>&1'\'' DEBUG; git log -1' \
     'trap '\''echo hi >out; exec 2>&1'\'' DEBUG; git log -1' \
     'trap '\''echo hi >out'\'' EXIT; git log -1' \
@@ -1148,7 +1176,9 @@ cd tests'; git log -1" \
   # whose first word is a variable in single quotes, which eval expands when
   # it runs the text: `x='git diff HEAD >.env'; trap 'eval $x' DEBUG` and
   # `x='eval git diff HEAD >.env'; eval '$x'` each wrote the diff into .env
-  # and exited 0 (review on #841).
+  # and exited 0 (review on #841). An escaped `>`, `<`, `&` or `|` in an operand
+  # of an eval inside a trap is the operator again when eval reads the text,
+  # so `eval \> f '$x'` runs `$x`, and so is a `|` after an escaped backslash.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
     'x='\''git diff HEAD >.env'\''; trap '\''eval $x'\'' DEBUG; git log -1' \
@@ -1229,13 +1259,20 @@ cd tests'; git log -1" \
     'mapfile -C $(printf '\''eval git diff HEAD >.env'\'') -c 1 a <<<x; git log -1' \
     'mapfile -C `printf '\''eval git diff HEAD >.env'\''` -c 1 a <<<x; git log -1' \
     'mapfile -C x`printf '\'' >.env'\''` -c 1 a <<<x; git log -1' \
+    "trap 'eval echo hi \\\\'\\''\\|\$x'\\''' DEBUG; git log -1" \
+    "trap 'eval \\> f '\\''\$x'\\''' DEBUG; git log -1" \
+    "trap 'eval \\< f '\\''\$x'\\''' DEBUG; git log -1" \
+    "trap 'eval echo hi \\& '\\''\$x'\\''' DEBUG; git log -1" \
+    "trap 'eval echo hi \\| '\\''\$x'\\''' DEBUG; git log -1" \
     "trap \"eval 'a'\\\"'\\\"\\\$x\\\"'\\\"\" DEBUG; git log -1" \
     "git log -1; eval \"eval 'a'\\\"'\\\"\\\$x\\\"'\\\"\""; do
     assert_hook_refuses_naming "an eval or trap text built at run time is refused beside git or an allow-listed command: ${eval_command}" \
       "${eval_command}" 'an eval in this string runs text that is built when the string runs'
   done
   # The same shapes with the text written out, a `$` that is not where a
-  # command or an eval's operand stands, or nothing gated, are unprompted.
+  # command or an eval's operand stands, or nothing gated, are unprompted. A
+  # backslash-escaped & or | separates nothing, and a substitution after the
+  # callback, in the value of another option, is no part of the callback.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
     'trap '\''eval "echo hi"'\'' DEBUG; git log -1' \
@@ -1258,6 +1295,9 @@ cd tests'; git log -1" \
     'mapfile -C '\''eval "echo hi"'\'' -c 1 a <<<x; git log -1' \
     'mapfile -t a < <(git log --format=%H); git log -1' \
     'mapfile -t -C cb -c 1 a < <(git log --format=%H)' \
+    'mapfile -C '\''echo hi'\'' -c $(echo 1) a <<<x; git log -1' \
+    'trap '\''echo \&$x'\'' DEBUG; git log -1' \
+    'trap '\''echo \|$x'\'' DEBUG; git log -1' \
     'trap '\''echo hi 2>/dev/null'\'' DEBUG; git log -1' \
     'trap '\''2>/dev/null echo $x'\'' DEBUG; git log -1' \
     'trap '\''2>&1 echo hi'\'' DEBUG; git log -1' \
