@@ -378,8 +378,34 @@ GIT_GLOBAL_MSG='blocked: a git global option written before the subcommand reach
 # shellcheck disable=SC2016 # the message quotes shell spellings as literal text
 EVAL_SUBST_MSG='blocked: an eval in this string runs text that is built when the string runs: its command holds a $(...) or backtick substitution, a <(...) or >(...) process substitution, or a $ outside single quotes in an operand ($x, ${x}, $'"'"'...'"'"', $((...))). eval runs whatever that prints or holds as shell text in this shell, so `eval $(printf '"'"'git diff HEAD >.env'"'"')`, `eval '"'"'git diff'"'"' $(printf '"'"'>.env'"'"')` and `x='"'"'git diff HEAD >.env'"'"'; eval $x` write the diff into .env, and this gate never sees that text. This string also runs git or an allow-listed command, so it is refused whatever the text turns out to be. The text of an eval or a trap is read the same way: a backtick in it, an eval inside it with a $ outside single quotes, or a command in it that starts with a $ (`trap` or `eval` of just $x, quoted or not) runs whatever the variable holds, and it may hold `eval git diff HEAD >.env`. Write the command eval would run out in full, or keep its $ inside single quotes.'
 
-# A single-quoted span of an operand as typed, taken out to find a `$` outside it.
-EVAL_SINGLE_QUOTED_RE="^([^']*)'[^']*'(.*)\$"
+# True when text as typed holds a `$` that bash does not keep literal inside
+# single quotes. Quote state is tracked, so a ' inside double quotes ("'") or
+# after a backslash (\') opens no span: pairing every two ' characters let
+# `eval 'a'"'"$x"'"` hide its $x, which wrote the diff into .env (review on
+# #841). A `$` after a backslash still counts, because eval reads the text a
+# second time and expands it then (`eval \$x`, `eval "\$x"`).
+has_dollar_outside_single_quotes() {
+  local text="$1" state=out ch i
+  for ((i = 0; i < ${#text}; i++)); do
+    ch="${text:i:1}"
+    case "${state}" in
+    single) [[ "${ch}" == "'" ]] && state=out ;;
+    *)
+      case "${ch}" in
+      '$') return 0 ;;
+      \\)
+        i=$((i + 1))
+        [[ "${text:i:1}" == '$' ]] && return 0
+        ;;
+      "'") [[ "${state}" == out ]] && state=single ;;
+      '"') [[ "${state}" == out ]] && state=dq || state=out ;;
+      *) ;;
+      esac
+      ;;
+    esac
+  done
+  return 1
+}
 
 # shellcheck disable=SC2016 # the message quotes shell spellings as literal text
 SETTINGS_ENV_MSG='blocked: this command takes git'"'"'s settings environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) away from git or overwrites it. .claude/settings.json sets safe.bareRepository=explicit through those variables so git refuses a bare repository a branch commits; without them git falls back to safe.bareRepository=all, and `git log -p` loads the planted folder'"'"'s config and runs the diff textconv program it names. `unset GIT_CONFIG_COUNT`, `export -n`, `declare +x` / `typeset +x` / `local +x`, `env -u GIT_CONFIG_COUNT` (or --unset), a bare `GIT_CONFIG_COUNT=0` statement, a statement of its own that assigns HOME or PATH (both already exported, so it reaches the git after it), `env -a NAME` / `--argv0 NAME` followed by any of these (the NAME is not the command), a builtin that stores a value in one of those variables or in HOME or PATH (`read`, `mapfile` / `readarray`, `printf -v`, the name of a `for` / `select` loop, a `let` expression; so does a substring offset or length, or an operand of a `[[ ]]` number test, that names one, even to read it), a `{HOME}>` descriptor variable, a `declare` / `typeset` / `local` -i value that names one, a later assignment or `for` loop that stores such a name in an -i or -n variable, `read`, `printf -v` and the like into an -i or -n variable whatever the value (use a plain variable, declared without -i or -n), and the two that empty the whole environment -- `env -i` (or a lone -, or --ignore-environment) and bash'"'"'s `exec -c` -- each made the planted program run, so they are refused wherever they stand in the string, behind any wrapper, whatever command follows. Run the command without touching those variables; removing or un-exporting any other variable is not affected.'
@@ -1064,7 +1090,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
     if ((!heredoc_literal && !param_depth)) && [[ -z "${raw_word}" ]] && { ((i == 0)) || [[ "${command_string:i-1:1}" == [$' \t\n'] ]]; }; then
       while ((i + 1 < ${#command_string})) && [[ "${command_string:i+1:1}" != $'\n' ]] &&
         { ((!backtick_open)) || [[ "${command_string:i+1:1}" != '`' ]]; }; do
-        ((i++))
+        i=$((i + 1))
       done
     else
       raw_word+="${ch}"
@@ -4681,7 +4707,7 @@ built_word_re='^[[:space:]{!]*'"${text_prefix_re}"'\$'
 # read only here, and `trap 'eval $x' DEBUG; git log -1` wrote the diff into
 # .env with nothing else to see it (review on arch-bootc#841).
 text_runs_built_text() {
-  local text="$1" piece bare rest plain inner
+  local text="$1" piece bare rest inner
   [[ "${text}" == *'`'* ]] && return 0
   # A backslash-escaped `\`, `>`, `<`, `&` or `|` is a literal character, not
   # an operator: `echo \>|$x` is an `echo` and then `$x` as a command of its
@@ -4709,11 +4735,7 @@ text_runs_built_text() {
     [[ "${bare}" =~ ${built_word_re} ]] && return 0
     [[ "${bare}" =~ ${eval_word_re} ]] || continue
     rest="${piece#*eval}"
-    plain="${rest}"
-    while [[ "${plain}" =~ ${EVAL_SINGLE_QUOTED_RE} ]]; do
-      plain="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
-    done
-    [[ "${plain}" == *\$* ]] && return 0
+    has_dollar_outside_single_quotes "${rest}" && return 0
     unquote_word "${rest}"
     inner="${unquoted}"
     text_runs_built_text "${inner}" && return 0
@@ -4888,11 +4910,7 @@ if mentions_gated_command "${command_string}"; then
     eval_last=${e}
     while ((eval_last + 1 < ${#words[@]})) && [[ "${kinds[eval_last + 1]}" != sep ]]; do ((eval_last++)); done
     for ((k = e + 1; k <= eval_last && !eval_is_map; k++)); do
-      eval_operand="${raw_words[k]}"
-      while [[ "${eval_operand}" =~ ${EVAL_SINGLE_QUOTED_RE} ]]; do
-        eval_operand="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
-      done
-      [[ "${eval_operand}" == *\$* ]] && refuse "${EVAL_SUBST_MSG}"
+      has_dollar_outside_single_quotes "${raw_words[k]}" && refuse "${EVAL_SUBST_MSG}"
     done
     eval_end=${#command_string}
     if ((eval_last + 1 < ${#words[@]})); then

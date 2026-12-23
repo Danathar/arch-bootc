@@ -1118,6 +1118,11 @@ cd tests'; git log -1" \
   # its command, or by a `$` outside single quotes in an operand. eval runs
   # that output as text no reading here sees, so each of these wrote the
   # diff into .env or exited 0 before (#839).
+  # A ' inside double quotes or after a backslash opens no single-quoted span,
+  # so `eval 'a'"'"$x"'"` still has a `$` outside single quotes: pairing every
+  # two ' characters hid it, and the diff reached .env (review on #841). A
+  # backslash-escaped ' or " opens or closes nothing, and a backslash-escaped
+  # $ is still expanded by eval's second read.
   # shellcheck disable=SC2016 # the hook, not this shell, reads these commands
   for eval_command in \
     "eval \$(printf 'git diff HEAD >.env')" \
@@ -1128,7 +1133,14 @@ cd tests'; git log -1" \
     "x='git diff HEAD >.env'; eval \$x" \
     "x='>.env'; eval exec \$x; git diff HEAD" \
     'eval "$x"; git log -1' \
-    'eval ${x}; git log -1'; do
+    'eval ${x}; git log -1' \
+    "git log -1; eval 'a'\"'\"\$x\"'\"" \
+    "x=\$(cat payload); git log -1; eval 'a'\"'\"\$x\"'\"" \
+    "git log -1; eval \"a'\$x'\"" \
+    "git log -1; eval a\\'\$x\\'" \
+    "git log -1; eval 'a'\\'\"\$x\"" \
+    "git log -1; eval \"a\\\"'\$x\"" \
+    "git log -1; eval a\\\$x"; do
     assert_hook_refuses_naming "an eval of text built at run time is refused beside git or an allow-listed command: ${eval_command}" \
       "${eval_command}" 'an eval in this string runs text that is built when the string runs'
   done
@@ -1216,7 +1228,9 @@ cd tests'; git log -1" \
     'readarray -c 1 -C '\''true && $x'\'' a <<<x; git log -1' \
     'mapfile -C $(printf '\''eval git diff HEAD >.env'\'') -c 1 a <<<x; git log -1' \
     'mapfile -C `printf '\''eval git diff HEAD >.env'\''` -c 1 a <<<x; git log -1' \
-    'mapfile -C x`printf '\'' >.env'\''` -c 1 a <<<x; git log -1'; do
+    'mapfile -C x`printf '\'' >.env'\''` -c 1 a <<<x; git log -1' \
+    "trap \"eval 'a'\\\"'\\\"\\\$x\\\"'\\\"\" DEBUG; git log -1" \
+    "git log -1; eval \"eval 'a'\\\"'\\\"\\\$x\\\"'\\\"\""; do
     assert_hook_refuses_naming "an eval or trap text built at run time is refused beside git or an allow-listed command: ${eval_command}" \
       "${eval_command}" 'an eval in this string runs text that is built when the string runs'
   done
@@ -1235,6 +1249,8 @@ cd tests'; git log -1" \
     'eval echo '\''$HOME'\''; git log -1' \
     'eval '\''echo hi'\'' '\''$x'\''; git log -1' \
     'eval -- '\''echo hi'\''; git log -1' \
+    "git log -1; eval 'a'\"'\"'\$x'\"'\"" \
+    "trap \"eval 'a'\\\"'\\\"'\\\$x'\\\"'\\\"\" DEBUG; git log -1" \
     'trap '\''eval $x'\'' DEBUG; ls' \
     'trap '\''2>/dev/null $x'\'' DEBUG; ls' \
     'mapfile -C '\''eval $x'\'' -c 1 a <<<x; ls' \
