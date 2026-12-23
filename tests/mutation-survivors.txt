@@ -27,6 +27,9 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # chdir_words is only read as ${chdir_words[idx]:-0}, which reads 0 for an
 # index never set, so the empty declaration changes nothing.
 .claude/hooks/gate-git-diff.sh	delete	chdir_words=()         # 1 at each env option that changes the directory
+# exec_names is only read as ${exec_names[idx]:-0}, which reads 0 for an
+# index never set, so the empty declaration changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	exec_names=()          # 1 at each `exec` that stands where a command name does
 # reset_command runs right after these declarations and sets
 # cmd_runner_env=0 again before it is read.
 .claude/hooks/gate-git-diff.sh	delete	cmd_runner_env=0 # an `env` word stood in this command, before any `git` word
@@ -128,3 +131,41 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # A body line that names a gated command is refused by the first reading
 # either way, so no command's verdict changes.
 .claude/hooks/gate-git-diff.sh	delete	((${body_flags[e]:-0})) && continue
+# cmd_dir_built is set to 1 only by eval_command_leaves just before it returns
+# 0, and that 0 is handed straight up through every eval_text_leaves and the
+# nested eval above it, so when eval_text_leaves fails here no reading of this
+# command set it. It is read only by check_gated_command while dir_left is
+# still empty, and the call that sees it set always sets dir_left (a $ target
+# leaves), which nothing clears. So once it is 1 it is never read again, and
+# before that every reset finds it 0: neither this reset, the one in
+# reset_command, nor the declaration that reset_command repeats at once
+# changes what is read.
+.claude/hooks/gate-git-diff.sh	delete	cmd_dir_built=0
+# mapfile_callback_step is called only by the three readings that set
+# map_next and map_done where a mapfile or readarray stands, and each call
+# sets map_callback before anything reads it, so the declaration changes
+# nothing.
+.claude/hooks/gate-git-diff.sh	delete	map_next='' map_done=0 map_callback=''
+# No caller of mapfile_callback_step loops over i or reads word, ch or rest:
+# the three readings that call it use idx, e and k, and every function called
+# after it declares its own word, i, ch and rest. Global ones change nothing.
+.claude/hooks/gate-git-diff.sh	delete	local word i ch rest
+# Every caller of mapfile_callback_step runs it as a statement of its own and
+# reads only map_callback and map_next after it, never its status, and the
+# hook runs without set -e, so a return of 1 in place of 0 changes nothing.
+.claude/hooks/gate-git-diff.sh	return 0	return 0
+.claude/hooks/gate-git-diff.sh	return 0	((map_done)) && return 0
+# Under -z a leading -- of an eval or trap is kept in the joined text and a
+# later one is dropped. A lone -- word changes nothing text_runs_built_text
+# reads: text_prefix_re steps over -- where a command or an eval may follow,
+# so built_word_re and eval_word_re match with it or without it, and a -- holds
+# no $ for has_dollar_outside_single_quotes.
+.claude/hooks/gate-git-diff.sh	[[ -n	if [[ -n "${text_words}" || "${words[idx]}" != -- ]]; then
+# A mapfile with no -C callback has empty text, so without the skip it is
+# replaced by a group around nothing, `{` and `}` with the mapfile's own
+# redirections, and the string is read again. An empty group holds no git or
+# allow-listed word, so no group rule charges those redirections to anything,
+# and the rest of the string is read again unchanged; every other refusal
+# that reading could make was already made by this one. The skip only saves
+# the second reading.
+.claude/hooks/gate-git-diff.sh	delete	((eval_is_map)) && [[ -z "${eval_text}" ]] && continue

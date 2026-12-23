@@ -251,8 +251,9 @@
 #
 # What it still cannot see, stated rather than implied: a command that hides a
 # git invocation where no word of this string spells it (an `eval` of text
-# built at runtime -- its literal operands are read, see `EVAL_TEXT_MSG` --,
-# a name built at runtime behind a program, `setarch x86_64 $G diff ...`,
+# built at runtime in a string that names nothing gated -- its literal
+# operands are read, see `EVAL_TEXT_MSG`, and beside git or an allow-listed
+# command it is refused, see `EVAL_SUBST_MSG` --, a name built at runtime behind a program, `setarch x86_64 $G diff ...`,
 # and `source` or `.`, which can export anything the file it reads assigns),
 # one that changes directory out of the repository first, and anything a command reads
 # or writes once it has started. Nor an environment variable set by a string
@@ -373,6 +374,38 @@ GATED_EXPORT_MSG='blocked: an export in a string that also runs an allow-listed 
 
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 GIT_GLOBAL_MSG='blocked: a git global option written before the subcommand reaches the same primitives from outside the part an allow rule matches. `-c diff.external=/tmp/evil` runs that program once per changed path -- the config spelling of GIT_EXTERNAL_DIFF, verified against git 2.39.5 -- and `-c core.sshCommand`, `-c credential.helper` and `-c alias.x=!cmd` are the same shape; `--config-env` names an environment variable to take the value from; `-C <dir>` moves git to another directory, so `git -C /home/<user> diff -- .netrc .profile` printed a file outside this checkout while the containment test below resolved both operands inside it; and `--exec-path` is the value form of GIT_EXEC_PATH, which the environment rule refuses in every other spelling. `--git-dir <dir>` and `--bare` (which is `--git-dir=.`) point git at another repository and so at its config: a bare repository committed into a branch names a diff.x.textconv program that `git --git-dir=evil log -p` runs, and safe.bareRepository=explicit in .claude/settings.json allows exactly this spelling, because naming the directory is what makes it explicit; and `--work-tree <dir>` makes git compare tracked paths against another directory, which prints a file outside this checkout as -C does. So -c, -C, --config-env, --exec-path, --git-dir, --bare and --work-tree are refused in a git invocation rather than stepped over. The options that only rename what git reports -- --namespace, --super-prefix, --attr-source -- are stepped over as before, so the subcommand behind them is still found. A `-c` after the subcommand is git'"'"'s combined-diff flag and is not affected.'
+
+# shellcheck disable=SC2016 # the message quotes shell spellings as literal text
+EVAL_SUBST_MSG='blocked: an eval in this string runs text that is built when the string runs: its command holds a $(...) or backtick substitution, a <(...) or >(...) process substitution, or a $ outside single quotes in an operand ($x, ${x}, $'"'"'...'"'"', $((...))). eval runs whatever that prints or holds as shell text in this shell, so `eval $(printf '"'"'git diff HEAD >.env'"'"')`, `eval '"'"'git diff'"'"' $(printf '"'"'>.env'"'"')` and `x='"'"'git diff HEAD >.env'"'"'; eval $x` write the diff into .env, and this gate never sees that text. This string also runs git or an allow-listed command, so it is refused whatever the text turns out to be. The text of an eval or a trap is read the same way: a backtick in it, an eval inside it with a $ outside single quotes, or a command in it that starts with a $ (`trap` or `eval` of just $x, quoted or not) runs whatever the variable holds, and it may hold `eval git diff HEAD >.env`. Write the command eval would run out in full, or keep its $ inside single quotes.'
+
+# True when text as typed holds a `$` that bash does not keep literal inside
+# single quotes. Quote state is tracked, so a ' inside double quotes ("'") or
+# after a backslash (\') opens no span: pairing every two ' characters let
+# `eval 'a'"'"$x"'"` hide its $x, which wrote the diff into .env (review on
+# #841). A `$` after a backslash still counts, because eval reads the text a
+# second time and expands it then (`eval \$x`, `eval "\$x"`).
+has_dollar_outside_single_quotes() {
+  local text="$1" state=out ch i
+  for ((i = 0; i < ${#text}; i++)); do
+    ch="${text:i:1}"
+    case "${state}" in
+    single) [[ "${ch}" == "'" ]] && state=out ;;
+    *)
+      case "${ch}" in
+      '$') return 0 ;;
+      \\)
+        i=$((i + 1))
+        [[ "${text:i:1}" == '$' ]] && return 0
+        ;;
+      "'") [[ "${state}" == out ]] && state=single ;;
+      '"') [[ "${state}" == out ]] && state=dq || state=out ;;
+      *) ;;
+      esac
+      ;;
+    esac
+  done
+  return 1
+}
 
 # shellcheck disable=SC2016 # the message quotes shell spellings as literal text
 SETTINGS_ENV_MSG='blocked: this command takes git'"'"'s settings environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) away from git or overwrites it. .claude/settings.json sets safe.bareRepository=explicit through those variables so git refuses a bare repository a branch commits; without them git falls back to safe.bareRepository=all, and `git log -p` loads the planted folder'"'"'s config and runs the diff textconv program it names. `unset GIT_CONFIG_COUNT`, `export -n`, `declare +x` / `typeset +x` / `local +x`, `env -u GIT_CONFIG_COUNT` (or --unset), a bare `GIT_CONFIG_COUNT=0` statement, a statement of its own that assigns HOME or PATH (both already exported, so it reaches the git after it), `env -a NAME` / `--argv0 NAME` followed by any of these (the NAME is not the command), a builtin that stores a value in one of those variables or in HOME or PATH (`read`, `mapfile` / `readarray`, `printf -v`, the name of a `for` / `select` loop, a `let` expression; so does a substring offset or length, or an operand of a `[[ ]]` number test, that names one, even to read it), a `{HOME}>` descriptor variable, a `declare` / `typeset` / `local` -i value that names one, a later assignment or `for` loop that stores such a name in an -i or -n variable, `read`, `printf -v` and the like into an -i or -n variable whatever the value (use a plain variable, declared without -i or -n), and the two that empty the whole environment -- `env -i` (or a lone -, or --ignore-environment) and bash'"'"'s `exec -c` -- each made the planted program run, so they are refused wherever they stand in the string, behind any wrapper, whatever command follows. Run the command without touching those variables; removing or un-exporting any other variable is not affected.'
@@ -1057,7 +1090,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
     if ((!heredoc_literal && !param_depth)) && [[ -z "${raw_word}" ]] && { ((i == 0)) || [[ "${command_string:i-1:1}" == [$' \t\n'] ]]; }; then
       while ((i + 1 < ${#command_string})) && [[ "${command_string:i+1:1}" != $'\n' ]] &&
         { ((!backtick_open)) || [[ "${command_string:i+1:1}" != '`' ]]; }; do
-        ((i++))
+        i=$((i + 1))
       done
     else
       raw_word+="${ch}"
@@ -1276,6 +1309,7 @@ command_names=()       # 1 at each index that names, or may name, a command
 xargs_wrappers=()      # 1 at each index where `xargs` runs the rest of its command
 argv0_words=()         # 1 at each exec/env option that sets the zeroth argument
 chdir_words=()         # 1 at each env option that changes the directory
+exec_names=()          # 1 at each `exec` that stands where a command name does
 xargs_state=0          # 1: xargs's own options are being read; 2: after its `--`
 xargs_optarg=0         # the next word is the value of an xargs option
 xargs_command_idx=-1   # the word xargs runs, once its options are read
@@ -1524,6 +1558,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     esac
     after_wrapper=1
     wrapper_name="${wrapper_base}"
+    # An exec that names its command, read by the exec-write pass below.
+    [[ "${wrapper_name}" == exec ]] && exec_names[idx]=1
     [[ "${wrapper_name}" == timeout ]] && wrapper_positional_pending=1
     if [[ "${wrapper_name}" == xargs ]]; then
       xargs_wrappers[idx]=1
@@ -2032,6 +2068,7 @@ eval_directory_change() {
   # The operand arrays are not cleared: only a set `cmd_dir` makes them read,
   # and `reset_command` empties them when the command ends.
   cmd_dir=''
+  cmd_dir_built=0
 }
 
 # The text an `eval` runs, read as commands: succeeds, with `cmd_dir` and its
@@ -2167,6 +2204,10 @@ eval_command_leaves() {
   case "${parts[0]}" in
   '[' | '[[') ;;
   *'$'* | *'`'* | *'{'* | *'}'* | *'*'* | *'?'* | *'['*)
+    # An eval whose whole text is one word built when the string runs
+    # (`eval "$x"`, `eval ${x}`) holds no command to read: a later git is
+    # refused for that (`EVAL_SUBST_MSG`), not as a plain directory change.
+    ((${#parts[@]} == 1)) && [[ "${parts[0]}" =~ ^\"?\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)\"?$ ]] && cmd_dir_built=1
     cmd_dir='cd'
     cmd_dir_words=('$')
     cmd_dir_raws=('$')
@@ -2201,7 +2242,7 @@ check_gated_command() {
   # unshare, so `cd /tmp && flock /tmp/l git diff -- x .env` ran git in /tmp
   # and printed /tmp/.env (#748). `cd /tmp && echo git` is the
   # over-refusal that buys it, as for the environment rule below.
-  [[ -n "${dir_left}" ]] && ((cmd_gated || cmd_git)) && refuse "${DIRCHANGE_MSG}"
+  [[ -n "${dir_left}" ]] && ((cmd_gated || cmd_git)) && { ((dir_left_built)) && refuse "${EVAL_SUBST_MSG}"; refuse "${DIRCHANGE_MSG}"; }
   # `env -C DIR` in front of git or an allow-listed command: the same move
   # made by the wrapper rather than by an earlier command. Refused wherever
   # DIR points, as `git -C DIR` is, so `env -C . git log` is refused too.
@@ -2214,6 +2255,7 @@ check_gated_command() {
   if [[ -n "${cmd_dir}" && -z "${dir_left}" ]] && dirchange_leaves; then
     dir_left="${cmd_dir} ${cmd_dir_words[*]-}"
     dir_left_at=${idx}
+    dir_left_built=${cmd_dir_built}
   fi
   # A command that is no directory change and no git read of the tree may
   # make or replace a directory a later `cd` follows (see `dirchange_leaves`).
@@ -2329,6 +2371,7 @@ reset_command() {
   cmd_env_chdir=0
   cmd_runner_env=0
   cmd_dir=''
+  cmd_dir_built=0
   cmd_dir_words=()
   cmd_dir_raws=()
   cmd_eval_text=''
@@ -2380,6 +2423,8 @@ cmd_eval_text='' # the words after `eval`, space-joined, which eval runs as comm
 cmd_stack=()  # the outer command's state, while a `$(...)` is being read
 dir_left=''   # the first directory change of this string that may leave the checkout
 dir_left_at=-1 # the index of the separator that ended it, so later commands can be told apart
+dir_left_built=0 # whether that change was an eval name built when the string runs
+cmd_dir_built=0
 dirs_changed=0 # an earlier command of this string ran something that may make or replace a directory
 cmd_sub=''    # the first word after the name of this command, for the git reads that make no directory
 saw_gated=0   # some command of this string is one this gate covers
@@ -4498,6 +4543,49 @@ text_execs_an_input() {
   return 1
 }
 
+# The callback of `mapfile` or `readarray`. `-C TEXT` (or `-CTEXT`, or inside
+# a cluster of options: `-tC TEXT`) is run as shell text, in this shell, once
+# per `-c` lines it reads, as `eval` runs its operands, so `mapfile -C 'exec
+# >.env;:' -c 1 a <<<x; git diff HEAD` wrote the diff into .env and `mapfile
+# -C 'eval $x' -c 1 a <<<x; git log -1` ran built text, with nothing else to
+# see either (review on arch-bootc#841). The words after the command are
+# fed here one at a time: `map_callback` is set to the callback text when the
+# word holds one, `map_next` is the option letter whose value is the word
+# after, and `map_done` is set once the options end (`--`, or the first word
+# that is no option, the array name). The callback is also read in its place
+# as eval's text is, by the re-reading at the end, so an eval, a trap or a
+# mapfile nested in it is read down to the commands at the bottom. Each of `-d -n -O -s -u -C -c` takes a
+# value, the rest of its own word or the next word, so a `C` that is inside
+# another option's value (`-d C`, `-dC`) is not a callback.
+map_next='' map_done=0 map_callback=''
+mapfile_callback_step() {
+  local word i ch rest
+  map_callback=''
+  unquote_word "$1"
+  word="${unquoted}"
+  if [[ -n "${map_next}" ]]; then
+    [[ "${map_next}" == C ]] && map_callback="${word}"
+    map_next=''
+    return 0
+  fi
+  ((map_done)) && return 0
+  if [[ "${word}" == -- || "${word}" != -?* ]]; then
+    map_done=1
+    return 0
+  fi
+  for ((i = 1; i < ${#word}; i++)); do
+    ch="${word:i:1}"
+    [[ "${ch}" == [dnOsuCc] ]] || continue
+    rest="${word:i+1}"
+    if [[ -z "${rest}" ]]; then
+      map_next="${ch}"
+    elif [[ "${ch}" == C ]]; then
+      map_callback="${rest}"
+    fi
+    return 0
+  done
+}
+
 # `git`, `shellcheck` or `bash` as a word of the string, quotes removed,
 # wherever it stands: the commands that print what they read from standard
 # input back.
@@ -4507,12 +4595,14 @@ if [[ "${exec_unquoted}" =~ ${exec_git_re} ]]; then
   seg_exec=0  # a word of this command is exec
   seg_opens=0 # a `<` or `<>` of this command reads a path the target test refuses
   seg_runs=0  # this command is an eval or a trap, whose words are shell text
+  seg_map=0   # this command is a mapfile or readarray, whose -C value is shell text
   for ((idx = 0; idx <= ${#words[@]}; idx++)); do
     if ((idx == ${#words[@]})) || [[ "${kinds[idx]}" == sep ]]; then
       ((seg_exec && seg_opens)) && refuse "${EXEC_STDIN_MSG}"
       seg_exec=0
       seg_opens=0
       seg_runs=0
+      seg_map=0
       continue
     fi
     if [[ "${kinds[idx]}" == target ]]; then
@@ -4524,8 +4614,188 @@ if [[ "${exec_unquoted}" =~ ${exec_git_re} ]]; then
     fi
     [[ "${words[idx]##*/}" == exec ]] && seg_exec=1
     ((seg_runs)) && text_execs_an_input "${words[idx]}" && refuse "${EXEC_STDIN_MSG}"
-    if ((${command_names[idx]:-0})) && [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]]; then
+    if ((seg_map)); then
+      mapfile_callback_step "${raw_words[idx]}"
+      [[ -n "${map_callback}" ]] && text_execs_an_input "${map_callback}" && refuse "${EXEC_STDIN_MSG}"
+    elif ((${command_names[idx]:-0})) && [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]]; then
       seg_runs=1
+    elif ((${command_names[idx]:-0})) && [[ "${words[idx]}" == mapfile || "${words[idx]}" == readarray ]]; then
+      seg_map=1
+      map_next='' map_done=0
+    fi
+  done
+fi
+
+# An `exec` that opens a file for writing for the shell itself. `exec >.env`
+# makes the file the shell's standard output and `exec 3>.env` its
+# descriptor 3, so every later command of the string writes there: `exec
+# >.env; git diff HEAD` and `exec 3>.env; git diff HEAD >&3` write the diff
+# into .env exactly as `git diff HEAD >.env` does, and `exec >cosign.pub`
+# truncates the trust anchor first, with the redirection in a command of its
+# own with no git in it (review on arch-bootc#836, #837). So when the string
+# names git or an allow-listed command anywhere, an exec that stands where a
+# command name does (`exec`, `command exec`, `x=1 exec`, `{ exec`) is
+# refused when a redirection of its command opens a path for writing (`>`,
+# `>>`, `>|`, `&>`, `N>`, `{fd}>`, `>&FILE`, `<>`, a process substitution).
+# `/dev/null` and the descriptor forms (`2>&1`, `>&2`, `>&-`) open nothing
+# and are not affected. As with the read pass above, where the exec stands
+# relative to git and whether it names a command are not weighed, and a
+# write to an ordinary file (`exec >log; git log -1`) is refused as `git log
+# -1 >log` is; both can only over-refuse. An exec in the text an `eval` runs
+# or the action a `trap` runs, both in this shell (`trap 'exec >.env' DEBUG`),
+# is read the same way, there by any word spelled exec.
+#
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
+EXEC_WRITE_MSG='blocked: an exec in this string opens a file for writing (>FILE, >>FILE, >|FILE, &>FILE, N>FILE, {fd}>FILE, >&FILE, <>FILE), and an exec that keeps the shell opens it for the shell itself, so every later command of the string writes into it: `exec >.env; git diff HEAD` and `exec 3>.env; git diff HEAD >&3` write the diff into .env exactly as `git diff HEAD >.env` does, and `exec >cosign.pub` truncates the trust anchor, past the Edit and Write deny rules in .claude/settings.json. An exec in the text of an eval or the action of a trap runs in this shell too. This string also runs git or an allow-listed command, so the write is refused whatever the target, as a > on that command itself is. Redirect the command that needs it instead, with git and the allow-listed commands left out. exec >/dev/null and the descriptor forms (2>&1, >&2, >&-) open no file and are not affected.'
+
+# Whether a redirection an exec makes opens a path for writing: what
+# `redirection_writes_a_path` says, except that /dev/null takes nothing in.
+exec_target_writes() {
+  [[ "$2" == /dev/null ]] && return 1
+  redirection_writes_a_path "$1" "$2"
+}
+
+# Whether a command text, quotes already removed, holds an `exec` with an
+# output redirection `exec_target_writes` refuses. `&&`, `;`, `|`, `(` and
+# `)` end a command; a lone `&` is kept, since it is part of `>&` and `&>`.
+exec_output_re='(^|[^<>&])(&>>|&>|>>|>[|&]|<>|>)[[:space:]]*([^[:space:]<>&]*)(.*)$'
+text_execs_an_output() {
+  local text="$1" piece op target
+  text="${text//&&/$'\n'}"
+  text="${text//[$';|()']/$'\n'}"
+  while IFS= read -r piece; do
+    [[ "${piece}" =~ ${exec_word_re} ]] || continue
+    while [[ "${piece}" =~ ${exec_output_re} ]]; do
+      op="${BASH_REMATCH[2]}"
+      target="${BASH_REMATCH[3]}"
+      piece="${BASH_REMATCH[4]}"
+      exec_target_writes "${op}" "${target}" && return 0
+    done
+  done <<<"${text}"
+  return 1
+}
+
+# What may stand before a command's own word: a reserved word (`then`, `do`,
+# `else`, `while`, `time`, ...), `{` or `!`, `command`, `builtin` or `exec`
+# with its options, `NAME=value` assignments, the head of a function
+# definition or a named coprocess (`function f {`, `coproc N {`, whose body
+# then starts at the `{`), and a redirection (`2>/dev/null`, `</dev/null`,
+# `2>&1`, `{fd}>f`, `> f`), which the shell takes out of the command before
+# it runs the word after it. `trap 'if :; then eval $x; fi' DEBUG` and `trap
+# 'command $x' DEBUG` ran the built text with one of these in front of it
+# (review on arch-bootc#841), and so did `trap '2>/dev/null $x' DEBUG`,
+# `trap 'function f { $x; }; f' DEBUG` and `eval 'coproc N { $x; }'`. A `&`
+# that belongs to a redirection (`>&`, `<&`, `&>`), and the `|` of the
+# noclobber `>|`, are kept by `text_runs_built_text` as the \001 byte, so
+# neither is read as a separator. The target may stand after a space
+# (`>& f $x`, `2>& 1 $x`, `>| f $x`: the shell takes `f` or `1` as the target
+# and runs `$x`), so the \001 byte is followed by optional white space before
+# the target word.
+text_redirect_re='(\{[A-Za-z_][A-Za-z0-9_]*\}|[0-9]*|'$'\001'')(<<<|<>|[<>])('$'\001''[[:space:]]+)?[[:space:]]*[^[:space:]]+'
+text_prefix_re='((((function|coproc)[[:space:]]+[^[:space:]]+|if|then|else|elif|do|while|until|time|coproc|builtin|command|exec|[{!]|-[A-Za-z]+|--|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|'"${text_redirect_re}"')[[:space:]]+)*)'
+eval_word_re='^[[:space:]{!]*'"${text_prefix_re}"'eval([[:space:]]|$)'
+built_word_re='^[[:space:]{!]*'"${text_prefix_re}"'\$'
+
+# Whether shell text, as `eval` or a trap runs it, builds what it runs when it
+# runs. The text is read the way `text_execs_an_output` reads it, and is built
+# when: it holds a backtick; a command in it starts with a `$` (`$x`, `"$x"`,
+# `${x}`, `$(...)`), since the variable may hold `eval git diff HEAD >.env`;
+# or a command in it is an `eval` whose operands hold a `$` outside single
+# quotes, or whose own text is built in turn, read by the same rules once its
+# quotes are removed (`eval '$x'` runs `$x`). The top-level eval operands are
+# read for the `$` above this; the text of an eval inside an eval or a trap is
+# read only here, and `trap 'eval $x' DEBUG; git log -1` wrote the diff into
+# .env with nothing else to see it (review on arch-bootc#841).
+text_runs_built_text() {
+  local text="$1" piece bare rest inner
+  [[ "${text}" == *'`'* ]] && return 0
+  # A backslash-escaped `\`, `>`, `<`, `&` or `|` is a literal character, not
+  # an operator: `echo \>|$x` is an `echo` and then `$x` as a command of its
+  # own, and the rewrites below must not take the escaped `>` and the real `|`
+  # for one `>|` (review on arch-bootc#841). Each is held as a control byte
+  # (`\\` first, so `\\>|` keeps its real `>|`) until the text is split, then
+  # put back in the piece.
+  text="${text//\\\\/$'\002'}"
+  text="${text//\\>/$'\003'}"
+  text="${text//\\</$'\004'}"
+  text="${text//\\&/$'\005'}"
+  text="${text//\\|/$'\006'}"
+  text="${text//>&/>$'\001'}"
+  text="${text//<&/<$'\001'}"
+  text="${text//&>/$'\001'>}"
+  text="${text//>|/>$'\001'}"
+  text="${text//[$';|&()']/$'\n'}"
+  while IFS= read -r piece; do
+    piece="${piece//$'\002'/\\\\}"
+    piece="${piece//$'\003'/\\>}"
+    piece="${piece//$'\004'/\\<}"
+    piece="${piece//$'\005'/'\&'}" # quoted, so patsub_replacement keeps the & literal
+    piece="${piece//$'\006'/\\|}"
+    bare="${piece//[\"\']/}"
+    [[ "${bare}" =~ ${built_word_re} ]] && return 0
+    [[ "${bare}" =~ ${eval_word_re} ]] || continue
+    rest="${piece#*eval}"
+    has_dollar_outside_single_quotes "${rest}" && return 0
+    unquote_word "${rest}"
+    inner="${unquoted}"
+    text_runs_built_text "${inner}" && return 0
+  done <<<"${text}"
+  return 1
+}
+
+if mentions_gated_command "${command_string}"; then
+  exec_named=0  # a word of this command is an exec in a command name's place
+  exec_writes=0 # a redirection of this command opens a path for writing
+  exec_text=0 text_words='' # this command is an eval or a trap, whose words are shell text; the words so far, joined
+  exec_map=0 # this command is a mapfile or readarray, whose -C value is shell text
+  exec_map_value=0 # the word just read is a callback, or the -C whose value comes next
+  for ((idx = 0; idx <= ${#words[@]}; idx++)); do
+    if ((idx == ${#words[@]})) || [[ "${kinds[idx]}" == sep ]]; then
+      ((exec_named && exec_writes)) && refuse "${EXEC_WRITE_MSG}"
+      # A substitution that follows the callback, or the -C that wants one, is
+      # part of the text mapfile runs, as it is for an eval (see below).
+      # shellcheck disable=SC2016 # the literal `$(` is the separator's name
+      if ((exec_map && exec_map_value)); then
+        case "${words[idx]:-}" in
+        '$(' | '`') refuse "${EVAL_SUBST_MSG}" ;;
+        *) ;;
+        esac
+      fi
+      [[ -n "${text_words}" ]] && text_runs_built_text "${text_words}" && refuse "${EVAL_SUBST_MSG}"
+      exec_named=0
+      exec_writes=0
+      exec_text=0 text_words='' exec_map=0 exec_map_value=0
+    elif [[ "${kinds[idx]}" == target ]]; then
+      exec_target_writes "${redirects[idx]}" "${words[idx]}" && exec_writes=1
+    else
+      ((${exec_names[idx]:-0})) && exec_named=1
+      if ((exec_text)); then
+        text_execs_an_output "${words[idx]}" && refuse "${EXEC_WRITE_MSG}"
+        # eval joins its operands into the text it runs, and a trap's action is
+        # the first of its own, so the words are read joined, a leading `--`
+        # the command's own and left out. What follows a trap's action is a
+        # signal name, which reads as a word of no command.
+        if [[ -n "${text_words}" || "${words[idx]}" != -- ]]; then
+          unquote_word "${raw_words[idx]}"
+          text_words+="${unquoted} "
+        fi
+      elif ((exec_map)); then
+        # A callback is read as eval's text is: an exec in it that opens a file
+        # for writing, and text it builds when it runs. The shell appends the
+        # index and the line to its words, which read as arguments.
+        mapfile_callback_step "${raw_words[idx]}"
+        exec_map_value=0
+        [[ -n "${map_callback}" || "${map_next}" == C ]] && exec_map_value=1
+        if [[ -n "${map_callback}" ]]; then
+          text_execs_an_output "${map_callback}" && refuse "${EXEC_WRITE_MSG}"
+          text_runs_built_text "${map_callback}" && refuse "${EVAL_SUBST_MSG}"
+        fi
+      elif ((${command_names[idx]:-0})) && [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]]; then
+        exec_text=1
+      elif ((${command_names[idx]:-0})) && [[ "${words[idx]}" == mapfile || "${words[idx]}" == readarray ]]; then
+        exec_map=1
+        map_next='' map_done=0
+      fi
     fi
   done
 fi
@@ -4597,9 +4867,20 @@ fi
 # a function, whose text may call it (`f() { git diff HEAD; }; { eval f; }
 # >.env`). The text of any other eval holds no command to charge a
 # redirection to, and is left to the directory-change reading above, which is
-# less strict than the group's. An eval whose command ends at a substitution
-# or a backtick, whose output eval runs as text this gate never sees, is left
-# to the rules above.
+# less strict than the group's.
+#
+# An eval whose operands are built when the string runs is refused before any
+# of that: one whose command reaches a `$(`, a backtick or a process
+# substitution, and one with a `$` outside single quotes in an operand (a
+# variable, `$'...'`, an arithmetic expansion). eval runs that output as text
+# this gate never sees, so `eval $(printf 'git diff HEAD >.env')`, `eval 'git
+# diff' $(printf '>.env')` and `x='git diff HEAD >.env'; eval $x` each wrote
+# the diff into .env with nothing here to read (review on arch-bootc#836 and
+# #840, #839). It is refused whatever the substitution prints, as the
+# double-quoted substitution above is, in a string that names git or an
+# allow-listed command; `eval 'echo $HOME'` keeps its `$` in single quotes,
+# where eval reads it as text this gate does see.
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 EVAL_TEXT_MSG='blocked: eval runs its operands as shell text in this shell, as part of the command it stands in, so a redirection on the eval reaches the commands in that text and a function the text defines is called by the rest of the string: `eval '"'"'git diff HEAD'"'"' >cosign.pub` truncates the trust anchor exactly as `git diff HEAD >cosign.pub` does. This string was read again with each eval replaced by the text it runs, and that reading is refused:'
 if mentions_gated_command "${command_string}"; then
@@ -4609,21 +4890,37 @@ if mentions_gated_command "${command_string}"; then
   [[ "${command_string}" =~ \([[:space:]]*\)|(^|[^A-Za-z0-9_])function[[:space:]] ]] && eval_defines_function=1
   eval_limit=${#command_string} # the start of the last replacement, so two never overlap
   for ((e = ${#words[@]} - 1; e >= 0; e--)); do
-    if ! { [[ "${kinds[e]}" == word && "${words[e]}" == eval ]] && ((${command_names[e]:-0})); }; then
+    if ! { [[ "${kinds[e]}" == word ]] && ((${command_names[e]:-0})); }; then
       continue
     fi
+    # A mapfile or readarray stands in the same way, its -C callback being
+    # the text it runs (`mapfile -C 'eval "exec >.env";:' -c 1 a <<<x; git
+    # diff HEAD` wrote the diff into .env, as did a callback that nests a
+    # trap or another mapfile; review on arch-bootc#841). Its other operands
+    # are options and the array name, not text, so they are not read for a `$`.
+    eval_is_map=0
+    case "${words[e]}" in
+    eval) ;;
+    mapfile | readarray) eval_is_map=1 ;;
+    *) continue ;;
+    esac
     ((${body_flags[e]:-0})) && continue
     eval_first=${e}
     while ((eval_first > 0)) && [[ "${kinds[eval_first - 1]}" != sep ]]; do ((eval_first--)); done
     eval_last=${e}
     while ((eval_last + 1 < ${#words[@]})) && [[ "${kinds[eval_last + 1]}" != sep ]]; do ((eval_last++)); done
+    for ((k = e + 1; k <= eval_last && !eval_is_map; k++)); do
+      has_dollar_outside_single_quotes "${raw_words[k]}" && refuse "${EVAL_SUBST_MSG}"
+    done
     eval_end=${#command_string}
     if ((eval_last + 1 < ${#words[@]})); then
       # shellcheck disable=SC2016 # the literal `$(` is the separator's name
-      case "${words[eval_last + 1]}" in
-      '$(' | '(' | '`') continue ;;
-      *) ;;
-      esac
+      if ((!eval_is_map)); then
+        case "${words[eval_last + 1]}" in
+        '$(' | '(' | '`') refuse "${EVAL_SUBST_MSG}" ;;
+        *) ;;
+        esac
+      fi
       eval_end=${entry_ends[eval_last + 1]}
     fi
     eval_start=0
@@ -4634,6 +4931,7 @@ if mentions_gated_command "${command_string}"; then
     eval_before=''
     eval_operands=0
     eval_special=0
+    map_next='' map_done=0
     for ((k = eval_first; k <= eval_last; k++)); do
       if [[ "${kinds[k]}" == target ]]; then
         eval_targets+=" ${redirects[k]}${raw_words[k]}"
@@ -4647,6 +4945,11 @@ if mentions_gated_command "${command_string}"; then
         *) eval_before+="${raw_words[k]} " ;;
         esac
       elif ((k > e)); then
+        if ((eval_is_map)); then
+          mapfile_callback_step "${raw_words[k]}"
+          [[ -n "${map_callback}" ]] && eval_text+="${map_callback}"$'\n'
+          continue
+        fi
         unquote_word "${raw_words[k]}"
         if ((eval_operands == 0)) && [[ "${unquoted}" == -- ]]; then
           eval_operands=1
@@ -4656,6 +4959,7 @@ if mentions_gated_command "${command_string}"; then
         eval_text+="${unquoted} "
       fi
     done
+    ((eval_is_map)) && [[ -z "${eval_text}" ]] && continue
     [[ "${eval_text}" == *[\<\>\(\)\{\}]* || " ${eval_text}" == *[[:space:]]function[[:space:]]* ]] && eval_special=1
     mentions_gated_command "${eval_text}" && eval_special=1
     ((eval_defines_function)) && eval_special=1
