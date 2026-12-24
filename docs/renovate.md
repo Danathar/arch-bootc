@@ -41,6 +41,7 @@ skips forks by default; without that line nothing would run at all.
 | shellcheck image | `docker.io/koalaman/shellcheck:vX.Y.Z` | `build.yml` `SHELLCHECK_IMAGE` env | custom regex manager |
 | zizmor | `ZIZMOR_VERSION: X.Y.Z` | `zizmor.yaml` env | custom regex manager (`pypi`) |
 | zizmor (local commands) | `uvx zizmor@…` | `docs/ci-cd.md` | custom regex manager (`pypi`), same branch as the row above |
+| `bootc-dev/bcvk` | release tarball `https://github.com/bootc-dev/bcvk/releases/download/v…` checked by SHA-256 | `boot-test.yml` | custom regex manager (`github-release-attachments`, with digest) |
 | runner image | `ubuntu-26.04` | `build.yml` `runs-on` | `github-actions` manager |
 
 Four of these need explanation.
@@ -90,7 +91,7 @@ that builds bootc. Its tags have no `v` prefix (`3.11`). `semver-coerced` reads 
 (`3.12-rc3`) as a stable `3.12`, and writing that back would not match the manager, so a
 `packageRules` entry with `allowedVersions` offers only final `X.Y` or `X.Y.Z` tags. The bootc
 manager has the same filter (`vX.Y.Z` only), and so does every other
-`semver-coerced` manager (zizmor, cosign, chunkah, shellcheck); the invariants test requires one for each. This is not a hold on a broken release (see "Known
+`semver-coerced` manager (zizmor, cosign, chunkah, shellcheck, bcvk); the invariants test requires one for each. This is not a hold on a broken release (see "Known
 blocked updates"): it only keeps tags that are not releases out, and the real version still
 arrives by itself. One custom regex manager captures both lines, exactly like
 bootc's; the peeled commit comes from the `^{}` row of:
@@ -154,6 +155,11 @@ fingerprint rather than grepping for the blob, so a hand edit that swaps the key
 build. Updating the vendored file to a genuinely new upstream key therefore means updating
 `FLATHUB_KEY_FINGERPRINT` in that script in the same commit — deliberately, because
 repointing the remote or its key changes what every desktop install trusts.
+
+`boot-test.yml` also clones `bootc-dev/actions` for its host setup scripts, at the commit in
+`BOOTC_ACTIONS_SHA`. Renovate does not move it: the pin follows no release, and following a
+branch would open a pull request for every upstream commit. Move it by hand when the boot test
+needs a newer host setup.
 
 ## The flow, step by step
 

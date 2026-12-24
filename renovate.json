@@ -94,6 +94,19 @@
     },
     {
       "customType": "regex",
+      "description": "Track the bcvk release boot-test.yml downloads, with the tarball's SHA-256. github-release-attachments so Renovate can compute the new release's hash and move it together with the version.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.*\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "bootc-dev/bcvk/releases/download/(?<currentValue>v\\d+\\.\\d+\\.\\d+)/bcvk-x86_64-unknown-linux-gnu\\.tar\\.gz\\s+echo \"(?<currentDigest>[0-9a-f]{64})"
+      ],
+      "depNameTemplate": "bootc-dev/bcvk",
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
       "description": "Track SELinuxProject/selinux release + pinned commit. libselinux is built from this repository because bootc links it and Arch's official repositories do not ship it. Same shape as the bootc manager: github-tags, so LIBSELINUX_COMMIT is resolved as the tag's digest and moves with LIBSELINUX_VERSION.",
       "managerFilePatterns": [
         "/^Containerfile$/"
@@ -141,6 +154,11 @@
       "description": "Offer only final zizmor releases. Same weakness as the SELinuxProject/selinux rule above: `semver-coerced` coerces a pre-release such as `1.25.0rc1` to a stable `1.25.0`, so Renovate could offer it and the workflow pin would move to a test build. allowedVersions is tested against the raw PyPI version.",
       "matchPackageNames": ["zizmor"],
       "allowedVersions": "/^\\d+\\.\\d+\\.\\d+$/"
+    },
+    {
+      "description": "Offer only final bootc-dev/bcvk releases. A tag like `v0.22.0-rc1` is coerced to a stable `v0.22.0`, so the boot test's VM tool could move to a test release.",
+      "matchPackageNames": ["bootc-dev/bcvk"],
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
     },
     {
       "description": "Offer only final sigstore/cosign releases. A tag like `v3.1.0-rc.1` is coerced to a stable `v3.1.0`, so the signing CLI pin could move to a test release.",

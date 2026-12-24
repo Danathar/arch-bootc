@@ -797,8 +797,8 @@ gates nothing: by the time it runs, `latest` has already moved.
 
 One job, `boot`, runs once per flavor on `ubuntu-26.04` with a `fail-fast:
 false` matrix. It prepares the host the way bcvk's own CI does, gives the
-runner user `/dev/kvm`, installs QEMU, virtiofsd and bcvk v0.21.0 (checked by
-sha256), moves container storage to the larger disk, and runs
+runner user `/dev/kvm`, installs QEMU, virtiofsd and the pinned bcvk release
+(checked by sha256), moves container storage to the larger disk, and runs
 `scripts/boot-test.sh`. The script:
 
 1. Resolves `:latest` to a digest and reads its

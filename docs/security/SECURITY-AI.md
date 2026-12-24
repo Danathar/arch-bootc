@@ -939,6 +939,7 @@ by reviewed pull request rather than silently:
 | chunkah container | Version tag **and** digest | Renovate custom manager |
 | ShellCheck container | Version tag | Renovate custom manager |
 | cosign CLI, zizmor | Version string | Renovate custom managers |
+| `bcvk` (the boot test's VM tool) | Version string **and** tarball SHA-256 | Renovate custom manager |
 
 Adding a new dependency of any kind — an action, a container image, a package
 source, a tool invoked in CI — means pinning it the same way and adding Renovate
