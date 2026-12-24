@@ -96,10 +96,10 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      # bcvk v0.21.0, not the v0.19.0 the other boot tests pin: v0.19.0 needs
-      # bwrap inside the image it boots, and base has none ("bwrap (bubblewrap)
-      # is currently required in the target container image", hosted run
-      # 39136185733). v0.21.0 dropped that requirement (bootc-dev/bcvk#395).
+      # bcvk v0.21.0 or newer, not the v0.19.0 the other boot tests pin: v0.19.0
+      # needs bwrap inside the image it boots, and base has none ("bwrap
+      # (bubblewrap) is currently required in the target container image", hosted
+      # run 39136185733). v0.21.0 dropped that requirement (bootc-dev/bcvk#395).
       - name: Install the VM stack
         run: |
           set -euo pipefail
