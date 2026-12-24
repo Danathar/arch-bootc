@@ -2306,6 +2306,21 @@ if ((renovate_readable)); then
     fi
   done
 
+  # A release download is a pin no built-in manager reads, so each one a
+  # workflow makes needs a custom manager or it is never offered an update.
+  # `latest/download` counts too: it names no version at all.
+  untracked_downloads=""
+  while IFS= read -r downloaded_dep; do
+    [[ -z "${downloaded_dep}" ]] && continue
+    jq -e --arg dep "${downloaded_dep}" \
+      'any(.customManagers[]; .depNameTemplate == $dep)' "${RENOVATE}" >/dev/null ||
+      untracked_downloads+="${downloaded_dep} "
+  done < <(grep -hv '^[[:space:]]*#' .github/workflows/*.y*ml |
+    grep -oE 'github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/releases/(latest/)?download/' |
+    cut -d/ -f2,3 | sort -u)
+  assert_equal "every release a workflow downloads has a custom manager" \
+    "${untracked_downloads% }" ""
+
   # Every check above is per-manager, so deleting a manager outright passes all
   # of them: the pin stays in the tree, nothing claims to track it, and updates
   # stop. docs/renovate.md's "What is tracked" table is the only other place
@@ -11014,6 +11029,8 @@ while IFS=$'\t' read -r name datasource digest; do
   [[ -n "${name}" ]] || continue
   if [[ "${digest}" == "true" && "${datasource}" == "docker" ]]; then
     expected="digest"
+  elif [[ "${digest}" == "true" && "${datasource}" == "github-release-attachments" ]]; then
+    expected="SHA-256"
   elif [[ "${digest}" == "true" ]]; then
     expected="commit"
   elif [[ "${datasource}" == "docker" ]]; then
