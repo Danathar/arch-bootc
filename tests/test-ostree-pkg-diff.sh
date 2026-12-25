@@ -226,6 +226,20 @@ test_karg_value_missing_file_is_empty() {
     "$(karg_value composefs "${WORK_DIR}/does-not-exist")"
 }
 
+test_composefs_karg_id_leaves_the_callers_value_alone() {
+  # The script is sourceable, so the helper must not write to a `value` its
+  # caller holds. It is called without $( ) here: a subshell would hide that.
+  local seen
+  seen="$(
+    karg_value() { printf 'abc123\n'; }
+    value=callers-own
+    composefs_karg_id >/dev/null
+    printf '%s' "${value}"
+  )"
+  assert_eq "composefs_karg_id keeps its scratch variable local" \
+    "callers-own" "${seen}"
+}
+
 # --- parse_ostree_karg -----------------------------------------------------
 
 test_parse_ostree_karg_splits_os_and_boot() {
@@ -1589,6 +1603,7 @@ main() {
     test_karg_value_bare_flag_has_no_value \
     test_karg_value_takes_first_occurrence \
     test_karg_value_missing_file_is_empty \
+    test_composefs_karg_id_leaves_the_callers_value_alone \
     test_parse_ostree_karg_splits_os_and_boot \
     test_parse_ostree_karg_multi_digit_boot_index \
     test_parse_ostree_karg_rejects_wrong_prefix \
