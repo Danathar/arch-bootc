@@ -24,10 +24,12 @@ sudo bootc status
 
 If the image reference ends in `@sha256:...` instead of `:latest`, the machine
 was installed by an older version of the quickstart script or of the
-installation page. It follows one fixed build and never finds an update. Run the
-`bootc switch` command above once, with the `:latest` tag, and reboot. If it
-stops with `Target image has the same fs-verity digest`, the machine already
-runs the newest build; run it again after the next build is published.
+installation page. It follows one fixed build and never finds an update. Run
+`sudo bootc switch` once with the same image name that `bootc status` shows,
+replacing `@sha256:...` with `:latest`, and reboot. Keeping the name keeps your
+flavor (KDE, Xfce or base). If it stops with
+`Target image has the same fs-verity digest`, the machine already runs the
+newest build; run it again after the next build is published.
 
 ## XFCE: edited login settings miss the root refusal
 
