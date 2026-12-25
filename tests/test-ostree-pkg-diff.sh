@@ -231,6 +231,7 @@ test_composefs_karg_id_leaves_the_callers_value_alone() {
   # caller holds. It is called without $( ) here: a subshell would hide that.
   local seen
   seen="$(
+    # shellcheck disable=SC2329  # called by composefs_karg_id
     karg_value() { printf 'abc123\n'; }
     value=callers-own
     composefs_karg_id >/dev/null
