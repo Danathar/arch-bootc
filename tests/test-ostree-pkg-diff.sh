@@ -226,6 +226,21 @@ test_karg_value_missing_file_is_empty() {
     "$(karg_value composefs "${WORK_DIR}/does-not-exist")"
 }
 
+test_composefs_karg_id_leaves_the_callers_value_alone() {
+  # The script is sourceable, so the helper must not write to a `value` its
+  # caller holds. It is called without $( ) here: a subshell would hide that.
+  local seen
+  seen="$(
+    # shellcheck disable=SC2329  # called by composefs_karg_id
+    karg_value() { printf 'abc123\n'; }
+    value=callers-own
+    composefs_karg_id >/dev/null
+    printf '%s' "${value}"
+  )"
+  assert_eq "composefs_karg_id keeps its scratch variable local" \
+    "callers-own" "${seen}"
+}
+
 # --- parse_ostree_karg -----------------------------------------------------
 
 test_parse_ostree_karg_splits_os_and_boot() {
@@ -814,6 +829,37 @@ test_program_composefs_diffs_previous_against_booted() {
   # above has to say it guessed.
   assert_contains "the fallback warns that it guessed the previous deployment" \
     "${output}" "warning: could not read the rollback deployment from 'bootc status'"
+}
+
+test_program_composefs_reads_the_versioned_digest_argument() {
+  # bootc 1.17 and later write `composefs.digest=v1-<hash>-<block size>:<id>` on
+  # a new install instead of `composefs=<id>`. A `?` straight after either `=`
+  # means fs-verity is optional; it is not part of the id.
+  local dir bin root cmdline output status argument number=0
+  for argument in \
+    composefs.digest=v1-sha512-12:new222 \
+    composefs.digest=?v1-sha512-12:new222 \
+    composefs=?new222; do
+    number=$((number + 1))
+    dir="$(case_dir "composefs-digest-${number}")"
+    bin="${dir}/bin"
+    root="${dir}/sysroot"
+    write_program_stubs "${bin}"
+    write_composefs_layout "${root}" old111 new222
+    bootc_status_json '' new222 old111 >"${bin}/bootc.status"
+    write_db_listing "${root}/composefs/images/old111.listing" 'bumped 1.0'
+    write_db_listing "${root}/composefs/images/new222.listing" 'bumped 2.0'
+    cmdline="$(write_cmdline "composefs-digest-${number}-cmdline" \
+      "root=UUID=1234 ${argument} rw quiet")"
+
+    output="$(run_program "${cmdline}" "${bin}" "${dir}/tmp" "" "" \
+      "OSTREE_SYSROOT=${root}")"
+    status=$?
+
+    assert_eq "${argument} is read as a composefs boot, exiting 0" "0" "${status}"
+    assert_contains "${argument} compares the rollback with the booted image" \
+      "${output}" "! bumped 1.0 -> 2.0"
+  done
 }
 
 test_program_composefs_compares_against_rollback_not_staged() {
@@ -1558,6 +1604,7 @@ main() {
     test_karg_value_bare_flag_has_no_value \
     test_karg_value_takes_first_occurrence \
     test_karg_value_missing_file_is_empty \
+    test_composefs_karg_id_leaves_the_callers_value_alone \
     test_parse_ostree_karg_splits_os_and_boot \
     test_parse_ostree_karg_multi_digit_boot_index \
     test_parse_ostree_karg_rejects_wrong_prefix \
@@ -1595,6 +1642,7 @@ main() {
   # The rest run the program itself, which needs a user and mount namespace.
   local program_tests=(
     test_program_composefs_diffs_previous_against_booted
+    test_program_composefs_reads_the_versioned_digest_argument
     test_program_composefs_compares_against_rollback_not_staged
     test_program_composefs_rejects_when_bootc_reports_no_rollback
     test_program_composefs_falls_back_when_bootc_output_is_not_status

@@ -402,6 +402,32 @@ output="$(run_script --repo Danathar/arch-bootc 77)"
 assert_status "suites with runs, queued suites and non-Actions suites add no checks" 0 "$?"
 assert_contains "only the rollup's check is counted" "${output}" "0 failing check(s), 0 still running"
 
+# Labels added in the same second start one "AI fix work order" run each, in one
+# concurrency group. GitHub keeps one waiting run per group and cancels the
+# others before they have a job, while its own rollup stays SUCCESS. Such a run
+# is not a check when the same workflow did run at this head.
+write_fixture "[]" "[$(check_run 'Shell tests and coverage' SUCCESS)]" SUCCESS "" "${FIXTURE}" \
+  "[$(check_suite 'AI fix work order' COMPLETED SKIPPED 1), $(check_suite 'AI fix work order' COMPLETED CANCELLED 0)]"
+output="$(run_script --repo Danathar/arch-bootc 77)"
+assert_status "a run cancelled in the queue passes the gate when its workflow also ran" 0 "$?"
+assert_contains "a run cancelled in the queue is not a failing check" "${output}" "0 failing check(s), 0 still running"
+
+# With no other run of that workflow, nothing answered for it, so it still fails.
+write_fixture "[]" "[$(check_run 'Shell tests and coverage' SUCCESS)]" SUCCESS "" "${FIXTURE}" \
+  "[$(check_suite 'AI fix work order' COMPLETED SKIPPED 1), $(check_suite 'Build' COMPLETED CANCELLED 0)]"
+output="$(run_script --repo Danathar/arch-bootc 77)"
+assert_status "a workflow whose only run was cancelled in the queue fails the gate" 1 "$?"
+assert_contains "the workflow that never ran is named" "${output}" "CANCELLED       Build"
+
+# Ignoring the queued run must not hide a real result of the same workflow: a
+# cancelled job is still a failure, and so is a run that could not start.
+write_fixture "[]" "[$(check_run 'Post a work order' CANCELLED)]" FAILURE "" "${FIXTURE}" \
+  "[$(check_suite 'AI fix work order' COMPLETED CANCELLED 1), $(check_suite 'AI fix work order' COMPLETED STARTUP_FAILURE 0)]"
+output="$(run_script --repo Danathar/arch-bootc 77)"
+assert_status "a cancelled job and a startup failure still fail the gate" 1 "$?"
+assert_contains "a cancelled job is still reported" "${output}" "CANCELLED       Post a work order"
+assert_contains "a startup failure beside a run with jobs is still reported" "${output}" "STARTUP_FAILUR  AI fix work order"
+
 # The script lists the states that mean "passed" and "still running" and counts
 # everything else as failing. A state GitHub adds later must therefore fail the
 # gate rather than pass it by omission, which is what let STARTUP_FAILURE and

@@ -186,20 +186,25 @@ Step 5 is the important one: **Renovate or the hive does the merging, not GitHub
 Almost all of it (`digest`, `pin`, `pinDigest`, `patch`, `minor` and `major`) is squash-merged.
 Renovate does the merge once every check is green, the three build checks included.
 
-The one exception: a **major** version bump of `bootc-dev/bootc` never automerges, regardless
+There are two exceptions. First, a **major** version bump of `bootc-dev/bootc` never automerges, regardless
 of build status. The PR build only proves the Containerfile still compiles bootc and passes
 `bootc container lint` — it does not boot-test the image, so a breaking change to bootc's
 on-disk format, CLI, or upgrade behavior would otherwise merge automatically like everything
-else. Every other update type for that package (digest, pin, patch, minor) still automerges
-normally.
+else. Its `pin`, `patch` and `minor` updates still automerge normally.
+
+Second, a `digest` update of `bootc-dev/bootc`, `SELinuxProject/selinux` or
+`quay.io/coreos/chunkah` never automerges. Those pins name a fixed release, so a new digest
+under the same version means the upstream tag was moved. That is what the pinned commit or
+digest is there to catch, and a person has to look first. An ordinary new release moves the
+version and the digest together and still automerges.
 
 Every PR that Renovate would automerge also carries the `hive-review` label, which lets the hive
 merge it as soon as its one required check, `Shell tests and coverage`, is green, instead of
 waiting for the image builds or for Renovate's next run. So the three `Build and push image`
 checks may still be running when the hive merges, or may fail after it. Renovate's own
-automerge, which does wait for them, stays as the fallback. The major `bootc-dev/bootc` rule sets
-`"labels": []`, because a later rule's `labels` replaces the earlier value, so that PR gets no
-label and the hive leaves it alone.
+automerge, which does wait for them, stays as the fallback. The rules for both exceptions set
+`"labels": []`, because a later rule's `labels` replaces the earlier value, so those PRs get no
+label and the hive leaves them alone.
 
 For a hive merge the only gate is `Shell tests and coverage`. The PR build is not a gate there:
 it is a signal that can arrive after the merge. A build that fails after the merge shows up as
