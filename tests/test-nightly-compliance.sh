@@ -481,6 +481,14 @@ if [[ -z "${key}" || ! -f "${key}" ]]; then
   printf 'cosign was given no readable key: %s\n' "${key}" >&2
   exit 91
 fi
+# With STUB_CALLS_FILE set, only the first STUB_FAILING_CALLS calls exit
+# STUB_EXIT_CODE; the ones after them succeed.
+if [[ -n "${STUB_CALLS_FILE:-}" ]]; then
+  echo call >>"${STUB_CALLS_FILE}"
+  if (($(wc -l <"${STUB_CALLS_FILE}") > ${STUB_FAILING_CALLS:-99})); then
+    exit 0
+  fi
+fi
 exit "${STUB_EXIT_CODE:-0}"
 STUB
 chmod +x "${STUB_DIR}/cosign"
@@ -1664,14 +1672,30 @@ assert_equal "no step that gates latest can fail without stopping the move" \
 
 # The verify body, run against the same recording cosign stub the `signatures`
 # cases use. It runs from the checkout root, so the relative `cosign.pub` has to
-# resolve there, and the stub refuses a key it cannot read.
+# resolve there, and the stub refuses a key it cannot read. sleep is shadowed so
+# the waits between reads cost nothing and are recorded.
+VERIFY_STUBS="${WORK_DIR}/verify-bin"
+VERIFY_CALLS="${WORK_DIR}/verify-calls"
+VERIFY_SLEEPS="${WORK_DIR}/verify-sleeps"
+mkdir -p "${VERIFY_STUBS}"
+cat >"${VERIFY_STUBS}/sleep" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${VERIFY_SLEEPS}"
+STUB
+chmod +x "${VERIFY_STUBS}/sleep"
+
 run_verify() {
-  local digest="$1" exit_code="${2:-0}"
+  local digest="$1" exit_code="${2:-0}" failing_calls="${3:-99}"
   : >"${COSIGN_ARGS}"
   : >"${COSIGN_ENV}"
+  : >"${VERIFY_CALLS}"
+  : >"${VERIFY_SLEEPS}"
   (
     cd -- "${REPO_ROOT}" || exit 99
-    PATH="${STUB_DIR}:${PATH}" \
+    PATH="${VERIFY_STUBS}:${STUB_DIR}:${PATH}" \
+      STUB_CALLS_FILE="${VERIFY_CALLS}" \
+      STUB_FAILING_CALLS="${failing_calls}" \
+      VERIFY_SLEEPS="${VERIFY_SLEEPS}" \
       STUB_ARGS_FILE="${COSIGN_ARGS}" \
       STUB_ENV_FILE="${COSIGN_ENV}" \
       STUB_EXIT_CODE="${exit_code}" \
@@ -1701,6 +1725,33 @@ status=$?
 assert_status "a signature cosign rejects fails the step" 1 "${status}"
 assert_absent "a rejected signature is never reported as verified" "${output}" \
   "Signature verifies"
+
+# cosign exits 10 for "no signatures found" and 12 for a signature made with
+# another key. The registry can give the first answer for a moment after the
+# signature was written, so only that one is read again.
+output="$(run_verify "${PUSHED_DIGEST}" 10 2 2>&1)"
+status=$?
+assert_status "a signature the registry does not list yet is read again, not failed" 0 "${status}"
+assert_equal "the reads stop at the first one that verifies" "3" \
+  "$(grep -c . "${VERIFY_CALLS}")"
+assert_contains "a signature found on a later read is reported" "${output}" \
+  "Signature verifies against cosign.pub"
+
+output="$(run_verify "${PUSHED_DIGEST}" 10 2>&1)"
+status=$?
+assert_status "a signature that never appears fails the step" 10 "${status}"
+assert_equal "a missing signature is read four times before it counts" "4" \
+  "$(grep -c . "${VERIFY_CALLS}")"
+assert_equal "the waits between the reads grow" "$(printf '5\n15\n30')" \
+  "$(cat "${VERIFY_SLEEPS}")"
+assert_absent "a missing signature is never reported as verified" "${output}" \
+  "Signature verifies"
+
+output="$(run_verify "${PUSHED_DIGEST}" 12 1 2>&1)"
+status=$?
+assert_status "a signature made with another key fails the step" 12 "${status}"
+assert_equal "a signature made with another key is not read again" "1" \
+  "$(grep -c . "${VERIFY_CALLS}")"
 
 output="$(
   cd -- "${REPO_ROOT}" || exit 99
