@@ -370,7 +370,7 @@ CMD_MSG='blocked: the name of a command in this string is not spelled literally 
 GLOB_MSG='blocked: bash expands a glob before git sees the words, so one word here is several operands at git and the operand scan never reaches the count it refuses at: `git diff ./cosign.*` is a single word to this gate and two operands to git, which prints both files (verified against git 2.39.5). "A glob cannot leave the working directory" is no reason to expand it and check the result either, because the Read(...) deny rules this gate stands in front of name paths inside the checkout -- ./cosign.key, ./.env, **/*.pem. So a `*`, `?` or `[` bash would expand in a word of a git invocation is refused rather than expanded, for the reason the brace and $ rules give: expanding correctly means reimplementing bash in a hook. Quote the pathspec -- `git diff -- '"'"'*.md'"'"'` is git'"'"'s own glob, matched against repository content rather than against the filesystem -- or write the paths out. A quoted or escaped glob character is a literal to bash and is not refused, and a glob in another command of the string is not a word git receives.'
 
 # shellcheck disable=SC2016 # the message quotes shell spellings as literal text
-GATED_EXPORT_MSG='blocked: an export in a string that also runs an allow-listed command puts a variable in that command'"'"'s environment without being written where the command is: bash applies `export GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD` to every later command of the string, so the gated command carries no assignment for the leading-assignment scan to find. The test is therefore the whole string, and it is deliberately not ordered: `git status --short; export GIT_EXTERNAL_DIFF=/tmp/evil` runs nothing gated after the export, matches the allow rule on its `git status` prefix, and is the same reach one Bash call later, because the tool'"'"'s shell outlives a single call. export, declare -x, typeset -x, local -x, readonly -x and `set -a` (which exports every assignment made after it) are the spellings refused. A bare `declare NAME=x` or `readonly NAME=x` exports nothing (verified against bash 5.2) and is not refused; neither is an export in a string that runs nothing this gate covers, which matches no allow rule and prompts on its own. Set the variable on the command that needs it, where this gate can see what it reaches, or drop it.'
+GATED_EXPORT_MSG='blocked: an export in a string that also runs an allow-listed command puts a variable in that command'"'"'s environment without being written where the command is: bash applies `export GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD` to every later command of the string, so the gated command carries no assignment for the leading-assignment scan to find. The test is therefore the whole string, and it is deliberately not ordered: `git status --short; export GIT_EXTERNAL_DIFF=/tmp/evil` runs nothing gated after the export, matches the allow rule on its `git status` prefix, and is the same reach one Bash call later, because the tool'"'"'s shell outlives a single call. export, declare -x, typeset -x, local -x, readonly -x and `set -a` (which exports every assignment made after it) are the spellings refused, and so are the other ways to turn that option on, `shopt -so allexport` and a shell started with -a or -o allexport (`bash -a -c TEXT`), and any of these in the text of an eval or a trap. A bare `declare NAME=x` or `readonly NAME=x` exports nothing (verified against bash 5.2) and is not refused; neither is an export in a string that runs nothing this gate covers, which matches no allow rule and prompts on its own. Set the variable on the command that needs it, where this gate can see what it reaches, or drop it.'
 
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 GIT_GLOBAL_MSG='blocked: a git global option written before the subcommand reaches the same primitives from outside the part an allow rule matches. `-c diff.external=/tmp/evil` runs that program once per changed path -- the config spelling of GIT_EXTERNAL_DIFF, verified against git 2.39.5 -- and `-c core.sshCommand`, `-c credential.helper` and `-c alias.x=!cmd` are the same shape; `--config-env` names an environment variable to take the value from; `-C <dir>` moves git to another directory, so `git -C /home/<user> diff -- .netrc .profile` printed a file outside this checkout while the containment test below resolved both operands inside it; and `--exec-path` is the value form of GIT_EXEC_PATH, which the environment rule refuses in every other spelling. `--git-dir <dir>` and `--bare` (which is `--git-dir=.`) point git at another repository and so at its config: a bare repository committed into a branch names a diff.x.textconv program that `git --git-dir=evil log -p` runs, and safe.bareRepository=explicit in .claude/settings.json allows exactly this spelling, because naming the directory is what makes it explicit; and `--work-tree <dir>` makes git compare tracked paths against another directory, which prints a file outside this checkout as -C does. So -c, -C, --config-env, --exec-path, --git-dir, --bare and --work-tree are refused in a git invocation rather than stepped over. The options that only rename what git reports -- --namespace, --super-prefix, --attr-source -- are stepped over as before, so the subcommand behind them is still found. A `-c` after the subcommand is git'"'"'s combined-diff flag and is not affected.'
@@ -4796,6 +4796,52 @@ if mentions_gated_command "${command_string}"; then
         exec_map=1
         map_next='' map_done=0
       fi
+    fi
+  done
+fi
+
+# The export family where the word scan above does not look for it. `set -a`
+# is not the only way to turn allexport on: `shopt -so allexport` sets the same
+# option, and `bash -a -c TEXT`, `-ac` or `-o allexport` starts a child shell
+# with it on, so a plain `GIT_EXTERNAL_DIFF=/tmp/evil` after it reaches git. An
+# eval or a trap runs its text in this shell, so `eval 'export
+# GIT_EXTERNAL_DIFF=/tmp/evil'; git diff` exports it too (#848).
+#
+# The text is matched where a command name may stand, so `eval 'echo export
+# it'` is not affected; neither are `export -p` and `export -n`, as above.
+text_exports_re='(^|[;&|(){}"'"'"$'\n''])[[:space:]]*'"${text_prefix_re}"'(export[[:space:]]+(-f[[:space:]]+)?[^-[:space:]]|set[[:space:]]+([^;&|]*[[:space:]])?(-[A-Za-z]*a|allexport)|(declare|typeset|local|readonly)[[:space:]]+([^;&|]*[[:space:]])?-[A-Za-z]*x|shopt[[:space:]]+([^;&|]*[[:space:]])?-[a-z]*s[^;&|]*[[:space:]]allexport)'
+# A shell and the options before its `-c` text, each a word of its own; -o, -O
+# and --rcfile take the word after them.
+shell_options_re='(^|[[:space:]/])(bash|sh|dash|ksh|zsh)(([[:space:]]+(-[A-Za-z]*[oO][[:space:]]+[^[:space:]]+|--(rcfile|init-file)[[:space:]]+[^[:space:]]+|[-+][^[:space:]]*))+)'
+shell_allexport_re='[[:space:]]-([A-Za-z]*a|[A-Za-z]*o[[:space:]]+allexport)'
+
+if mentions_gated_command "${command_string}"; then
+  export_name='' # eval, trap or shopt, when this command is one
+  export_text='' # the words of this command
+  for ((idx = 0; idx <= ${#words[@]}; idx++)); do
+    [[ "${kinds[idx]:-}" == target ]] && continue
+    if ((idx == ${#words[@]})) || [[ "${kinds[idx]}" == sep ]]; then
+      if [[ -n "${export_name}" ]]; then
+        [[ "${export_text}" =~ ${text_exports_re} ]] && refuse "${GATED_EXPORT_MSG}"
+      elif [[ "${export_text}" =~ ${shell_options_re} ]]; then
+        # The export stays in that shell, so only its own text is read for a
+        # gated command.
+        shell_options="${BASH_REMATCH[3]}"
+        shell_text="${export_text#*"${BASH_REMATCH[0]}"}"
+        [[ "${shell_options}" =~ [[:space:]]-[A-Za-z]*c && "${shell_options}" =~ ${shell_allexport_re} ]] &&
+          mentions_gated_command "${shell_text}" && refuse "${GATED_EXPORT_MSG}"
+      fi
+      export_name='' export_text=''
+    elif [[ -z "${export_name}" ]] && ((${command_names[idx]:-0})) && [[ "${words[idx]}" =~ ^(eval|trap|shopt)$ ]]; then
+      export_name="${words[idx]}"
+      [[ "${export_name}" == shopt ]] && export_text+='shopt '
+    elif [[ -n "${export_name}" ]]; then
+      unquote_word "${raw_words[idx]}"
+      export_text+="${unquoted} "
+    else
+      # A quoted text that only mentions a shell, such as a commit message,
+      # stays one word: \001 is no white space to the patterns above.
+      export_text+="${words[idx]//[[:space:]]/$'\001'} "
     fi
   done
 fi

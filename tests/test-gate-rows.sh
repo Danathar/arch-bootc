@@ -1142,6 +1142,57 @@ cd tests'; git log -1" \
     assert_hook_permits "an exec that opens no file for writing, or a string with nothing gated, is unprompted: ${exec_command}" \
       "${exec_command}"
   done
+  # Exports the shared list has no row for (#848): allexport turned on by a
+  # shell's own options in other spellings, and an export in the text an eval
+  # or a trap runs in this shell. Each one hands git the program to run.
+  for export_command in \
+    'eval '\''export GIT_EXTERNAL_DIFF=/tmp/evil'\''; git diff HEAD' \
+    'eval '\''export -f git'\''; git diff HEAD' \
+    'eval '\''echo hi; export GIT_EXTERNAL_DIFF=/tmp/evil'\''; git diff HEAD' \
+    'eval '\''if :; then export GIT_EXTERNAL_DIFF=/tmp/evil; fi'\''; git diff HEAD' \
+    'eval '\''declare -gx GIT_EXTERNAL_DIFF=/tmp/evil'\''; git diff HEAD' \
+    'eval '\''set -a'\''; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD' \
+    'eval '\''set -o allexport'\''; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD' \
+    'eval '\''shopt -so allexport'\''; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD' \
+    'eval export GIT_EXTERNAL_DIFF=/tmp/evil 2>/dev/null; git diff HEAD' \
+    'trap '\''export GIT_EXTERNAL_DIFF=/tmp/evil'\'' DEBUG; git diff HEAD' \
+    'trap '\''set -a'\'' DEBUG; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD' \
+    'builtin shopt -s -o allexport; GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD' \
+    'git status --short; shopt -so allexport' \
+    'bash --norc -ac '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\''' \
+    'bash --rcfile f -c -a '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\''' \
+    'bash -a 2>/dev/null -c '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\''' \
+    'env bash -ac '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\''' \
+    '/usr/bin/bash -euo pipefail -a -c '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\'''; do
+    assert_hook_refuses_naming "an export the word scan does not see is refused beside git: ${export_command}" \
+      "${export_command}" 'an export in a string that also runs an allow-listed command'
+  done
+  # What exports nothing, only mentions a spelling, or runs nothing gated.
+  for export_command in \
+    'eval '\''echo export it'\''; git log -1' \
+    'eval '\''export -p'\''; git log -1' \
+    'eval '\''export -n FOO'\''; git log -1' \
+    'eval '\''echo hi'\''; echo export it; git log -1' \
+    'eval '\''export FOO=1'\''; ls' \
+    'trap '\''set +a'\'' EXIT; git log -1' \
+    'trap '\''rm -f x'\'' EXIT; git log -1' \
+    'echo '\''set -a'\''; git log -1' \
+    'echo eval '\''export FOO=1'\''; git log -1' \
+    'echo '\'';'\'' eval '\''export FOO=1'\''; git log -1' \
+    'shopt -uo allexport; git log -1' \
+    'shopt -s extglob; echo allexport; git log -1' \
+    'ls >/dev/null; shopt -s extglob; git log -1' \
+    'bash -a x.sh; git log -1' \
+    'bash x.sh -a -c; git log -1' \
+    'bash -euo pipefail -c '\''git log -1'\''' \
+    'bash -a x.sh; bash -c '\''git log -1'\''' \
+    'bash -ac '\''X=1; ls'\''' \
+    'bash -ac '\''X=1; ls'\''; git log -1' \
+    'git log --grep='\''bash -ac x'\''' \
+    'git commit -m '\''refuse bash -a -c, shopt -so allexport and eval export X'\'''; do
+    assert_hook_permits "a command that exports nothing to git is unprompted: ${export_command}" \
+      "${export_command}"
+  done
   # An eval whose text is built when the string runs: by a substitution in
   # its command, or by a `$` outside single quotes in an operand. eval runs
   # that output as text no reading here sees, so each of these wrote the
@@ -1569,7 +1620,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="88c73beb7c412f0320d7d0ab5f5a2b755791c1debe42d57c9006d314d11a3645"
+CORPUS_SHA256="77adbc3fce2131189164d78fe775e0317b5a697b8e0e65a653640f6606ec38d2"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
