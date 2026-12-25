@@ -424,6 +424,8 @@
 [docs/updating.md]
 ## Updating Installed Systems From Your Repo
   joined: tests/check-invariants.sh
+### `bootc upgrade` always says there are no changes
+  prose: narrative: a symptom of bootc and the command that ends it; the flag that prevents it is checked for docs/installation.md
 ## XFCE: edited login settings miss the root refusal
   prose: unchecked: the rule line and /etc/pam.d/lightdm are hand copies of the Containerfile's xfce step, and the /etc merge behavior is bootc's
 ## Troubleshooting: composefs garbage collection error ("Invalid splitstream header magic value")

@@ -506,6 +506,10 @@ collect_image() {
     Build it first:  just build-${FLAVOR}   (or 'just build-containerfile' for kde)"
         fi
     fi
+    # bootc records the reference it was run from as the one `bootc upgrade`
+    # follows. verify_published_image below replaces IMAGE with a digest, which
+    # never changes, so keep the tag to hand to the installer.
+    UPDATE_IMAGE="${IMAGE}"
     ok "image: ${IMAGE}"
 }
 
@@ -641,6 +645,7 @@ flow_vm() {
         "${IMAGE}" \
         bootc install to-disk --composefs-backend --via-loopback \
         "/data/$(basename "${raw}")" --filesystem ext4 --wipe --bootloader systemd \
+        --target-imgref "${UPDATE_IMAGE}" \
         || install_status=$?
 
     # The installer container releases its loop device on exit; make sure.
@@ -811,7 +816,8 @@ flow_baremetal() {
         -v /dev:/dev \
         "${IMAGE}" \
         bootc install to-disk --composefs-backend "${TARGET_DISK}" \
-        --filesystem ext4 --wipe --bootloader systemd
+        --filesystem ext4 --wipe --bootloader systemd \
+        --target-imgref "${UPDATE_IMAGE}"
 
     step "Seeding cloud-init for the first admin user"
     # Query partition number 3 from lsblk rather than constructing a path from
