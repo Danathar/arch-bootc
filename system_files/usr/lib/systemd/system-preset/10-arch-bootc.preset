@@ -1,0 +1,6 @@
+# systemd applies the preset files itself on the first boot of every installed
+# machine (the image ships no /etc/machine-id). Arch's 90-systemd.preset would
+# then enable systemd-networkd beside NetworkManager, which this image uses.
+# The first matching line wins, so this file must sort before that one.
+disable systemd-networkd.service
+disable systemd-networkd-wait-online.service
