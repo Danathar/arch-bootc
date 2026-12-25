@@ -141,6 +141,13 @@
       "automerge": false
     },
     {
+      "description": "Never automerge a digest-only update of a pin that names a fixed release. Here a new digest with the same version means the upstream tag was moved, which is what BOOTC_COMMIT, LIBSELINUX_COMMIT and the chunkah digest exist to stop. A person has to look first. Version updates still move tag and digest together and keep automerging.",
+      "matchPackageNames": ["bootc-dev/bootc", "SELinuxProject/selinux", "quay.io/coreos/chunkah"],
+      "matchUpdateTypes": ["digest"],
+      "labels": [],
+      "automerge": false
+    },
+    {
       "description": "Offer only final SELinuxProject/selinux releases. `semver-coerced` coerces a tag like `3.12-rc3` to `3.12` and treats it as stable, so Renovate offered it, then failed writing `3.12-rc3` back into the Containerfile because the manager's own match string only captures `X.Y` or `X.Y.Z` (an `update failure` on every run). allowedVersions is tested against the raw tag, so release candidates never become an update; the real `3.12` arrives by itself once upstream tags it.",
       "matchPackageNames": ["SELinuxProject/selinux"],
       "allowedVersions": "/^\\d+\\.\\d+(\\.\\d+)?$/"
