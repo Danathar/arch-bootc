@@ -202,9 +202,9 @@ Every PR that Renovate would automerge also carries the `hive-review` label, whi
 merge it as soon as its one required check, `Shell tests and coverage`, is green, instead of
 waiting for the image builds or for Renovate's next run. So the three `Build and push image`
 checks may still be running when the hive merges, or may fail after it. Renovate's own
-automerge, which does wait for them, stays as the fallback. The major `bootc-dev/bootc` rule sets
-`"labels": []`, because a later rule's `labels` replaces the earlier value, so that PR gets no
-label and the hive leaves it alone.
+automerge, which does wait for them, stays as the fallback. The rules for both exceptions set
+`"labels": []`, because a later rule's `labels` replaces the earlier value, so those PRs get no
+label and the hive leaves them alone.
 
 For a hive merge the only gate is `Shell tests and coverage`. The PR build is not a gate there:
 it is a signal that can arrive after the merge. A build that fails after the merge shows up as
