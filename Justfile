@@ -2,7 +2,7 @@ image_name := env("BUILD_IMAGE_NAME", "arch-bootc")
 image_tag := env("BUILD_IMAGE_TAG", "latest")
 base_dir := env("BUILD_BASE_DIR", ".")
 filesystem := env("BUILD_FILESYSTEM", "ext4")
-selinux := env("BUILD_SELINUX", "true")
+selinux := env("BUILD_SELINUX", `[ -e /sys/fs/selinux/enforce ] && echo true || echo false`)
 # Apparent size of the raw disk `generate-bootable-image` installs into. The
 # file is sparse, so this reserves nothing up front -- it only sets how large
 # the disk (and therefore the root filesystem bootc creates on it) appears to
@@ -74,6 +74,18 @@ quickstart *ARGS:
 generate-bootable-image $base_dir=base_dir $filesystem=filesystem $disk_size=disk_size:
     #!/usr/bin/env bash
     set -euo pipefail
+    # podman reads `-v out:/data` as a volume named "out", not the folder ./out,
+    # so a relative folder needs "./". The install step also pastes the folder
+    # into a quoted shell string, where " $ ` and \ would name a different one,
+    # and that install wipes what it finds. Refuse those and an empty name.
+    case "${base_dir}" in
+        "" | *[\"\$\`\\]*)
+            echo "error: unusable disk image folder: '${base_dir}'" >&2
+            exit 1
+            ;;
+        /* | . | .. | ./* | ../*) ;;
+        *) base_dir="./${base_dir}" ;;
+    esac
     # truncate, not fallocate: this must stay sparse. fallocate reserves every
     # byte on the host up front, so the file costs its full size the moment it
     # is created; truncate leaves a hole and only consumes what the install
@@ -82,7 +94,7 @@ generate-bootable-image $base_dir=base_dir $filesystem=filesystem $disk_size=dis
     if [ ! -e "${base_dir}/bootable.img" ] ; then
         truncate -s "${disk_size}" "${base_dir}/bootable.img"
     fi
-    just bootc install to-disk --composefs-backend --via-loopback /data/bootable.img --filesystem "${filesystem}" --wipe --bootloader systemd
+    just base_dir="${base_dir}" bootc install to-disk --composefs-backend --via-loopback /data/bootable.img --filesystem "${filesystem}" --wipe --bootloader systemd
 
 # Plain bash tests under tests/. They need no root, no container runtime and no
 # network, so they run anywhere `just lint` does -- unlike the VM procedure in
