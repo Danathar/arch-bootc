@@ -228,7 +228,7 @@ Two design points are worth knowing, because both were mistakes first:
   Likewise, enablement under `/etc` is matched by the state (any `.wants`
   directory under `/etc/systemd/system`, `systemctl enable`, or a symlink
   committed under `system_files/etc/systemd`) rather than by one spelling of
-  `ln -s`. The root-login group is held to the same rule: its four assertions
+  `ln -s`. The root-login group is held to the same rule: its assertions
   read the `Containerfile`, but `COPY system_files/ /` lands *before* the sshd
   drop-in and the `pam_wheel` sed, so an sshd drop-in sorting ahead of
   `10-no-root-password.conf`, an `/etc/pam.d/su` with no `pam_wheel` line for
