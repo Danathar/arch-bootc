@@ -11,6 +11,17 @@ reboot
 
 Your local users and host state persist across image updates (`/etc`, `/var/home`).
 
+## XFCE: edited login settings miss the root refusal
+
+The `xfce` image refuses root at the login screen with a rule in
+`/etc/pam.d/lightdm`. If that file was edited on your machine, the `/etc` merge
+keeps your copy on upgrade, so the rule is not added and root can still log in
+graphically. Add this line yourself, above the other `auth` lines:
+
+```text
+auth required pam_succeed_if.so uid ne 0 quiet_success
+```
+
 ## Troubleshooting: composefs garbage collection error ("Invalid splitstream header magic value")
 
 This image installs with the native composefs backend. On `bootc v1.15.x`, a
