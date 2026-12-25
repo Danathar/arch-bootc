@@ -29,6 +29,7 @@ ntfs-3g
 distrobox
 firewalld
 networkmanager
+wireless-regdb
 sudo
 vim
 attr

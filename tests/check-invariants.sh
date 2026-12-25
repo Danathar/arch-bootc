@@ -1082,11 +1082,36 @@ else
     "found: ${pacman_config//$'\n'/ | }"
 fi
 
+# The kernel loads regulatory.db, which only wireless-regdb ships, to learn each
+# country's Wi-Fi rules. Without it every machine stays on the restricted world
+# defaults. The Wi-Fi stack is in the base package list, so this is too.
+if grep -qx 'wireless-regdb' packages-base.txt; then
+  pass "wireless-regdb, which holds the Wi-Fi rules per country, is in packages-base.txt"
+else
+  fail "wireless-regdb, which holds the Wi-Fi rules per country, is in packages-base.txt" \
+    "no wireless-regdb line in packages-base.txt, so the kernel logs 'failed to load regulatory.db'"
+fi
+
 # ---------------------------------------------------------------------------
 group "Service enablement layout (AGENTS.md: 'Service enablement policy')"
 
 assert_absent "systemctl preset-all is not used" \
   "${CONTAINERFILE}" 'systemctl preset-all'
+
+# Not calling preset-all does not stop presets: systemd applies them itself on
+# the first boot of every installed machine, because the image ships no
+# /etc/machine-id. Arch's 90-systemd.preset enables systemd-networkd, so the
+# image needs a preset that sorts before it and says no. The first matching line
+# wins across all preset files.
+PRESET_FILE="system_files/usr/lib/systemd/system-preset/10-arch-bootc.preset"
+for preset_unit in systemd-networkd.service systemd-networkd-wait-online.service; do
+  if grep -qxF -- "disable ${preset_unit}" "${PRESET_FILE}" 2>/dev/null; then
+    pass "the first-boot presets leave ${preset_unit} off"
+  else
+    fail "the first-boot presets leave ${preset_unit} off" \
+      "${PRESET_FILE} has no 'disable ${preset_unit}' line, so Arch's preset enables it next to NetworkManager"
+  fi
+done
 
 # Enablement symlinks belong in /usr/lib/systemd/system/<target>.wants/, not in
 # /etc, which is machine-local state subject to a three-way merge on upgrade.
@@ -1116,6 +1141,18 @@ else
     "found: ${etc_wants//$'\n'/ | }"
 fi
 
+# A symlink placed by hand does what the unit's WantedBy= asks and nothing else.
+# NetworkManager.service also has `Also=NetworkManager-dispatcher.service`, which
+# `systemctl enable` would follow. NetworkManager starts the dispatcher over
+# D-Bus by its alias name, so without the alias no dispatcher.d script ever runs.
+if stage_instructions base-core | grep -F 'multi-user.target.wants/NetworkManager.service' |
+  grep -F 'ln -sf /usr/lib/systemd/system/NetworkManager-dispatcher.service /usr/lib/systemd/system/dbus-org.freedesktop.nm-dispatcher.service ' >/dev/null; then
+  pass "enabling NetworkManager also enables its dispatcher"
+else
+  fail "enabling NetworkManager also enables its dispatcher" \
+    "base-core creates no dbus-org.freedesktop.nm-dispatcher.service, so scripts in /etc/NetworkManager/dispatcher.d never run"
+fi
+
 # `systemd-analyze verify` is the only thing that parses the unit files this
 # repo ships, and it runs from two places that disagree about how they pick
 # what to verify. The Containerfile derives the list (`find ... -maxdepth 1
@@ -1138,6 +1175,20 @@ assert_present "the image build derives its systemd-analyze list from the shippe
   "${CONTAINERFILE}" 'find /tmp/shipped-units -maxdepth 1 -type f' \
   "the build no longer computes the unit list, so a new unit file can be skipped silently"
 
+# avahi-daemon is the mDNS responder on the desktop flavors. systemd-resolved is
+# one too by default, and two on one machine take each other's name for another
+# host's: the boot test's journal shows avahi renaming the machine to
+# archlinux-2.local. Each stage that enables avahi turns resolved's off.
+for mdns_stage in kde xfce; do
+  if stage_instructions "${mdns_stage}" | grep -F 'multi-user.target.wants/avahi-daemon.service' |
+    grep -F "printf '[Resolve]\nMulticastDNS=no\n' > /usr/lib/systemd/resolved.conf.d/10-arch-bootc-mdns.conf" >/dev/null; then
+    pass "the ${mdns_stage} stage runs one mDNS responder, avahi"
+  else
+    fail "the ${mdns_stage} stage runs one mDNS responder, avahi" \
+      "the step that enables avahi-daemon does not set MulticastDNS=no for systemd-resolved"
+  fi
+done
+
 # `-maxdepth 1 -type f` means neither list reaches a drop-in, and a drop-in
 # directory named for a unit that does not exist is not an error anywhere: not
 # at build time, not at boot. It simply never applies. The directory name is the
@@ -1158,6 +1209,30 @@ while IFS= read -r dropin_dir; do
       "nothing outside ${dropin_dir} mentions ${dropin_unit}, so the drop-in may apply to nothing"
   fi
 done < <(find "${UNIT_SRC_DIR}" -mindepth 1 -maxdepth 1 -type d -name '*.d' | sort)
+
+# base-core appends a block to /etc/bash.bashrc that sources /etc/profile.d in
+# shells that are not login shells. Arch's own scripts there call append_path,
+# which exists only while /etc/profile runs, so the block has to supply it or
+# every new terminal prints "append_path: command not found". The block is run
+# here, against a stand-in profile.d, instead of being read as text.
+bashrc_work="$(mktemp -d)" || exit 1
+mkdir -p "${bashrc_work}/profile.d"
+# shellcheck disable=SC2016  # written literally: the block's shell expands it
+printf '%s\n' 'append_path /probe/bin' 'PROBE_RUNS="${PROBE_RUNS-}x"' \
+  >"${bashrc_work}/profile.d/probe.sh"
+bashrc_cmd="$(stage_instructions base-core | grep -oE "echo -e '[^']*' >> /etc/bash\.bashrc")"
+bashrc_cmd="${bashrc_cmd//\/etc\/bash.bashrc/${bashrc_work}/rc}"
+bashrc_cmd="${bashrc_cmd//\/etc\/profile.d/${bashrc_work}/profile.d}"
+bash -c "${bashrc_cmd}"
+# shellcheck disable=SC2016  # expanded by the shell under test
+bashrc_report='. "$1"; echo "PATH=${PATH} runs=${PROBE_RUNS-} left=$(type -t append_path)"'
+assert_equal "a terminal's shell sources profile.d scripts that call append_path, with no error" \
+  "$(PATH=/usr/bin:/bin bash --norc -c "${bashrc_report}" _ "${bashrc_work}/rc" 2>&1)" \
+  "PATH=/usr/bin:/bin:/probe/bin runs=x left="
+assert_equal "a login shell, where /etc/profile already sourced them, does not source them again" \
+  "$(PATH=/usr/bin:/bin bash --noprofile --login -c "${bashrc_report}" _ "${bashrc_work}/rc" 2>&1)" \
+  "PATH=/usr/bin:/bin runs= left="
+rm -rf -- "${bashrc_work}"
 
 # AGENTS.md ("Service enablement policy"): each flavor re-runs a
 # dangling-symlink check, `systemd-analyze verify`, and `bootc container lint`.
@@ -11139,22 +11214,38 @@ else
     "the sentence is gone from ${SUPPLY_DOC}, or risk-tiers.md's T2 no longer names \`packages-*.txt\`"
 fi
 
-# "Renovate automerges most updates ... with one carve-out: major
-# `bootc-dev/bootc` bumps never automerge." The count is the claim: a second
-# `automerge: false` rule would make "one" false and go unmentioned here.
+# "Renovate automerges most updates ... with two carve-outs": major
+# `bootc-dev/bootc` bumps, and a digest that changes under the same version. The
+# count is the claim: another `automerge: false` rule would make "two" false and
+# go unmentioned here.
 supply_carveouts="$(jq '[.packageRules[] | select(.automerge == false)] | length' "${RENOVATE}")"
-supply_carveout_word="$(grep -oE 'accepted risk with [a-z]+ carve-out' <<<"${supply_flat}" | awk '{print $4}')"
+supply_carveout_word="$(grep -oE 'accepted risk with [a-z]+ carve-outs?' <<<"${supply_flat}" | awk '{print $4}')"
 assert_equal "${SUPPLY_DOC} counts renovate.json's automerge carve-outs" \
   "${supply_carveout_word}" "$(number_word "${supply_carveouts}")"
 supply_carveout_rule="$(jq -c '[.packageRules[] | select(.automerge == false) | {matchPackageNames, matchUpdateTypes}]' "${RENOVATE}")"
 # shellcheck disable=SC2016 # backticks are the doc's literal markup
 if [[ "${supply_flat}" == *'**major `bootc-dev/bootc` bumps never automerge**'* &&
-  "${supply_carveout_rule}" == '[{"matchPackageNames":["bootc-dev/bootc"],"matchUpdateTypes":["major"]}]' ]]; then
-  pass "${SUPPLY_DOC}'s carve-out is the one renovate.json has: major bootc-dev/bootc bumps"
+  "${supply_flat}" == *'**a digest that changes under the same version never automerges**'* &&
+  "${supply_carveout_rule}" == '[{"matchPackageNames":["bootc-dev/bootc"],"matchUpdateTypes":["major"]},{"matchPackageNames":["bootc-dev/bootc","SELinuxProject/selinux","quay.io/coreos/chunkah"],"matchUpdateTypes":["digest"]}]' ]]; then
+  pass "${SUPPLY_DOC}'s carve-outs are the two renovate.json has"
 else
-  fail "${SUPPLY_DOC}'s carve-out is the one renovate.json has: major bootc-dev/bootc bumps" \
+  fail "${SUPPLY_DOC}'s carve-outs are the two renovate.json has" \
     "renovate.json's automerge:false rules are ${supply_carveout_rule}"
 fi
+
+# BOOTC_COMMIT, LIBSELINUX_COMMIT and the chunkah digest exist so that a moved
+# upstream tag stops the build. Renovate reports a moved tag as a `digest`
+# update, so merging those unread would undo the pin. The last matching rule
+# wins, as in Renovate itself.
+for pinned_dep in bootc-dev/bootc SELinuxProject/selinux quay.io/coreos/chunkah; do
+  assert_equal "a moved ${pinned_dep} release tag is not merged automatically" \
+    "$(jq -r --arg dep "${pinned_dep}" '[.packageRules[]
+      | select(has("automerge"))
+      | select(.matchManagers == null)
+      | select(.matchPackageNames == null or (.matchPackageNames | index($dep)))
+      | select(.matchUpdateTypes == null or (.matchUpdateTypes | index("digest")))
+      | .automerge] | last | tostring' "${RENOVATE}")" "false"
+done
 
 # ---------------------------------------------------------------------------
 group "Per-package rechunking (docs/ci-cd.md: build.yml's CHUNK_TAG build-arg, the publish gate, and the stages that read it)"

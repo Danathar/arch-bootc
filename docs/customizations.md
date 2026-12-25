@@ -36,6 +36,7 @@ everything below except where a flavor is called out.
 
 **Networking**
 - `NetworkManager` installed and enabled for first-boot DHCP
+- Wi-Fi rules for each country (`wireless-regdb`)
 - Network discovery / mDNS configured and enabled (`avahi`, `nss-mdns`)
 - `firewalld` installed and enabled (for NetworkManager zone integration)
 
