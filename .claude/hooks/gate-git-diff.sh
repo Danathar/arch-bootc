@@ -4866,7 +4866,7 @@ if mentions_gated_command "${command_string}"; then
         [[ "${words[idx]}" =~ ^-(exec|execdir|ok|okdir)$ ]]; then
         shell_runner=1
       fi
-      (((${command_names[idx]:-0} || shell_runner))) && [[ "${words[idx]##*/}" =~ ^(bash|sh|dash|ksh|zsh)$ ]] && shell_named=1
+      ((${command_names[idx]:-0} || shell_runner)) && [[ "${words[idx]##*/}" =~ ^(bash|sh|dash|ksh|zsh)$ ]] && shell_named=1
       # A quoted text that only mentions a shell, such as a commit message,
       # stays one word: \001 is no white space to the patterns above.
       export_text+="${words[idx]//[[:space:]]/$'\001'} "
