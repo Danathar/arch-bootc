@@ -228,7 +228,7 @@ Two design points are worth knowing, because both were mistakes first:
   Likewise, enablement under `/etc` is matched by the state (any `.wants`
   directory under `/etc/systemd/system`, `systemctl enable`, or a symlink
   committed under `system_files/etc/systemd`) rather than by one spelling of
-  `ln -s`. The root-login group is held to the same rule: its four assertions
+  `ln -s`. The root-login group is held to the same rule: its assertions
   read the `Containerfile`, but `COPY system_files/ /` lands *before* the sshd
   drop-in and the `pam_wheel` sed, so an sshd drop-in sorting ahead of
   `10-no-root-password.conf`, an `/etc/pam.d/su` with no `pam_wheel` line for
@@ -239,9 +239,9 @@ Two design points are worth knowing, because both were mistakes first:
   to the root-login model whatever it contains.
 
 It reads the `Containerfile` as text, so a step with the right shape and the
-wrong effect passes it; only a VM boot test settles that. It cannot see that
-display managers refuse root, because that behavior comes from the packaged
-units rather than from anything in this tree. And a failure means an invariant
+wrong effect passes it; only a VM boot test settles that. It checks that the
+`kde` and `xfce` stages add the PAM rule that refuses root at the login screen,
+but not that the login screen obeys it. And a failure means an invariant
 is no longer *visible* where it was — a deliberate security change updates the
 script in the same commit and says so.
 

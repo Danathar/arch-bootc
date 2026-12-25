@@ -24,8 +24,10 @@ deliberate security change.
 
 - [ ] The root-login model is intact: `PermitRootLogin prohibit-password` in the
       sshd drop-in, `pam_wheel.so use_uid` in `/etc/pam.d/su` *and*
-      `/etc/pam.d/su-l` (the service `su -` uses), display managers
-      still refusing root, `passwd --expire` still forcing a change. These four
+      `/etc/pam.d/su-l` (the service `su -` uses), both display managers
+      still refusing root (`pam_succeed_if.so uid ne 0` in
+      `/usr/lib/pam.d/plasmalogin` and `/etc/pam.d/lightdm`),
+      `passwd --expire` still forcing a change. These four
       are load-bearing *together* — the default root password is only safe
       because all of them hold.
 - [ ] No default password is extended to a non-root user, and no new remote or
