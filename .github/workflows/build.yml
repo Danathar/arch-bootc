@@ -709,7 +709,15 @@ jobs:
           skopeo copy --retry-times 3 --preserve-digests --authfile "${AUTH_FILE}" \
             "docker://${IMAGE_FULL}@${PUSH_DIGEST}" \
             "docker://${IMAGE_FULL}:${DEFAULT_TAG}"
-          actual="$(skopeo inspect --no-tags --authfile "${AUTH_FILE}" --format '{{.Digest}}' "docker://${IMAGE_FULL}:${DEFAULT_TAG}")"
+          # GHCR can answer a read with the previous digest for a moment after
+          # the tag moved (run 46143104782), so a mismatch is read again before
+          # it counts.
+          delays=(5 15 30)
+          for ((i = 0; i <= ${#delays[@]}; i++)); do
+            actual="$(skopeo inspect --no-tags --authfile "${AUTH_FILE}" --format '{{.Digest}}' "docker://${IMAGE_FULL}:${DEFAULT_TAG}")"
+            [[ "${actual}" != "${PUSH_DIGEST}" ]] || break
+            ((i == ${#delays[@]})) || sleep "${delays[i]}"
+          done
           if [[ "${actual}" != "${PUSH_DIGEST}" ]]; then
             echo "error: ${DEFAULT_TAG} resolves to ${actual}, not the signed ${PUSH_DIGEST}" >&2
             exit 1
