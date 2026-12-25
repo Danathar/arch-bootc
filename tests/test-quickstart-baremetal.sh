@@ -47,6 +47,11 @@ set -uo pipefail
 # there only creates directories under this run's work directory. No device is
 # opened, read or modified.
 
+# It also covers the Justfile's manual counterpart of the loopback install,
+# `generate-bootable-image`, which ends in a `--wipe`: which folder it hands to
+# that install, and how the SELinux mounts are defaulted. `just` is not needed:
+# the recipe body holds no `{{ }}`, so it runs under Bash as it stands.
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 QUICKSTART="${REPO_ROOT}/scripts/quickstart.sh"
@@ -677,6 +682,61 @@ if grep -q '^    warn_if_selinux_enforcing$' "${QUICKSTART}"; then
 else
   check "main runs the SELinux check" 1 "warn_if_selinux_enforcing is never called"
 fi
+
+# generate-bootable-image: the folder the disk file is created in has to be the
+# folder the second `just` mounts and wipes. `just` and `truncate` are stubbed,
+# so nothing is installed or written outside this run's work directory.
+recipe="${WORK_DIR}/generate-bootable-image"
+awk '/^generate-bootable-image /{ on = 1; next } on && /^[^ ]/{ exit } on { sub(/^    /, ""); print }' \
+  "${REPO_ROOT}/Justfile" >"${recipe}"
+recipe_stubs="${WORK_DIR}/recipe-bin"
+mkdir -p "${recipe_stubs}"
+# shellcheck disable=SC2016 # the stubs' own text
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >>just.args\n' >"${recipe_stubs}/just"
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${@: -1}" >>truncate.target\n' >"${recipe_stubs}/truncate"
+chmod +x "${recipe_stubs}/just" "${recipe_stubs}/truncate"
+
+run_recipe() {
+  new_case
+  OUT="$(
+    cd -- "${OUT_DIR}" &&
+      PATH="${recipe_stubs}:${PATH}" base_dir="$1" filesystem=ext4 disk_size=1M \
+        "${BASH}" "${recipe}" 2>&1
+  )"
+  STATUS=$?
+  MOUNTED="$(head -n1 "${OUT_DIR}/just.args" 2>/dev/null)"
+  CREATED="$(cat "${OUT_DIR}/truncate.target" 2>/dev/null)"
+}
+
+# given folder | folder the recipe must create in and pass on
+for row in "${WORK_DIR}|${WORK_DIR}" ".|." "..|.." "./out|./out" "../out|../out" "out|./out" ".hidden|./.hidden"; do
+  run_recipe "${row%|*}"
+  assert_status "generate-bootable-image accepts '${row%|*}'" 0 "${STATUS}"
+  assert_equals "'${row%|*}' is passed on to the install step" "base_dir=${row#*|}" "${MOUNTED}"
+done
+run_recipe "${WORK_DIR}/fresh"
+assert_equals "the disk file is created in the folder that is passed on" \
+  "${WORK_DIR}/fresh/bootable.img" "${CREATED}"
+
+# shellcheck disable=SC2016 # literal shell metacharacters in folder names
+for folder in "" 'a$b' 'a`b' 'a"b' 'a\b'; do
+  run_recipe "${folder}"
+  assert_status "generate-bootable-image refuses the folder '${folder}'" 1 "${STATUS}"
+  assert_equals "nothing is created or installed for '${folder}'" "" "${MOUNTED}${CREATED}"
+done
+
+# The default for BUILD_SELINUX decides whether /sys/fs/selinux is mounted, and
+# podman refuses to start when that folder is missing. The Justfile's command is
+# run against a stand-in file, so both answers are checked on any host.
+# shellcheck disable=SC2016 # literal backticks
+probe="$(sed -n 's/^selinux := env("BUILD_SELINUX", `\(.*\)`)$/\1/p' "${REPO_ROOT}/Justfile")"
+assert_contains "the SELinux default looks at the host" "${probe}" "/sys/fs/selinux/enforce"
+new_case
+stand_in="${probe//\/sys\/fs\/selinux\/enforce/${OUT_DIR}/enforce}"
+assert_equals "a host without SELinux defaults to no SELinux mounts" "false" "$(sh -c "${stand_in}")"
+: >"${OUT_DIR}/enforce"
+assert_equals "a host with SELinux defaults to the SELinux mounts" "true" "$(sh -c "${stand_in}")"
 
 # A real block device, used only to satisfy `[ -b ]`. Every command run against
 # it below is stubbed, and none of these functions writes anything.
