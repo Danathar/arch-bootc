@@ -209,6 +209,8 @@ assert_contains "disk creation is printed" "${output}" \
   '$ truncate -s 100G'
 assert_contains "installer keeps the loopback boundary" "${output}" \
   'bootc install to-disk --composefs-backend --via-loopback'
+assert_contains "the installed VM follows the tag, not the verified digest" "${output}" \
+  '--target-imgref ghcr.io/danathar/arch-bootc-kde:latest'
 assert_contains "raw disk conversion is printed" "${output}" \
   '$ qemu-img convert -f raw -O qcow2 -S 4k'
 assert_contains "cloud-init ISO creation is printed" "${output}" \

@@ -1220,6 +1220,11 @@ assert_equals "the image is prepared, then installed, then the new disk mounted"
   "$(grep -oE '^(prepare_image|run|sudo mount)' "${INSTALL_LOG}" | tr '\n' ' ' | sed 's/ $//')"
 assert_contains "the installer is run against the resolved disk" "$(install_calls)" \
   "bootc install to-disk --composefs-backend ${BLOCK_TOKEN}"
+# The image that runs is a digest, and bootc records the reference it was run
+# from as the one to update from unless told otherwise. A digest never changes,
+# so without this flag `bootc upgrade` finds nothing new, ever.
+assert_contains "the installed system follows the tag, not the verified digest" \
+  "$(install_calls)" "--target-imgref ghcr.io/danathar/arch-bootc-kde:latest"
 seed_dir="$(install_seed_dir "${INSTALL_DEPLOY}")"
 assert_equals "only the deployment's NoCloud seed is written" \
   "./state/deploy/${INSTALL_DEPLOY}/var/lib/cloud/seed/nocloud/meta-data ./state/deploy/${INSTALL_DEPLOY}/var/lib/cloud/seed/nocloud/user-data " \
