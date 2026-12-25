@@ -21,8 +21,8 @@ that is:
 - **pulled as an upgrade** by machines already running it.
 
 So the blast radius of a bad change is root on every machine that trusts this
-image, arriving through an update path those machines are configured to follow
-automatically. There is no staging environment between a merge and that
+image, arriving with the next `bootc upgrade` its owner runs. The image does not
+update itself. There is no staging environment between a merge and that
 outcome — the daily scheduled build publishes whatever is on `main`.
 
 Three assets, in the order an attacker would want them:

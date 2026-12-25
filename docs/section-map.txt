@@ -276,7 +276,7 @@
   joined: tests/check-invariants.sh
 ## Path B: Customizing & Building Locally
   prose: narrative: introduces the numbered steps below
-### 1. Fork Or Template
+### 1. Fork
   joined: tests/check-invariants.sh
 ### 2. Clone Your Repo
   joined: tests/check-invariants.sh

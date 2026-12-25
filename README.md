@@ -106,8 +106,9 @@ What beta means here:
   says how many are kept. There are two ways back to a known-good system:
   `bootc rollback` to the previous deployment, or
   `bootc switch ghcr.io/<your-user>/arch-bootc-kde:YYYYMMDD` to an earlier date
-  that retention still holds. A dated tag never moves, so switch back to
-  `:latest` to resume updates.
+  that retention still holds. A dated tag holds the last build published that
+  UTC day, so today's can still move, and an earlier day's no longer does.
+  Switch back to `:latest` to resume updates.
 - **It is built mostly with directed AI** and reviewed by one maintainer. See
   [About this project](#about-this-project) below.
 

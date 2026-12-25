@@ -16,7 +16,7 @@ Settings, Environments, give that environment a deployment branch rule that
 admits only `main`, then:
 
 ```bash
-gh secret set SIGNING_SECRET --env production-signing < cosign.key
+gh secret set SIGNING_SECRET --env production-signing -R <your-user>/<your-repo> < cosign.key
 ```
 
 Commit public key:
@@ -60,7 +60,10 @@ verification you presumably wanted won't do anything). To fix:
 3. In `tests/check-invariants.sh`, change `signed_registry` and `signed_repo`
    in the "Signature chain" group to match; that check compares the policy
    keys against every flavor in `build.yml`'s matrix.
-4. Commit all three, alongside your own `cosign.pub` from the step above.
+4. In `docs/customizations.md`, change the three repository names in the line
+   about the required cosign signature the same way. The same script compares
+   that line with the policy, and no image is built while it fails.
+5. Commit all four, alongside your own `cosign.pub` from the step above.
 
 If you add a flavor to the build matrix, add its repository to both policy
 files too; `tests/check-invariants.sh` fails until you do.
