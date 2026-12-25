@@ -265,8 +265,14 @@ if ! summary="$(printf '%s' "${response}" | jq --argjson threads "${threads}" '
       # runs already reported each of them above, and other apps leave empty
       # suites queued on every push without ever meaning to run.
       + [
-        ($pr.commits.nodes[0].commit.checkSuites.nodes // [])[]
+        ($pr.commits.nodes[0].commit.checkSuites.nodes // []) as $suites
+        # A run cancelled while it waited in its concurrency group never had a
+        # job. When the same workflow did run at this head, that run is the
+        # answer and the cancelled one says nothing.
+        | ([$suites[] | select(.workflowRun != null and .checkRuns.totalCount > 0) | .workflowRun.workflow.name] | unique) as $ran
+        | $suites[]
         | select(.workflowRun != null and .status == "COMPLETED" and .checkRuns.totalCount == 0)
+        | select((.conclusion == "CANCELLED" and (.workflowRun.workflow.name | IN($ran[]))) | not)
         | {name: (.workflowRun.workflow.name // "workflow"), state: (.conclusion // "UNKNOWN"), url: .workflowRun.url}
       ])
     }

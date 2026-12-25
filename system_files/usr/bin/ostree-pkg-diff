@@ -23,6 +23,19 @@ karg_value() {
   tr ' ' '\n' <"${cmdline}" | awk -F= -v key="${key}" '$1==key {print $2; exit}'
 }
 
+# Print the booted composefs image id. bootc 1.17 and later pass it as
+# `composefs.digest=v1-<hash>-<block size>:<id>` on a new install; machines
+# installed with an older bootc keep `composefs=<id>`. Either value may start
+# with `?` (fs-verity optional), which is not part of the id. Prints nothing
+# when neither argument is present.
+composefs_karg_id() {
+  local value
+  value="$(karg_value composefs.digest)"
+  [[ -n "${value}" ]] || value="$(karg_value composefs)"
+  value="${value#\?}"
+  printf '%s\n' "${value##*:}"
+}
+
 # Split an `ostree=` kernel argument (/ostree/boot.N/<os>/<boot>/<serial>) into
 # its stateroot and deployment id, printed as "<os> <boot>.<serial>". Prints
 # nothing when the value is not that shape.
@@ -56,7 +69,7 @@ status_previous() {
 }
 
 # The rollback deployment's composefs verity id from `bootc status
-# --format=json` output, which is the same id as the `composefs=` karg and the
+# --format=json` output, which is the id the composefs karg carries and the
 # directory name under state/deploy. Prints nothing (and succeeds) when bootc
 # reports no rollback, and fails when the input is not a bootc status document
 # at all, so the caller can tell "bootc says there is nothing to compare
@@ -160,7 +173,7 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 # Composefs-native layout (common with modern bootc): use composefs image IDs.
-composefs_id="$(karg_value composefs)"
+composefs_id="$(composefs_karg_id)"
 
 composefs_root=""
 for candidate in "${OSTREE_SYSROOT:-}" "/" "/sysroot" "/sysroot/state" "/mnt"; do
