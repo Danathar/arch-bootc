@@ -11214,22 +11214,24 @@ else
     "the sentence is gone from ${SUPPLY_DOC}, or risk-tiers.md's T2 no longer names \`packages-*.txt\`"
 fi
 
-# "Renovate automerges most updates ... with two carve-outs": major
-# `bootc-dev/bootc` bumps, and a digest that changes under the same version. The
-# count is the claim: another `automerge: false` rule would make "two" false and
-# go unmentioned here.
+# "Renovate automerges most updates ... with three carve-outs": major
+# `bootc-dev/bootc` bumps, a digest that changes under the same version, and the
+# same for actions pinned to a full release. The count is the claim: another
+# `automerge: false` rule would make "three" false and go unmentioned here.
 supply_carveouts="$(jq '[.packageRules[] | select(.automerge == false)] | length' "${RENOVATE}")"
 supply_carveout_word="$(grep -oE 'accepted risk with [a-z]+ carve-outs?' <<<"${supply_flat}" | awk '{print $4}')"
 assert_equal "${SUPPLY_DOC} counts renovate.json's automerge carve-outs" \
   "${supply_carveout_word}" "$(number_word "${supply_carveouts}")"
-supply_carveout_rule="$(jq -c '[.packageRules[] | select(.automerge == false) | {matchPackageNames, matchUpdateTypes}]' "${RENOVATE}")"
+supply_carveout_rule="$(jq -c '[.packageRules[] | select(.automerge == false) | {matchPackageNames, matchUpdateTypes}
+  + (if .matchCurrentValue then {matchManagers, matchCurrentValue} else {} end)]' "${RENOVATE}")"
 # shellcheck disable=SC2016 # backticks are the doc's literal markup
 if [[ "${supply_flat}" == *'**major `bootc-dev/bootc` bumps never automerge**'* &&
   "${supply_flat}" == *'**a digest that changes under the same version never automerges**'* &&
-  "${supply_carveout_rule}" == '[{"matchPackageNames":["bootc-dev/bootc"],"matchUpdateTypes":["major"]},{"matchPackageNames":["bootc-dev/bootc","SELinuxProject/selinux","quay.io/coreos/chunkah"],"matchUpdateTypes":["digest"]}]' ]]; then
-  pass "${SUPPLY_DOC}'s carve-outs are the two renovate.json has"
+  "${supply_flat}" == *'**the same holds for actions pinned to a full release**'* &&
+  "${supply_carveout_rule}" == '[{"matchPackageNames":["bootc-dev/bootc"],"matchUpdateTypes":["major"]},{"matchPackageNames":["bootc-dev/bootc","SELinuxProject/selinux","quay.io/coreos/chunkah"],"matchUpdateTypes":["digest"]},{"matchPackageNames":null,"matchUpdateTypes":["digest"],"matchManagers":["github-actions"],"matchCurrentValue":"/^v\\d+\\.\\d+\\.\\d+$/"}]' ]]; then
+  pass "${SUPPLY_DOC}'s carve-outs are the three renovate.json has"
 else
-  fail "${SUPPLY_DOC}'s carve-outs are the two renovate.json has" \
+  fail "${SUPPLY_DOC}'s carve-outs are the three renovate.json has" \
     "renovate.json's automerge:false rules are ${supply_carveout_rule}"
 fi
 
@@ -11246,6 +11248,34 @@ for pinned_dep in bootc-dev/bootc SELinuxProject/selinux quay.io/coreos/chunkah;
       | select(.matchUpdateTypes == null or (.matchUpdateTypes | index("digest")))
       | .automerge] | last | tostring' "${RENOVATE}")" "false"
 done
+
+# The same for actions. A pin commented with a full `vX.Y.Z` names one release,
+# so a new commit under it is a moved tag. A major tag such as `v7` moves on
+# every upstream release and keeps automerging. Read every pin in the workflows,
+# so a new one is covered without being listed here.
+action_full_pins=0
+while read -r action version; do
+  expected=true
+  if [[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    expected=false
+    action_full_pins=$((action_full_pins + 1))
+  fi
+  assert_equal "a digest update of ${action} ${version} has automerge ${expected}" \
+    "$(jq -r --arg dep "${action}" --arg version "${version}" '[.packageRules[]
+      | select(has("automerge"))
+      | select(.matchManagers == null or (.matchManagers | index("github-actions")))
+      | select(.matchPackageNames == null or (.matchPackageNames | index($dep)))
+      | select(.matchUpdateTypes == null or (.matchUpdateTypes | index("digest")))
+      | select(.matchCurrentValue == null or
+          (.matchCurrentValue[1:-1] as $re | $version | test($re)))
+      | .automerge] | last | tostring' "${RENOVATE}")" "${expected}"
+done < <(sed -nE 's/^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*([^@[:space:]]+)@[0-9a-f]{40} # (v[^[:space:]]+).*/\1 \2/p' \
+  .github/workflows/*.y*ml | sort -u)
+if ((action_full_pins > 0)); then
+  pass "the moved-tag check found actions pinned to a full release"
+else
+  fail "the moved-tag check found actions pinned to a full release" "no vX.Y.Z pin was read"
+fi
 
 # ---------------------------------------------------------------------------
 group "Per-package rechunking (docs/ci-cd.md: build.yml's CHUNK_TAG build-arg, the publish gate, and the stages that read it)"
