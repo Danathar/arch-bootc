@@ -126,7 +126,7 @@ RUN --mount=type=tmpfs,dst=/tmp --mount=type=tmpfs,dst=/root \
 
 # Necessary for general behavior expected by image-based systems
 RUN sed -i 's|^HOME=.*|HOME=/var/home|' "/etc/default/useradd" && \
-    echo -e '\n# Source profile.d scripts for non-login shells\nfor script in /etc/profile.d/*.sh; do\n  [ -r "$script" ] && . "$script"\ndone\nunset script' >> /etc/bash.bashrc && \
+    echo -e '\n# Source profile.d scripts for non-login shells. /etc/profile has already done\n# it for a login shell. append_path is copied from /etc/profile, which unsets it.\nif ! shopt -q login_shell; then\n  append_path () {\n    case ":$PATH:" in\n      *:"$1":*) ;;\n      *) PATH="${PATH:+$PATH:}$1" ;;\n    esac\n  }\n  for script in /etc/profile.d/*.sh; do\n    [ -r "$script" ] && . "$script"\n  done\n  unset script\n  unset -f append_path\nfi' >> /etc/bash.bashrc && \
     rm -rf /boot /home /root /usr/local /srv /opt /mnt /usr/lib/sysimage/log /usr/lib/sysimage/cache/pacman/pkg && \
     mkdir -p /sysroot /boot /usr/lib/ostree /var && \
     ln -sT sysroot/ostree /ostree && ln -sT var/roothome /root && ln -sT var/srv /srv && ln -sT var/opt /opt && ln -sT var/mnt /mnt && ln -sT var/home /home && ln -sT ../var/usrlocal /usr/local && \
@@ -247,7 +247,9 @@ RUN mkdir -p /etc/sudoers.d && \
 # `systemctl preset-all`: Arch's own 90-systemd.preset ships `enable
 # systemd-networkd.service` and `enable systemd-networkd-wait-online.service`,
 # so running preset-all would enable the exact units this image masks below.
-# Hand-placed .wants symlinks avoid that.
+# Hand-placed .wants symlinks avoid that at build time. On its first boot an
+# installed machine applies the presets by itself, and there
+# system_files/usr/lib/systemd/system-preset/10-arch-bootc.preset avoids it.
 #
 # A user who wants a different choice on their own machine still can: a plain
 # `systemctl disable` against one of these is a silent no-op (exit 0, /usr
@@ -276,9 +278,14 @@ RUN mkdir -p /etc/sudoers.d && \
 # preset-all because Arch's preset would also enable the systemd-networkd
 # units masked below. Vendor the alias directly so logind can start
 # autovt@tty2..tty6 on demand when a user switches VTs.
+#
+# NetworkManager.service also names its dispatcher with `Also=`, which a
+# hand-placed symlink does not follow. NetworkManager starts it over D-Bus by
+# the alias name, so the alias is linked here too.
 RUN mkdir -p /usr/lib/systemd/system/multi-user.target.wants && \
     ln -sf /usr/lib/systemd/system/getty@.service /usr/lib/systemd/system/autovt@.service && \
     ln -sf /usr/lib/systemd/system/NetworkManager.service /usr/lib/systemd/system/multi-user.target.wants/NetworkManager.service && \
+    ln -sf /usr/lib/systemd/system/NetworkManager-dispatcher.service /usr/lib/systemd/system/dbus-org.freedesktop.nm-dispatcher.service && \
     ln -sf /usr/lib/systemd/system/firewalld.service /usr/lib/systemd/system/multi-user.target.wants/firewalld.service && \
     ln -sf /usr/lib/systemd/system/sshd.service /usr/lib/systemd/system/multi-user.target.wants/sshd.service && \
     mkdir -p /usr/lib/systemd/system/timers.target.wants && \
@@ -681,11 +688,15 @@ RUN for dir in /usr/lib/modules/*/; do \
 # network/basic services comment above for why). cups.socket, not
 # cups.service: the cups package ships cups.socket with
 # `[Install] WantedBy=sockets.target`, not multi-user.target.
+# avahi answers mDNS here, so systemd-resolved's own mDNS responder is turned
+# off: with both running, avahi renames the machine to <name>-2.local.
 RUN sed -i 's/^hosts: .*/hosts: mymachines mdns_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] files myhostname dns/' /etc/nsswitch.conf && \
     mkdir -p /usr/lib/systemd/system/multi-user.target.wants /usr/lib/systemd/system/sockets.target.wants && \
     ln -sf /usr/lib/systemd/system/power-profiles-daemon.service /usr/lib/systemd/system/multi-user.target.wants/power-profiles-daemon.service && \
     ln -sf /usr/lib/systemd/system/bluetooth.service /usr/lib/systemd/system/multi-user.target.wants/bluetooth.service && \
     ln -sf /usr/lib/systemd/system/avahi-daemon.service /usr/lib/systemd/system/multi-user.target.wants/avahi-daemon.service && \
+    mkdir -p /usr/lib/systemd/resolved.conf.d && \
+    printf '[Resolve]\nMulticastDNS=no\n' > /usr/lib/systemd/resolved.conf.d/10-arch-bootc-mdns.conf && \
     ln -sf /usr/lib/systemd/system/cups.socket /usr/lib/systemd/system/sockets.target.wants/cups.socket
 
 # Enable graphical login for KDE. default.target already resolves to
@@ -815,11 +826,15 @@ RUN for dir in /usr/lib/modules/*/; do \
 # network/basic services comment above for why). cups.socket, not
 # cups.service: the cups package ships cups.socket with
 # `[Install] WantedBy=sockets.target`, not multi-user.target.
+# avahi answers mDNS here, so systemd-resolved's own mDNS responder is turned
+# off: with both running, avahi renames the machine to <name>-2.local.
 RUN sed -i 's/^hosts: .*/hosts: mymachines mdns_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] files myhostname dns/' /etc/nsswitch.conf && \
     mkdir -p /usr/lib/systemd/system/multi-user.target.wants /usr/lib/systemd/system/sockets.target.wants && \
     ln -sf /usr/lib/systemd/system/power-profiles-daemon.service /usr/lib/systemd/system/multi-user.target.wants/power-profiles-daemon.service && \
     ln -sf /usr/lib/systemd/system/bluetooth.service /usr/lib/systemd/system/multi-user.target.wants/bluetooth.service && \
     ln -sf /usr/lib/systemd/system/avahi-daemon.service /usr/lib/systemd/system/multi-user.target.wants/avahi-daemon.service && \
+    mkdir -p /usr/lib/systemd/resolved.conf.d && \
+    printf '[Resolve]\nMulticastDNS=no\n' > /usr/lib/systemd/resolved.conf.d/10-arch-bootc-mdns.conf && \
     ln -sf /usr/lib/systemd/system/cups.socket /usr/lib/systemd/system/sockets.target.wants/cups.socket
 
 # Enable graphical login for XFCE via LightDM. default.target already
