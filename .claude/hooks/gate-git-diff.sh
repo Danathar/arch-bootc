@@ -4821,6 +4821,9 @@ shell_allexport_re='[[:space:]]-([A-Za-z]*a|[A-Za-z]*o[[:space:]]+allexport)'
 if mentions_gated_command "${command_string}"; then
   export_name='' # eval, trap or shopt, when this command is one
   export_text='' # the words of this command
+  shell_named=0  # a shell stands where this command names what it runs
+  shell_runner=0 # a program that runs a later word stands in this command
+  shell_runner_re='^(flock|setsid|ionice|chrt|taskset|unshare|watch|systemd-run|bwrap|nsenter|flatpak-spawn)$'
   for ((idx = 0; idx <= ${#words[@]}; idx++)); do
     [[ "${kinds[idx]:-}" == target ]] && continue
     if ((idx == ${#words[@]})) || [[ "${kinds[idx]}" == sep ]]; then
@@ -4843,12 +4846,13 @@ if mentions_gated_command "${command_string}"; then
           [[ -z "${shell_text//[[:space:]]/}" || "${shell_options}" =~ [[:space:]]-[A-Za-z]*s ]] && stdin_script=1
           if [[ ! "${shell_options}" =~ [[:space:]]-[A-Za-z]*c ]]; then
             shell_text=''
-            ((stdin_script)) && shell_text="${command_string/"${shell_name}"/ }"
+            # `which bash -a` only names a shell, and starts none.
+            ((stdin_script && shell_named)) && shell_text="${command_string/"${shell_name}"/ }"
           fi
           mentions_gated_command "${shell_text}" && refuse "${GATED_EXPORT_MSG}"
         fi
       fi
-      export_name='' export_text=''
+      export_name='' export_text='' shell_named=0 shell_runner=0
     elif [[ -z "${export_name}" ]] && ((${command_names[idx]:-0})) && [[ "${words[idx]}" =~ ^(eval|trap|shopt)$ ]]; then
       export_name="${words[idx]}"
       [[ "${export_name}" == shopt ]] && export_text+='shopt '
@@ -4856,6 +4860,13 @@ if mentions_gated_command "${command_string}"; then
       unquote_word "${raw_words[idx]}"
       export_text+="${unquoted} "
     else
+      # The name scan does not step over flock and its like, or `find -exec`,
+      # so a shell anywhere after one of them is taken to be started.
+      if { ((${command_names[idx]:-0})) && [[ "${words[idx]##*/}" =~ ${shell_runner_re} ]]; } ||
+        [[ "${words[idx]}" =~ ^-(exec|execdir|ok|okdir)$ ]]; then
+        shell_runner=1
+      fi
+      (((${command_names[idx]:-0} || shell_runner))) && [[ "${words[idx]##*/}" =~ ^(bash|sh|dash|ksh|zsh)$ ]] && shell_named=1
       # A quoted text that only mentions a shell, such as a commit message,
       # stays one word: \001 is no white space to the patterns above.
       export_text+="${words[idx]//[[:space:]]/$'\001'} "

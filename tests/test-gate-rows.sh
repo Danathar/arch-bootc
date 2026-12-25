@@ -1170,7 +1170,11 @@ cd tests'; git log -1" \
     $'bash -a <<\'EOF\'\nGIT_EXTERNAL_DIFF=/tmp/evil\ngit diff HEAD\nEOF' \
     $'bash -o allexport -s x <<EOF\nGIT_EXTERNAL_DIFF=/tmp/evil\ngit diff HEAD\nEOF' \
     'bash -a <<<'\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\''' \
-    'echo '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\'' | bash -a'; do
+    'echo '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\'' | bash -a' \
+    $'env bash -a <<EOF\nGIT_EXTERNAL_DIFF=/tmp/evil\ngit diff HEAD\nEOF' \
+    $'flock /tmp/l /bin/sh -a <<EOF\nGIT_EXTERNAL_DIFF=/tmp/evil\ngit diff HEAD\nEOF' \
+    $'setsid bash -a <<EOF\nGIT_EXTERNAL_DIFF=/tmp/evil\ngit diff HEAD\nEOF' \
+    $'find . -maxdepth 0 -exec bash -as \\; <<EOF\nGIT_EXTERNAL_DIFF=/tmp/evil\ngit diff HEAD\nEOF'; do
     assert_hook_refuses_naming "an export the word scan does not see is refused beside git: ${export_command}" \
       "${export_command}" 'an export in a string that also runs an allow-listed command'
   done
@@ -1199,6 +1203,9 @@ cd tests'; git log -1" \
     'ls >/dev/null; shopt -s extglob; git log -1' \
     'bash -a x.sh; git log -1' \
     'bash -a x.sh git; git log -1' \
+    'ls /bin/bash -la; git status --short' \
+    'which bash -a; git log -1' \
+    'git grep -n bash -a' \
     'bash x.sh -a -c; git log -1' \
     'bash -euo pipefail -c '\''git log -1'\''' \
     'bash -a x.sh; bash -c '\''git log -1'\''' \
