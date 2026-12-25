@@ -1728,14 +1728,23 @@ set -euo pipefail
 printf '%s\n' "$*" >>"${MOVE_CALL_LOG}"
 case "${1:-}" in
   copy) exit "${MOVE_COPY_EXIT:-0}" ;;
-  inspect) printf '%s\n' "${MOVE_INSPECT_DIGEST}" ;;
+  inspect)
+    # Answer the first MOVE_STALE_READS reads with the digest latest had before.
+    reads="$(grep -c '^inspect ' "${MOVE_CALL_LOG}")"
+    if ((reads <= ${MOVE_STALE_READS:-0})); then
+      printf '%s\n' "${MOVE_STALE_DIGEST}"
+    else
+      printf '%s\n' "${MOVE_INSPECT_DIGEST}"
+    fi
+    ;;
   *)
     printf 'unexpected skopeo subcommand: %s\n' "${1:-}" >&2
     exit 91
     ;;
 esac
 STUB
-chmod +x "${MOVE_STUBS}/skopeo"
+printf '#!/usr/bin/env bash\nexit 0\n' >"${MOVE_STUBS}/sleep"
+chmod +x "${MOVE_STUBS}/skopeo" "${MOVE_STUBS}/sleep"
 
 run_move() {
   local digest="$1" inspect_digest="$2" copy_exit="${3:-0}"
@@ -1781,6 +1790,16 @@ status=$?
 assert_status "latest resolving to another digest fails the step" 1 "${status}"
 assert_contains "the mismatch names both digests" "${output}" \
   "latest resolves to ${OTHER_DIGEST}, not the signed ${PUSHED_DIGEST}"
+assert_equal "a lasting mismatch is read four times before it counts" "4" \
+  "$(grep -c '^inspect ' "${MOVE_CALL_LOG}")"
+
+# The registry can answer with the previous digest for a moment after the move.
+output="$(MOVE_STALE_READS=2 MOVE_STALE_DIGEST="${OTHER_DIGEST}" \
+  run_move "${PUSHED_DIGEST}" "${PUSHED_DIGEST}" 2>&1)"
+status=$?
+assert_status "a stale read of latest is read again, not failed" 0 "${status}"
+assert_equal "the read-back stops at the first answer that matches" "3" \
+  "$(grep -c '^inspect ' "${MOVE_CALL_LOG}")"
 
 output="$(run_move "${PUSHED_DIGEST}" "${PUSHED_DIGEST}" 1 2>&1)"
 status=$?
