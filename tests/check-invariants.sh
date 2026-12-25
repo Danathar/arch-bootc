@@ -834,6 +834,18 @@ else
     "$(jq -c '[.default, .transports["docker-daemon"][""]]' "${POLICY}")" \
     '[[{"type":"insecureAcceptAnything"}],[{"type":"insecureAcceptAnything"}]]'
 
+  # The fork steps have to name every file this script compares with the policy.
+  # docs/customizations.md is one, and a fork that leaves it alone fails this
+  # script, so its images are never built. A clone made with the guide has two
+  # remotes, and there `gh secret set` stops unless it is told the repository.
+  # shellcheck disable=SC2016 # literal backticks
+  assert_present "docs/ci-cd.md's fork steps include docs/customizations.md" \
+    "docs/ci-cd.md" '^[0-9]+\. In `docs/customizations\.md`, ' \
+    "a fork that follows the numbered steps fails the signature-gated check on docs/customizations.md"
+  assert_present "docs/ci-cd.md's signing-secret command names the repository" \
+    "docs/ci-cd.md" '^gh secret set SIGNING_SECRET --env production-signing -R <your-user>/<your-repo> < cosign\.key$' \
+    "without -R, gh refuses to choose between the origin and upstream remotes"
+
   # Without use-sigstore-attachments: true, containers/image never fetches the
   # signature, so a sigstoreSigned rule refuses every pull of that flavor. The
   # key list above holds with the value flipped to false, dropped, or replaced
@@ -2843,6 +2855,9 @@ documented_recipes="$(grep -Eo '(^|[^[:alnum:]_.-])just [a-z][a-zA-Z0-9-]*' <<<"
 # name a recipe would satisfy the "every documented recipe exists" check by
 # documenting nothing at all.
 missing_from_doc=""
+assert_absent "docs/installation.md offers no template copy, because this repository is not a template" \
+  "docs/installation.md" '--template Danathar/arch-bootc'
+
 for recipe in build-base build-containerfile build-xfce generate-bootable-image quickstart; do
   grep -qx -- "${recipe}" <<<"${documented_recipes}" || missing_from_doc+="${recipe} "
 done
@@ -2864,6 +2879,13 @@ else
   fail "every \`just\` recipe docs/installation.md tells a reader to run is defined in the Justfile" \
     "documented but not a recipe: ${undefined_recipes}"
 fi
+
+# generate-bootable-image keeps an existing bootable.img but installs into it
+# with --wipe, so the page must warn about the loss and not promise safety.
+# shellcheck disable=SC2016 # literal backticks
+assert_present "docs/installation.md warns that an existing bootable.img is erased" \
+  "${INSTALL_DOC}" 'installs into it with `--wipe`, which erases everything in it' \
+  "generate-bootable-image wipes an existing bootable.img and the page does not say so"
 
 # `BUILD_*` knobs. The Justfile reads them through env(); a renamed variable
 # leaves the documented override silently doing nothing, because `just` accepts
@@ -10991,6 +11013,20 @@ supply_flat="$(tr '\n' ' ' <<<"${supply_section}" | tr -s '[:space:]' ' ')"
 # Table body rows: `| a | b | c |`, minus the header and the `| --- |` rule.
 supply_rows="$(grep -E '^\|' <<<"${supply_section}" | tail -n +3)"
 
+# The page's threat model depends on how an update arrives. Nothing in the image
+# starts one: no timer runs `bootc upgrade`, so it waits for the machine's owner.
+supply_whole="$(tr '\n' ' ' <"${SUPPLY_DOC}" | tr -s '[:space:]' ' ')"
+# shellcheck disable=SC2016 # literal backticks
+if grep -Eq 'timers\.target\.wants/bootc-fetch-apply-updates\.timer' "${CONTAINERFILE}"; then
+  fail "${SUPPLY_DOC} says how an update reaches a machine" \
+    "the Containerfile now enables bootc's update timer; describe automatic updates in ${SUPPLY_DOC} and change this check"
+elif [[ "${supply_whole}" == *'arriving with the next `bootc upgrade` its owner runs'* ]]; then
+  pass "${SUPPLY_DOC} says how an update reaches a machine"
+else
+  fail "${SUPPLY_DOC} says how an update reaches a machine" \
+    "the image enables no update timer, so machines do not update by themselves"
+fi
+
 # cell ROW N -> the Nth cell, trimmed.
 supply_cell() {
   awk -F'|' -v n="$2" '{ c = $(n + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", c); print c }' <<<"$1"
@@ -11494,6 +11530,14 @@ else
   else
     fail "${STATUS_DOC} still says each publish pushes a dated tag that is later pruned" \
       "the dated-tag sentence changed; re-check it against build.yml's metadata tags and cleanup_packages"
+  fi
+  # Every publish on one UTC day pushes the same YYYYMMDD tag, so today's tag
+  # moves with each publish and only an earlier day's stands still.
+  if [[ "${status_flat}" == *"today's can still move"* && "${status_flat}" != *'A dated tag never moves'* ]]; then
+    pass "${STATUS_DOC} says today's dated tag can still move"
+  else
+    fail "${STATUS_DOC} says today's dated tag can still move" \
+      "build.yml pushes the same YYYYMMDD tag on every publish of a day, so a dated tag does move"
   fi
   assert_present "build.yml still pushes the date-only tag the Project status section names" \
     "${BUILD_WORKFLOW}" "^[[:space:]]*type=raw,value=\{\{date 'YYYYMMDD'\}\}[[:space:]]*$"
