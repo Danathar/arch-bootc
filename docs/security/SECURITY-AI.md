@@ -440,7 +440,7 @@ must be described as such.
   `declare -x`, `typeset -x`, `local -x`, `readonly -x` and `set -a` are the
   spellings refused. So are the other ways to turn that last option on,
   `shopt -so allexport` and a shell started with it (`bash -a -c TEXT`, `-ac`,
-  `-o allexport`), and any of these in the text an `eval` or a `trap` runs. A bare `declare NAME=x` or `readonly NAME=x` exports
+  `-o allexport`, whether its commands come from `-c` or from standard input), and any of these in the text an `eval` or a `trap` runs. A bare `declare NAME=x` or `readonly NAME=x` exports
   nothing — verified against bash 5.2 — and is not refused, and neither is an
   export in a string that runs nothing this gate covers, which matches no
   allow rule and prompts on its own.

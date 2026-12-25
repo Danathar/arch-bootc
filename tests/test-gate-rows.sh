@@ -1163,7 +1163,14 @@ cd tests'; git log -1" \
     'bash --rcfile f -c -a '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\''' \
     'bash -a 2>/dev/null -c '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\''' \
     'env bash -ac '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\''' \
-    '/usr/bin/bash -euo pipefail -a -c '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\'''; do
+    '/usr/bin/bash -euo pipefail -a -c '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\''' \
+    'eval '\''export -- GIT_EXTERNAL_DIFF=/tmp/evil'\''; git diff HEAD' \
+    'eval '\''export -f -- git'\''; git diff HEAD' \
+    $'trap \'\n set -e \\\n -a\n\' DEBUG; git diff HEAD' \
+    $'bash -a <<\'EOF\'\nGIT_EXTERNAL_DIFF=/tmp/evil\ngit diff HEAD\nEOF' \
+    $'bash -o allexport -s x <<EOF\nGIT_EXTERNAL_DIFF=/tmp/evil\ngit diff HEAD\nEOF' \
+    'bash -a <<<'\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\''' \
+    'echo '\''GIT_EXTERNAL_DIFF=/tmp/evil; git diff HEAD'\'' | bash -a'; do
     assert_hook_refuses_naming "an export the word scan does not see is refused beside git: ${export_command}" \
       "${export_command}" 'an export in a string that also runs an allow-listed command'
   done
@@ -1172,6 +1179,14 @@ cd tests'; git log -1" \
     'eval '\''echo export it'\''; git log -1' \
     'eval '\''export -p'\''; git log -1' \
     'eval '\''export -n FOO'\''; git log -1' \
+    $'trap \'\n set +e\n podman ps -a\n\' EXIT; git status --short' \
+    $'eval \'set\n ls -a\'; git log -1' \
+    $'eval \'declare y\n ls -x\'; git log -1' \
+    $'eval \'shopt -s extglob\n echo allexport\'; git log -1' \
+    $'eval \'export\n ls\'; git log -1' \
+    $'bash <<\'EOF\'\ngit log -1\nEOF' \
+    $'bash -a x.sh <<\'EOF\'\ngit log -1\nEOF' \
+    $'bash -a <<\'EOF\'\nls\nEOF' \
     'eval '\''echo hi'\''; echo export it; git log -1' \
     'eval '\''export FOO=1'\''; ls' \
     'trap '\''set +a'\'' EXIT; git log -1' \
@@ -1183,6 +1198,7 @@ cd tests'; git log -1" \
     'shopt -s extglob; echo allexport; git log -1' \
     'ls >/dev/null; shopt -s extglob; git log -1' \
     'bash -a x.sh; git log -1' \
+    'bash -a x.sh git; git log -1' \
     'bash x.sh -a -c; git log -1' \
     'bash -euo pipefail -c '\''git log -1'\''' \
     'bash -a x.sh; bash -c '\''git log -1'\''' \
