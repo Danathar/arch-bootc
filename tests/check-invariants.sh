@@ -2992,8 +2992,18 @@ if [[ -z "${doc_loopback_flags}" || -z "${doc_device_flags}" ]]; then
   fail "docs/installation.md still prints both bootc install forms" \
     "loopback: '${doc_loopback_flags}', device: '${doc_device_flags}'"
 else
+  # The recipe installs a local tag as it stands. Only the documented command
+  # and the quickstart run a digest, so only they name the tag to update from.
   assert_equal "the documented loopback install runs the flags \`just generate-bootable-image\` runs" \
-    "${doc_loopback_flags}" "${just_loopback_flags}"
+    "${doc_loopback_flags/ --target-imgref/}" "${just_loopback_flags}"
+  for pinned_install in "documented loopback:${doc_loopback_flags}" "documented bare-metal:${doc_device_flags}"; do
+    if [[ "${pinned_install#*:}" == *--target-imgref* ]]; then
+      pass "the ${pinned_install%%:*} install names the tag the system updates from"
+    else
+      fail "the ${pinned_install%%:*} install names the tag the system updates from" \
+        "${INSTALL_DOC} installs a digest without --target-imgref, so 'bootc upgrade' would never find an update"
+    fi
+  done
   assert_equal "the documented loopback install runs the flags the quickstart runs" \
     "${doc_loopback_flags}" "${quickstart_loopback_flags}"
   assert_equal "the documented bare-metal install runs the flags the quickstart runs" \
