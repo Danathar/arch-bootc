@@ -11139,22 +11139,38 @@ else
     "the sentence is gone from ${SUPPLY_DOC}, or risk-tiers.md's T2 no longer names \`packages-*.txt\`"
 fi
 
-# "Renovate automerges most updates ... with one carve-out: major
-# `bootc-dev/bootc` bumps never automerge." The count is the claim: a second
-# `automerge: false` rule would make "one" false and go unmentioned here.
+# "Renovate automerges most updates ... with two carve-outs": major
+# `bootc-dev/bootc` bumps, and a digest that changes under the same version. The
+# count is the claim: another `automerge: false` rule would make "two" false and
+# go unmentioned here.
 supply_carveouts="$(jq '[.packageRules[] | select(.automerge == false)] | length' "${RENOVATE}")"
-supply_carveout_word="$(grep -oE 'accepted risk with [a-z]+ carve-out' <<<"${supply_flat}" | awk '{print $4}')"
+supply_carveout_word="$(grep -oE 'accepted risk with [a-z]+ carve-outs?' <<<"${supply_flat}" | awk '{print $4}')"
 assert_equal "${SUPPLY_DOC} counts renovate.json's automerge carve-outs" \
   "${supply_carveout_word}" "$(number_word "${supply_carveouts}")"
 supply_carveout_rule="$(jq -c '[.packageRules[] | select(.automerge == false) | {matchPackageNames, matchUpdateTypes}]' "${RENOVATE}")"
 # shellcheck disable=SC2016 # backticks are the doc's literal markup
 if [[ "${supply_flat}" == *'**major `bootc-dev/bootc` bumps never automerge**'* &&
-  "${supply_carveout_rule}" == '[{"matchPackageNames":["bootc-dev/bootc"],"matchUpdateTypes":["major"]}]' ]]; then
-  pass "${SUPPLY_DOC}'s carve-out is the one renovate.json has: major bootc-dev/bootc bumps"
+  "${supply_flat}" == *'**a digest that changes under the same version never automerges**'* &&
+  "${supply_carveout_rule}" == '[{"matchPackageNames":["bootc-dev/bootc"],"matchUpdateTypes":["major"]},{"matchPackageNames":["bootc-dev/bootc","SELinuxProject/selinux","quay.io/coreos/chunkah"],"matchUpdateTypes":["digest"]}]' ]]; then
+  pass "${SUPPLY_DOC}'s carve-outs are the two renovate.json has"
 else
-  fail "${SUPPLY_DOC}'s carve-out is the one renovate.json has: major bootc-dev/bootc bumps" \
+  fail "${SUPPLY_DOC}'s carve-outs are the two renovate.json has" \
     "renovate.json's automerge:false rules are ${supply_carveout_rule}"
 fi
+
+# BOOTC_COMMIT, LIBSELINUX_COMMIT and the chunkah digest exist so that a moved
+# upstream tag stops the build. Renovate reports a moved tag as a `digest`
+# update, so merging those unread would undo the pin. The last matching rule
+# wins, as in Renovate itself.
+for pinned_dep in bootc-dev/bootc SELinuxProject/selinux quay.io/coreos/chunkah; do
+  assert_equal "a moved ${pinned_dep} release tag is not merged automatically" \
+    "$(jq -r --arg dep "${pinned_dep}" '[.packageRules[]
+      | select(has("automerge"))
+      | select(.matchManagers == null)
+      | select(.matchPackageNames == null or (.matchPackageNames | index($dep)))
+      | select(.matchUpdateTypes == null or (.matchUpdateTypes | index("digest")))
+      | .automerge] | last | tostring' "${RENOVATE}")" "false"
+done
 
 # ---------------------------------------------------------------------------
 group "Per-package rechunking (docs/ci-cd.md: build.yml's CHUNK_TAG build-arg, the publish gate, and the stages that read it)"
