@@ -180,7 +180,7 @@ COPY cosign.pub /etc/pki/containers/arch-bootc.pub
 # access — the same bar as editing the disk directly:
 #   - SSH:      PermitRootLogin prohibit-password, pinned below so this does
 #               not silently depend on an upstream OpenSSH default.
-#   - Graphical: plasmalogin (KDE) and lightdm (XFCE) both refuse root.
+#   - Graphical: the kde and xfce stages below each add a PAM rule refusing root.
 #   - su:       Arch ships /etc/pam.d/su with its pam_wheel.so line commented
 #               out, so by default ANY local account — wheel or not — can
 #               `su` to root with a bare password check, no console or group
@@ -699,6 +699,16 @@ RUN mkdir -p /usr/lib/systemd/system/graphical.target.wants && \
     ln -sf /usr/lib/systemd/system/plasmalogin.service /usr/lib/systemd/system/graphical.target.wants/plasmalogin.service && \
     ln -sf /usr/lib/systemd/system/plasmalogin.service /usr/lib/systemd/system/display-manager.service
 
+# Refuse root at the KDE login screen. Arch's /usr/lib/pam.d/plasmalogin
+# includes system-login, which accepts any account with a valid password, so
+# without this line root can start a desktop session. Line 1 makes it the first
+# rule, ahead of anything that could accept the login. `required`, not
+# `requisite`, so a refused root looks the same as a wrong password. The grep
+# fails the build if the edit did not take effect.
+RUN sed -i '1i auth required pam_succeed_if.so uid ne 0 quiet_success' /usr/lib/pam.d/plasmalogin && \
+    { head -n 1 /usr/lib/pam.d/plasmalogin | grep -Eq '^auth[[:space:]]+required[[:space:]]+pam_succeed_if\.so[[:space:]]+uid ne 0' || \
+      { echo "error: root is not refused in /usr/lib/pam.d/plasmalogin after the edit" >&2; exit 1; }; }
+
 # Flathub system-wide remote is now vendored (not curled at build time) as
 # system_files/etc/flatpak/remotes.d/flathub.flatpakrepo, copied into every
 # flavor (including the flatpak-less `base` CLI image, where it's inert) by
@@ -822,6 +832,16 @@ RUN sed -i 's/^hosts: .*/hosts: mymachines mdns_minimal [NOTFOUND=return] resolv
 RUN mkdir -p /usr/lib/systemd/system/graphical.target.wants && \
     ln -sf /usr/lib/systemd/system/lightdm.service /usr/lib/systemd/system/graphical.target.wants/lightdm.service && \
     ln -sf /usr/lib/systemd/system/lightdm.service /usr/lib/systemd/system/display-manager.service
+
+# Refuse root at the XFCE login screen. Arch's /etc/pam.d/lightdm
+# includes system-login, which accepts any account with a valid password, so
+# without this line root can start a desktop session. Line 1 makes it the first
+# rule, ahead of anything that could accept the login. `required`, not
+# `requisite`, so a refused root looks the same as a wrong password. The grep
+# fails the build if the edit did not take effect.
+RUN sed -i '1i auth required pam_succeed_if.so uid ne 0 quiet_success' /etc/pam.d/lightdm && \
+    { head -n 1 /etc/pam.d/lightdm | grep -Eq '^auth[[:space:]]+required[[:space:]]+pam_succeed_if\.so[[:space:]]+uid ne 0' || \
+      { echo "error: root is not refused in /etc/pam.d/lightdm after the edit" >&2; exit 1; }; }
 
 # Flathub system-wide remote is now vendored (not curled at build time) as
 # system_files/etc/flatpak/remotes.d/flathub.flatpakrepo, copied into every

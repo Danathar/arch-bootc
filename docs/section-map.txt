@@ -424,6 +424,8 @@
 [docs/updating.md]
 ## Updating Installed Systems From Your Repo
   joined: tests/check-invariants.sh
+## XFCE: edited login settings miss the root refusal
+  prose: unchecked: the rule line and /etc/pam.d/lightdm are hand copies of the Containerfile's xfce step, and the /etc merge behavior is bootc's
 ## Troubleshooting: composefs garbage collection error ("Invalid splitstream header magic value")
   joined: tests/check-invariants.sh
 ## Troubleshooting: rootless podman fails with `default OCI runtime "crun" not found`

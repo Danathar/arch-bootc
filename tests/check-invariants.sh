@@ -18,9 +18,8 @@ set -uo pipefail
 #   - It reads the Containerfile as text. A step that has the right shape but
 #     the wrong effect passes here. Only a VM boot test settles that; see
 #     CLAUDE.md.
-#   - It does not check that display managers refuse root. That behavior comes
-#     from the packaged plasmalogin and lightdm units, not from anything in this
-#     tree, so there is nothing here to assert against.
+#   - It checks that the kde and xfce stages add the PAM rule that refuses root
+#     at the login screen. It cannot check that the login screen obeys the rule.
 #   - A failure means an invariant is no longer visible where it was. It does
 #     not by itself mean the change is wrong -- a deliberate change to the
 #     security model updates this file in the same commit, and says so.
@@ -340,8 +339,7 @@ cicd_triggers() {
 group "Root-login model (AGENTS.md: 'Do not weaken the image's security model')"
 # The image ships a known default root password. That is safe only because every
 # remote, graphical and local-escalation path to root is closed at the same
-# time. Three of the four closures live in this tree; the fourth (display
-# managers refusing root) comes from the packaged units.
+# time. All four closures live in this tree.
 
 assert_present "sshd refuses root password authentication" \
   "${CONTAINERFILE}" 'PermitRootLogin[[:space:]]+prohibit-password' \
@@ -372,6 +370,28 @@ assert_present "the pam_wheel edit covers /etc/pam.d/su-l, which is what \`su -\
 assert_present "the pam_wheel edit is verified, not assumed" \
   "${CONTAINERFILE}" 'pam_wheel\.so use_uid is not active in' \
   "nothing fails the build when the sed matches nothing, which is how a base-image change removes this control silently"
+
+# Neither display manager refuses root by itself: Arch's PAM files for both
+# include system-login, which accepts any account with a valid password. Each
+# desktop stage adds the rule for its own login screen, so each is checked in
+# its own stage; a whole-file search would let one stage answer for the other.
+for greeter in "kde /usr/lib/pam.d/plasmalogin" "xfce /etc/pam.d/lightdm"; do
+  greeter_stage="${greeter%% *}"
+  greeter_pam="${greeter#* }"
+  greeter_steps="$(stage_instructions "${greeter_stage}")"
+  if grep -Fq -- "sed -i '1i auth required pam_succeed_if.so uid ne 0 quiet_success' ${greeter_pam} &&" <<<"${greeter_steps}"; then
+    pass "the ${greeter_stage} login screen refuses root in ${greeter_pam}"
+  else
+    fail "the ${greeter_stage} login screen refuses root in ${greeter_pam}" \
+      "the ${greeter_stage} stage does not add pam_succeed_if.so uid ne 0 to ${greeter_pam}, so root can log in graphically"
+  fi
+  if grep -Fq -- "root is not refused in ${greeter_pam} after the edit" <<<"${greeter_steps}"; then
+    pass "the ${greeter_stage} login screen edit is verified, not assumed"
+  else
+    fail "the ${greeter_stage} login screen edit is verified, not assumed" \
+      "nothing fails the ${greeter_stage} build when the edit to ${greeter_pam} does not take effect"
+  fi
+done
 
 assert_present "the root password is expired on first use" \
   "${CONTAINERFILE}" 'passwd --expire root'
@@ -5270,9 +5290,8 @@ group "First-boot runbook (docs/first-boot.md is a hand copy of the root-login c
 # the Containerfile step, the quickstart script, the guarded fragment or the
 # manifest entry that the sentence is a copy of.
 #
-# One claim in it is deliberately not asserted, for the reason given at the top
-# of this file: "both display managers refuse root" is behavior of the packaged
-# plasmalogin and lightdm units, and there is nothing in this tree to read.
+# "Both display managers refuse root" is asserted in the root-login group near
+# the top of this file, against the kde and xfce stages.
 
 FIRSTBOOT_DOC="docs/first-boot.md"
 
@@ -5636,8 +5655,8 @@ group "Review rubric (docs/review-rubric.md is the reviewer's hand copy of the i
 # What is deliberately not asserted, rather than left to be assumed: section 1
 # (Scope) and section 6 (Evidence) are judgements about a pull request and its
 # description, not properties of the checked-out tree, so there is nothing here
-# to read. "Display managers still refusing root" is behavior of the packaged
-# plasmalogin and lightdm units, for the reason given at the top of this file.
+# to read. "Display managers still refusing root" is asserted in the root-login
+# group near the top of this file, against the kde and xfce stages.
 
 RUBRIC="docs/review-rubric.md"
 
