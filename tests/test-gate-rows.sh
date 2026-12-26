@@ -249,6 +249,12 @@ if ((settings_readable)); then
     'exec {fd}<<< '\''git log --output=x'\''; bash /dev/fd/${fd}' \
     'exec 3<<< '\''git log --output=x'\''; exec 4<<< '\''echo hi'\''; bash <&3' \
     'exec 3<<< '\''git log --output=x'\''; echo hi | bash /dev/fd/3' \
+    'exec 3<<< "it'\''s"; exec 4<<< '\''git log --output=x'\''; bash <&4' \
+    'exec 3<<< "don'\''t panic" 4<<< '\''git log --output=x'\''; bash <&4' \
+    'exec 3< <(echo "it'\''s") 4< <(echo '\''git log --output=x'\''); bash <&4' \
+    'echo '\''git log --output=x'\'' | { exec 3<<< "it'\''s"; bash; }' \
+    'echo "it'\''s" | { exec 3<&0 4<<< '\''git log --output=x'\''; bash <&4; }' \
+    'bash 3<<< "it'\''s" <<< '\''git log --output=x'\''' \
     'echo "echo '\''git log --output=x'\'' | sh" | bash'; do
     assert_hook_refuses_naming "text fed to a shell is refused as if it were typed: ${fed_command//$'\n'/ | }" \
       "${fed_command}" 'on its own that command is refused'
@@ -291,6 +297,9 @@ if ((settings_readable)); then
     'exec 3<<< '\''git log --output=x'\''; bash check.sh' \
     'exec 3<<< '\''git log --output=x'\''; source ./lib.sh' \
     'cat <<< '\''git log --output=x'\''; bash' \
+    '<<< '\''git log --output=x'\''; bash' \
+    'cat <(echo '\''git log --output=x'\''); exec 3<<< '\''echo hi'\''; bash <&3' \
+    'exec 3<<< "it'\''s"; exec 4<<< '\''git log -1'\''; bash <&4' \
     'echo '\''git log --output=x'\'' | tee source /dev/stdin' \
     'CI=1 bash -c '\''bash check.sh'\''' \
     'CI=1 bash -c '\''echo hi'\''; git log -1' \
