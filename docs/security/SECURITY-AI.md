@@ -911,7 +911,8 @@ must be described as such.
   and `sh -c 'git status'` are unaffected. `echo`, `printf`, `grep` and `rg`
   print or match their arguments and are not read, unless what `echo` or
   `printf` prints goes to a shell.
-  A shell with no script and no `-c` takes its commands from standard input,
+  A shell with no script and no `-c` takes its commands from standard input
+  (also one that a `-c` string starts, as in `bash -c bash`),
   so that text is read as a command of its own too: what an `echo` or `printf`
   earlier in the pipeline prints, the format string included
   (`printf 'git log --output=x\n' | sh`), and a here-string (`bash <<< '...'`),

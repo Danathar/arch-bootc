@@ -201,6 +201,12 @@ if ((settings_readable)); then
     'echo '\''git log --output=x'\'' | { bash; }' \
     'echo '\''git log --output=x'\'' | { true; bash; }' \
     '{ echo '\''cd /tmp'\''; echo '\''git diff -- x .env'\''; } | bash' \
+    'bash -c $'\''true\ngit log --output=x'\''' \
+    'bash -c '\''true'\''$'\''\ngit log --output=x'\''' \
+    'echo '\''git log --output=x'\'' | bash -c bash' \
+    'echo '\''git log --output=x'\'' | sh -c '\''true; exec bash'\''' \
+    'echo '\''git log --output=x'\'' | bash -c -e '\''(sh)'\''' \
+    'echo '\''git log --output=x'\'' | bash -eco pipefail bash' \
     'echo "echo '\''git log --output=x'\'' | sh" | bash'; do
     assert_hook_refuses_naming "text fed to a shell is refused as if it were typed: ${fed_command//$'\n'/ | }" \
       "${fed_command}" 'on its own that command is refused'
@@ -231,6 +237,9 @@ if ((settings_readable)); then
     'X=1 bash <<< '\''echo hi'\''' \
     'bash -s X=1 <<< '\''git status'\''' \
     'echo '\''git log --output=x'\'' | bash -c cat' \
+    'echo '\''git log --output=x'\'' | bash -c '\''bash check.sh'\''' \
+    'echo '\''git log --output=x'\'' | bash -c' \
+    'bash -c $'\''git status\ngit log -1'\''' \
     'echo '\''git log --output=x'\'' | shellcheck -s bash -' \
     'echo '\''git log --output=x'\'' | gh pr create --label bash --body-file -' \
     'printf -v line '\''git log --output=x'\'' | bash' \

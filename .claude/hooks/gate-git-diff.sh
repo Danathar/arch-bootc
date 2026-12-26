@@ -2043,6 +2043,29 @@ unquote_word() {
   done
 }
 
+# A word as the program receives it, into `unquoted`: `unquote_word`, and each
+# `$'...'` in it with its escapes decoded by bash's own reader of them (`@E`).
+# A printf format is not that reader: it leaves `\cj`, a newline here, as
+# typed. The word is taken one quoted or unquoted piece at a time, because
+# `$'...'` may stand beside other quotes (`'true'$'\n''git log'`) and is plain
+# text inside them.
+word_piece_re="^([$]'(([^'\\\\]|\\\\.)*)'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|[^$'\"\\\\]+|[$])"
+word_as_run() {
+  local rest="$1" piece text=''
+  while [[ "${rest}" == *"$'"* && "${rest}" =~ ${word_piece_re} ]]; do
+    piece="${BASH_REMATCH[0]}"
+    rest="${rest:${#piece}}"
+    if [[ "${piece}" == "$'"* ]]; then
+      unquoted="${BASH_REMATCH[2]@E}"
+    else
+      unquote_word "${piece}"
+    fi
+    text+="${unquoted}"
+  done
+  unquote_word "${rest}"
+  unquoted="${text}${unquoted}"
+}
+
 # A directory change inside the string `eval` runs. eval joins its operands
 # with spaces and runs the result in this shell, so `eval 'cd /tmp'; git diff
 # -- x .env` leaves the checkout exactly as a typed `cd /tmp` does, while the
@@ -3534,7 +3557,7 @@ unlisted_program_refusal() {
       ((later_in_dir)) && refuse "${DIRCHANGE_MSG}"
       refuse_if_refused_alone "${program}" "${inner% }"
     done
-    unquote_word "${raw_words[idx]}"
+    word_as_run "${raw_words[idx]}"
     texts=()
     [[ "${unquoted}" == *[$' \t\n;&|<>()`']* ]] && texts+=("${unquoted}")
     if [[ "${unquoted}" == --*=* ]]; then
@@ -3611,8 +3634,8 @@ for text in "${outer_commands[@]}"; do
   ((${#current[@]})) && unlisted_program_refusal "${current[@]}"
 done
 
-# A shell with no script and no `-c` reads its commands from standard input,
-# so text piped or redirected into one runs as though it were typed: `echo
+# A shell with no script and no `-c` reads its commands from standard input
+# (and so does one that a `-c` string starts that way), so text piped or redirected into one runs as though it were typed: `echo
 # 'git log --output=x' | bash` and `bash <<< 'git log --output=x'` write the
 # file, while the words of the string hold only an echo and a bash (#885).
 # So the text each such shell is handed is worked out here and read as a
@@ -3629,29 +3652,6 @@ done
 # process substitution (`echo '...' > >(bash)`), text the `source` or `.`
 # builtin reads (`. /dev/stdin <<< '...'`), and text xargs turns into the
 # operand of a shell (`echo '...' | xargs -0 bash -c`).
-
-# A word as the program receives it, into `unquoted`: `unquote_word`, and each
-# `$'...'` in it with its escapes decoded by bash's own reader of them (`@E`).
-# A printf format is not that reader: it leaves `\cj`, a newline here, as
-# typed. The word is taken one quoted or unquoted piece at a time, because
-# `$'...'` may stand beside other quotes (`'true'$'\n''git log'`) and is plain
-# text inside them.
-word_piece_re="^([$]'(([^'\\\\]|\\\\.)*)'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|[^$'\"\\\\]+|[$])"
-word_as_run() {
-  local rest="$1" piece text=''
-  while [[ "${rest}" == *"$'"* && "${rest}" =~ ${word_piece_re} ]]; do
-    piece="${BASH_REMATCH[0]}"
-    rest="${rest:${#piece}}"
-    if [[ "${piece}" == "$'"* ]]; then
-      unquoted="${BASH_REMATCH[2]@E}"
-    else
-      unquote_word "${piece}"
-    fi
-    text+="${unquoted}"
-  done
-  unquote_word "${rest}"
-  unquoted="${text}${unquoted}"
-}
 
 # Puts what `printf` prints for these arguments into the caller's `out`. The
 # builtin itself prints it, so escapes, widths and precisions are read as bash
@@ -3682,7 +3682,8 @@ printf_text() {
 # like a shell may be that program's own operand (`flock /tmp/sh sh`), so when
 # it seems to have a script, the words from that script on are looked at too.
 stdin_shell() {
-  local behind=0
+  local behind=0 string_follows=0 segment
+  local -a segments inner
   [[ " ${ARGUMENT_ONLY_PROGRAMS[*]} gh " == *" $1 "* ]] && return 1
   [[ "$1" != bash ]] && names_gated_command "$1" && return 1
   while (($#)); do
@@ -3698,7 +3699,7 @@ stdin_shell() {
     - | --) shift; break ;;
     --rcfile | --init-file) shift ;;
     --*) ;;
-    -*c*) return 1 ;;
+    -*c*) string_follows=1; [[ "$1" == *[oO]* ]] && shift ;;
     -*s*) return 0 ;;
     [-+]*[oO]*) shift ;; # `-o pipefail`, `-euo pipefail`: a value follows
     [-+]*) ;;
@@ -3706,6 +3707,17 @@ stdin_shell() {
     esac
     shift
   done
+  # A shell that the `-c` string starts inherits standard input (`bash -c
+  # bash`), so each command of that string is asked the same question.
+  if ((string_follows)); then
+    segment="${1-}" # `bash -c` with nothing after it
+    mapfile -t segments <<<"${segment//[;&|()]/$'\n'}"
+    for segment in "${segments[@]}"; do
+      read -r -a inner <<<"${segment}"
+      ((${#inner[@]})) && stdin_shell "${inner[@]}" && return 0
+    done
+    return 1
+  fi
   case "${1-/dev/stdin}" in
   /dev/stdin | /dev/fd/0 | /proc/self/fd/0 | '<(') return 0 ;;
   *) ((behind)) && stdin_shell "$@" ;;
