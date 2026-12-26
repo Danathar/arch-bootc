@@ -3685,19 +3685,30 @@ printf_text() {
   fi
 }
 
+# Whether a script operand is text the shell already holds open: a process
+# substitution, standard input, or another descriptor (`source /dev/fd/3 3<<<
+# '...'`). The kernel reads `/dev//stdin`, `/dev/./stdin` and
+# `/dev/../dev/stdin` as the same file, so the path is matched by its `/dev/`
+# or `/proc/` and its last name, not by one spelling.
+descriptor_path_re='/(dev|proc)/(.*/)?(stdin|[0-9]+)$'
+names_descriptor() {
+  [[ "$1" == '<(' || "$1" =~ ${descriptor_path_re} ]]
+}
+
 # Whether a command, given as its words from its name on, starts a shell that
 # takes its commands from standard input. The shell may stand behind any
 # program that runs its arguments (`setarch x86_64 sh`), so the first word that
 # names one counts, except behind a program that takes the word as data: one
 # that prints or matches its arguments, gh (`--label bash`) and a gated command
 # (`shellcheck -s bash -`). The shell reads standard input with no operand,
-# with `-s`, or when its script is standard input or a process substitution,
-# whose output is text of this string too. Behind another program, a word named
-# like a shell may be that program's own operand (`flock /tmp/sh sh`), so when
-# it seems to have a script, the words from that script on are looked at too.
+# with `-s`, or when its script is standard input, another descriptor or a
+# process substitution, whose output is text of this string too. Behind
+# another program, a word named like a shell may be that program's own operand
+# (`flock /tmp/sh sh`), so when it seems to have a script, the words from that
+# script on are looked at too.
 # `source` and `.` start no shell, but run the same text when their file is
-# standard input or a process substitution. The string after each `-c` is added
-# to the caller's `shell_string`.
+# one of those. The string after each `-c` is added to the caller's
+# `shell_string`.
 stdin_shell() {
   local behind=0 string_follows=0 reads_stdin=0 segment
   local -a segments inner
@@ -3705,10 +3716,8 @@ stdin_shell() {
   [[ "$1" != bash ]] && names_gated_command "$1" && return 1
   if [[ "$1" == source || "$1" == . ]]; then
     [[ "${2-}" == -- ]] && shift
-    case "${2-}" in
-    /dev/stdin | /dev/fd/0 | /proc/self/fd/0 | '<(') return 0 ;;
-    *) return 1 ;;
-    esac
+    names_descriptor "${2-}"
+    return
   fi
   while (($#)); do
     case "${1##*/}" in
@@ -3747,10 +3756,8 @@ stdin_shell() {
     return
   fi
   ((reads_stdin)) && return 0
-  case "${1-/dev/stdin}" in
-  /dev/stdin | /dev/fd/0 | /proc/self/fd/0 | '<(') return 0 ;;
-  *) ((behind)) && stdin_shell "$@" ;;
-  esac
+  names_descriptor "${1-/dev/stdin}" && return 0
+  ((behind)) && stdin_shell "$@"
 }
 
 # The string is walked once with one entry per open group in each of these,

@@ -218,6 +218,14 @@ if ((settings_readable)); then
     '. /dev/fd/0 <<< '\''git log --output=x'\''' \
     'source -- /proc/self/fd/0 <<< '\''git log --output=x'\''' \
     'echo '\''git log --output=x'\'' | . /dev/stdin' \
+    'source /dev//stdin <<< '\''git log --output=x'\''' \
+    '. /dev/./stdin <<< '\''git log --output=x'\''' \
+    'source /dev/fd/3 3<<< '\''git log --output=x'\''' \
+    '. /proc/self//fd/0 <<< '\''git log --output=x'\''' \
+    'bash /dev//stdin <<< '\''git log --output=x'\''' \
+    'bash /dev/fd/3 3<<< '\''git log --output=x'\''' \
+    'bash /dev/fd/10 10<<< '\''git log --output=x'\''' \
+    'echo '\''git log --output=x'\'' | bash /dev/../dev/stdin' \
     'builtin source <(printf '\''git diff /dev/null .env\n'\'')' \
     'echo '\''git log --output=x'\'' | bash -c '\''source /dev/stdin'\''' \
     ''\''.'\'' <(echo '\''git log --output=x'\'')' \
@@ -260,6 +268,10 @@ if ((settings_readable)); then
     'echo '\''git log --output=x'\'' | source ./lib.sh' \
     'echo '\''git log --output=x'\'' | . ./lib.sh bash' \
     'echo '\''git log --output=x'\'' | source' \
+    'echo '\''git log --output=x'\'' | source ./stdin' \
+    'echo '\''git log --output=x'\'' | bash ./stdin' \
+    'echo '\''git log --output=x'\'' | bash ./dev/1.sh' \
+    'source /dev/fd/3 3<<< '\''git log -1'\''' \
     'echo '\''git log --output=x'\'' | tee source /dev/stdin' \
     'CI=1 bash -c '\''bash check.sh'\''' \
     'CI=1 bash -c '\''echo hi'\''; git log -1' \

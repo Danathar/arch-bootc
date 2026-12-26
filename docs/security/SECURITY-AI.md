@@ -935,7 +935,9 @@ must be described as such.
   diff`) is refused as one typed in front of the command.
   The `source` and `.` builtins run such text in the current shell, so
   `source <(echo '...')` and `. /dev/stdin <<< '...'` are read the same way
-  (#888). What that text leaves behind for a later command, such as a
+  (#888). So is a script path under `/dev` or `/proc` that names an open
+  descriptor, extra slashes and dots included (`source /dev/fd/3 3<<< '...'`, `bash /dev//stdin <<< '...'`).
+  What that text leaves behind for a later command, such as a
   directory change or an export, is not followed. An assignment in front of a
   shell, or an export in the string, reaches the commands of the shell's `-c`
   string too, so `NAME=value bash -c 'git diff HEAD'` is refused, while
