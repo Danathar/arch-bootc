@@ -2510,8 +2510,8 @@ if ((renovate_readable)); then
   # Renovate applies packageRules in order and the last match wins, so the
   # blanket automerge rule and the bootc-major exception are only correct in
   # this order. Swap them and a major bootc bump automerges on a build that
-  # never boots the image -- the one update docs/renovate.md says must never
-  # merge on its own.
+  # does not test an install or an upgrade -- the one update docs/renovate.md
+  # says must never merge on its own.
   blanket_index="$(jq -r 'first(.packageRules | to_entries[] | select(.value.automerge == true and ((.value | has("matchPackageNames")) | not)) | .key) // -1' "${RENOVATE}")"
   if [[ "${blanket_index}" == "-1" ]]; then
     fail "a blanket rule automerges every tracked update" \
