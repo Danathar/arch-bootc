@@ -5,10 +5,12 @@ name: Boot test
 # and checks, over SSH, that it finished booting with its network, firewall,
 # login screen and bootc working.
 #
-# Every other check here reads the image as files. build.yml proves each flavor
-# builds and passes `bootc container lint`, and nightly-compliance.yml that
-# `:latest` is signed; neither starts it. scripts/boot-test.sh does the work;
-# this file only gives it a runner with KVM, a VM stack and disk space.
+# build.yml boots each image it builds before publishing it, but that is the
+# image before rechunking. This boots what users pull: the rechunked, published
+# one. scripts/boot-test.sh does the work for both; this file only gives it a
+# runner with KVM, a VM stack and disk space. build.yml carries a copy of the
+# first three setup steps below, and tests/check-invariants.sh holds the copies
+# together.
 #
 # It reports; it gates nothing. It runs after build.yml has already moved
 # `:latest`, so a red run here means the boot test failed against the image a
@@ -103,6 +105,9 @@ jobs:
       - name: Install the VM stack
         run: |
           set -euo pipefail
+          # The host setup script above also installs a bcvk with no checksum.
+          # Remove it, so only the verified copy below can ever run.
+          sudo rm -f /usr/local/bin/bcvk
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils virtiofsd skopeo
           mkdir -p "${RUNNER_TEMP}/bin"
