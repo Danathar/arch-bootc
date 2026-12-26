@@ -3699,7 +3699,7 @@ printf_text() {
 # standard input or a process substitution. The string after each `-c` is added
 # to the caller's `shell_string`.
 stdin_shell() {
-  local behind=0 string_follows=0 segment
+  local behind=0 string_follows=0 reads_stdin=0 segment
   local -a segments inner
   [[ " ${ARGUMENT_ONLY_PROGRAMS[*]} gh " == *" $1 "* ]] && return 1
   [[ "$1" != bash ]] && names_gated_command "$1" && return 1
@@ -3724,7 +3724,9 @@ stdin_shell() {
     --rcfile | --init-file) shift ;;
     --*) ;;
     -*c*) string_follows=1; [[ "$1" == *[oO]* ]] && shift ;;
-    -*s*) return 0 ;;
+    # `-s` is noted, not returned on: a `-c` may still follow, and its
+    # string has to reach `shell_string`.
+    -*s*) reads_stdin=1; [[ "$1" == *[oO]* ]] && shift ;;
     [-+]*[oO]*) shift ;; # `-o pipefail`, `-euo pipefail`: a value follows
     [-+]*) ;;
     *) break ;;
@@ -3741,8 +3743,10 @@ stdin_shell() {
       read -r -a inner <<<"${segment}"
       ((${#inner[@]})) && stdin_shell "${inner[@]}" && return 0
     done
-    return 1
+    ((reads_stdin))
+    return
   fi
+  ((reads_stdin)) && return 0
   case "${1-/dev/stdin}" in
   /dev/stdin | /dev/fd/0 | /proc/self/fd/0 | '<(') return 0 ;;
   *) ((behind)) && stdin_shell "$@" ;;
@@ -3865,9 +3869,12 @@ end_fed_command() {
 }
 
 # Only a string that names a shell, `source` or `.` is walked, to spare the
-# budget.
+# budget. The name is looked for with quotes and backslashes taken out, since
+# bash runs `'.'` and `s\ource` as the builtins.
 fed_reader_re='(^|[^A-Za-z0-9_])((ba|da|a|k|z)?sh|source)([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_./])[.][[:space:]]'
-if [[ "${command_string}" =~ ${fed_reader_re} ]]; then
+fed_reader_text="${command_string//\\$'\n'/}"
+fed_reader_text="${fed_reader_text//[\\\"\']/}"
+if [[ "${fed_reader_text}" =~ ${fed_reader_re} ]]; then
   fed_depth=0
   fed_unread=0 # some printf of this string has a format holding `%n`
   fed_kind=('') fed_stage=('') fed_base=('') fed_in=('') fed_extra=('') fed_out=('')

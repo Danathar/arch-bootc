@@ -220,6 +220,15 @@ if ((settings_readable)); then
     'echo '\''git log --output=x'\'' | . /dev/stdin' \
     'builtin source <(printf '\''git diff /dev/null .env\n'\'')' \
     'echo '\''git log --output=x'\'' | bash -c '\''source /dev/stdin'\''' \
+    ''\''.'\'' <(echo '\''git log --output=x'\'')' \
+    '"." /dev/stdin <<< '\''git log --output=x'\''' \
+    's\ource <(echo '\''git log --output=x'\'')' \
+    'sou""rce <(echo '\''git log --output=x'\'')' \
+    $'sou\\\nrce <(echo \'git log --output=x\')' \
+    'b\ash <<< '\''git log --output=x'\''' \
+    'echo '\''git log --output=x'\'' | bash -s' \
+    'echo '\''git log --output=x'\'' | bash -s -- arg' \
+    'echo '\''git log --output=x'\'' | bash -so pipefail' \
     'echo "echo '\''git log --output=x'\'' | sh" | bash'; do
     assert_hook_refuses_naming "text fed to a shell is refused as if it were typed: ${fed_command//$'\n'/ | }" \
       "${fed_command}" 'on its own that command is refused'
@@ -298,6 +307,8 @@ if ((settings_readable)); then
   done
   for fed_command in \
     'GIT_EXTERNAL_DIFF=./x bash -c '\''git diff HEAD'\''' \
+    'GIT_EXTERNAL_DIFF=./x bash -s -c '\''git diff HEAD'\''' \
+    'GIT_EXTERNAL_DIFF=./x bash -c -s '\''git diff HEAD'\''' \
     'env GIT_EXTERNAL_DIFF=./x bash -c '\''git diff HEAD'\''' \
     'GIT_EXTERNAL_DIFF=./x timeout 5 /bin/sh -ec '\''true; git diff HEAD'\''' \
     'GIT_EXTERNAL_DIFF=./x flock /tmp/l bash -c '\''git diff HEAD'\''' \
@@ -310,6 +321,12 @@ if ((settings_readable)); then
   assert_hook_refuses_naming "an export reaches git in the -c string of a later shell" \
     'export GIT_EXTERNAL_DIFF=./x; bash -c '\''git diff HEAD'\''' \
     'an export in a string that also runs an allow-listed command'
+  for fed_command in \
+    'export GIT_EXTERNAL_DIFF=./x; bash -s -c '\''git diff HEAD'\''' \
+    'export GIT_EXTERNAL_DIFF=./x; bash -c -s '\''git diff HEAD'\'''; do
+    assert_hook_refuses_naming "an export reaches git in the -c string of a shell given -s: ${fed_command}" \
+      "${fed_command}" 'an export in a string that also runs an allow-listed command'
+  done
   assert_hook_refuses_naming "a printf format holding %n is not run, and is refused when a shell reads text" \
     'printf '\''git status%n\n'\'' count | sh' 'a printf format holds %n'
   # shellcheck disable=SC2016 # literal shell text, not run here
