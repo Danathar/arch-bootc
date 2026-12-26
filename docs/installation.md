@@ -170,16 +170,10 @@ the guest agent.
 
 ## Path B: Customizing & Building Locally
 
-### 1. Fork Or Template
+### 1. Fork
 
-**Option A: Fork (recommended for tracking upstream)**
 ```bash
 gh repo fork Danathar/arch-bootc --clone=false
-```
-
-**Option B: Template (clean starting history)**
-```bash
-gh repo create <your-user>/arch-bootc --public --template Danathar/arch-bootc --clone=false
 ```
 
 ### 2. Clone Your Repo
@@ -248,8 +242,9 @@ this is what sets the guest's root size):
 BUILD_DISK_SIZE=40G just generate-bootable-image
 ```
 
-The recipe won't overwrite an existing `bootable.img` — remove it first if you
-want to rebuild at a different size.
+> **Warning:** if `bootable.img` already exists, the recipe keeps its size but
+> installs into it with `--wipe`, which erases everything in it. Move the file
+> away first if you want to keep it, or remove it to use a different size.
 
 The raw-then-convert step is not avoidable — see
 [why](#why-raw-first) under Path A.
