@@ -5,11 +5,31 @@
 Once installed, switch to your GHCR image and reboot:
 
 ```bash
-bootc switch ghcr.io/<your-user>/arch-bootc-kde:latest
-reboot
+sudo bootc switch ghcr.io/<your-user>/arch-bootc-kde:latest
+sudo reboot
 ```
 
+After that, `sudo bootc upgrade` and a reboot take the newest build of that
+image. The image does not update itself.
+
 Your local users and host state persist across image updates (`/etc`, `/var/home`).
+
+### `bootc upgrade` always says there are no changes
+
+Check which image the machine follows:
+
+```bash
+sudo bootc status
+```
+
+If the image reference ends in `@sha256:...` instead of `:latest`, the machine
+was installed by an older version of the quickstart script or of the
+installation page. It follows one fixed build and never finds an update. Run
+`sudo bootc switch` once with the same image name that `bootc status` shows,
+replacing `@sha256:...` with `:latest`, and reboot. Keeping the name keeps your
+flavor (KDE, Xfce or base). If it stops with
+`Target image has the same fs-verity digest`, the machine already runs the
+newest build; run it again after the next build is published.
 
 ## XFCE: edited login settings miss the root refusal
 

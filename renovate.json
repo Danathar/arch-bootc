@@ -183,9 +183,17 @@
       "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
     },
     {
-      "description": "Wait three days before taking a new GitHub Actions release. Every action update automerges (rule above), and sigstore/cosign-installer is not even run by that build -- it first runs on main, in the job that pushes and signs the image. A compromised action usually ships as a fresh release that is found and pulled within days; this is the window in which it can be caught first. Actions only: their releases carry dates, while digest-only container updates often do not and a wait could stall them.",
+      "description": "Wait three days before taking a new GitHub Actions release. Action version updates automerge (rule above), and sigstore/cosign-installer is not even run by that build -- it first runs on main, in the job that pushes and signs the image. A compromised action usually ships as a fresh release that is found and pulled within days; this is the window in which it can be caught first. Actions only: their releases carry dates, while digest-only container updates often do not and a wait could stall them.",
       "matchManagers": ["github-actions"],
       "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Never automerge a digest-only update of an action pinned to a full vX.Y.Z release. A new commit under the same full version means the upstream tag was moved, and several of these actions run where the signing key or a write token is. A person has to look first. Actions pinned to a major tag such as v7 are not matched, because upstream moves those on every release.",
+      "matchManagers": ["github-actions"],
+      "matchCurrentValue": "/^v\\d+\\.\\d+\\.\\d+$/",
+      "matchUpdateTypes": ["digest"],
+      "labels": [],
+      "automerge": false
     }
   ]
 }
