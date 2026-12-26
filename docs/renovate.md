@@ -35,13 +35,13 @@ skips forks by default; without that line nothing would run at all.
 | `sigstore/cosign-installer` | commit SHA | `build.yml` | `github-actions` manager |
 | `actions/labeler` | commit SHA | `labeler.yml` | `github-actions` manager |
 | `astral-sh/setup-uv` | commit SHA | `zizmor.yaml` | `github-actions` manager |
-| `actions/upload-artifact` | commit SHA | `boot-test.yml` | `github-actions` manager |
+| `actions/upload-artifact` | commit SHA | `boot-test.yml`, and build.yml | `github-actions` manager |
 | cosign CLI | `cosign-release: vX.Y.Z` | `build.yml` | custom regex manager |
 | chunkah image | `quay.io/coreos/chunkah:v…@sha256:…` | `build.yml` env | custom regex manager (with digest) |
 | shellcheck image | `docker.io/koalaman/shellcheck:vX.Y.Z` | `build.yml` `SHELLCHECK_IMAGE` env | custom regex manager |
 | zizmor | `ZIZMOR_VERSION: X.Y.Z` | `zizmor.yaml` env | custom regex manager (`pypi`) |
 | zizmor (local commands) | `uvx zizmor@…` | `docs/ci-cd.md` | custom regex manager (`pypi`), same branch as the row above |
-| `bootc-dev/bcvk` | release tarball `https://github.com/bootc-dev/bcvk/releases/download/v…` checked by SHA-256 | `boot-test.yml` | custom regex manager (`github-release-attachments`, with digest) |
+| `bootc-dev/bcvk` | release tarball `https://github.com/bootc-dev/bcvk/releases/download/v…` checked by SHA-256 | `boot-test.yml`, and the same step in build.yml | custom regex manager (`github-release-attachments`, with digest) |
 | runner image | `ubuntu-26.04` | `build.yml` `runs-on` | `github-actions` manager |
 
 Four of these need explanation.
@@ -156,8 +156,8 @@ build. Updating the vendored file to a genuinely new upstream key therefore mean
 `FLATHUB_KEY_FINGERPRINT` in that script in the same commit — deliberately, because
 repointing the remote or its key changes what every desktop install trusts.
 
-`boot-test.yml` also clones `bootc-dev/actions` for its host setup scripts, at the commit in
-`BOOTC_ACTIONS_SHA`. Renovate does not move it: the pin follows no release, and following a
+`boot-test.yml` and `build.yml` also clone `bootc-dev/actions` for its host setup scripts, at the
+commit in `BOOTC_ACTIONS_SHA`, which must be the same in both. Renovate does not move it: the pin follows no release, and following a
 branch would open a pull request for every upstream commit. Move it by hand when the boot test
 needs a newer host setup.
 
@@ -188,8 +188,8 @@ Renovate does the merge once every check is green, the three build checks includ
 
 There are three exceptions. First, a **major** version bump of `bootc-dev/bootc` never automerges, regardless
 of build status. The PR build only proves the Containerfile still compiles bootc and passes
-`bootc container lint` — it does not boot-test the image, so a breaking change to bootc's
-on-disk format, CLI, or upgrade behavior would otherwise merge automatically like everything
+`bootc container lint`, and that the image boots once in a VM. It does not install or upgrade
+anything, so a breaking change to bootc's on-disk format, CLI, or upgrade behavior would otherwise merge automatically like everything
 else. Its `pin`, `patch` and `minor` updates still automerge normally.
 
 Second, a `digest` update of `bootc-dev/bootc`, `SELinuxProject/selinux` or
@@ -218,8 +218,9 @@ later build succeeds. Where Renovate does the merge, the PR build is the gate, a
 knowing precisely what that proves and what it does not:
 
 - ✅ The image **compiles** for all three flavors.
-- ❌ It is **not boot-tested**. A change that builds cleanly but breaks first boot or
-  `bootc upgrade` will merge.
+- ✅ Each flavor **boots** once in a VM, from a read-only root.
+- ❌ It is **not installed or upgraded**. A change that boots there but breaks installed first
+  boot or `bootc upgrade` will merge.
 - ❌ **Three tracked dependencies are never exercised by it at all.** The rechunk, push and
   sign steps are gated to non-PR events, so `quay.io/coreos/chunkah`,
   `sigstore/cosign-installer` and the `cosign-release` CLI version are not run on a PR. An
@@ -232,8 +233,9 @@ That last point is the weakest link in the automerge gate, whichever of the two 
 A new **GitHub Actions** release waits three days (`minimumReleaseAge`) before Renovate takes
 it. A compromised action usually ships as a fresh release that is found and pulled within days,
 and `sigstore/cosign-installer` would otherwise reach the signing job on `main` untested. The
-wait applies to the `github-actions` manager only: container digest updates often carry no
-release date, and a wait on them could stall them.
+wait applies to the `github-actions` manager and to `bootc-dev/bcvk`, which also runs in the
+signing job. It is not set globally: container digest updates often carry no release date, and
+a wait on them could stall them.
 
 That trade is accepted deliberately: this is an experimental image, not production. A bad
 update surfaces either as a red build on `main` (GitHub notifies) or on the next

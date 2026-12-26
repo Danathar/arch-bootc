@@ -94,7 +94,7 @@
     },
     {
       "customType": "regex",
-      "description": "Track the bcvk release boot-test.yml downloads, with the tarball's SHA-256. github-release-attachments so Renovate can compute the new release's hash and move it together with the version.",
+      "description": "Track the bcvk release boot-test.yml and build.yml download, with the tarball's SHA-256. github-release-attachments so Renovate can compute the new release's hash and move it together with the version.",
       "managerFilePatterns": [
         "/^\\.github/workflows/.*\\.ya?ml$/"
       ],
@@ -122,7 +122,7 @@
 
   "packageRules": [
     {
-      "description": "Automerge every Renovate update. Renovate's own automerge waits for every branch check, including the three `Build and push image` checks. The hive does not: it merges a PR carrying the hive-review label as soon as the one required check, `Shell tests and coverage`, is green, so the image builds may still be running when it merges, or may fail after it. A failed build leaves the published image (`latest`) unchanged, because the push and sign steps run only after the build succeeds on main. The PR build compiles all three flavors (base/kde/xfce) from the Containerfile, so a broken bump usually fails there, but it does not boot-test the image, and it skips the rechunk/push/sign steps (those are gated to non-PR events) -- a change that builds but breaks first boot or `bootc upgrade` would still merge. Failures surface as a red build on main via GitHub notifications. The label goes only on updates Renovate itself would merge, because the hive does not read these rules; Renovate's own automerge stays as the fallback.",
+      "description": "Automerge every Renovate update. Renovate's own automerge waits for every branch check, including the three `Build and push image` checks. The hive does not: it merges a PR carrying the hive-review label as soon as the one required check, `Shell tests and coverage`, is green, so the image builds may still be running when it merges, or may fail after it. A failed build leaves the published image (`latest`) unchanged, because the push and sign steps run only after the build succeeds on main. The PR build compiles all three flavors (base/kde/xfce) from the Containerfile, and boots each one once in a VM, so a broken bump usually fails there, but it does not install or upgrade a system, and it skips the rechunk/push/sign steps (those are gated to non-PR events) -- a change that boots there but breaks installed first boot or `bootc upgrade` would still merge. Failures surface as a red build on main via GitHub notifications. The label goes only on updates Renovate itself would merge, because the hive does not read these rules; Renovate's own automerge stays as the fallback.",
       "labels": ["hive-review"],
       "automerge": true,
       "automergeStrategy": "squash",
@@ -134,7 +134,7 @@
       "matchPackageNames": ["koalaman/shellcheck"]
     },
     {
-      "description": "Never automerge a major bootc-dev/bootc bump. The PR build only proves the Containerfile still compiles bootc and passes `bootc container lint` -- it does not boot-test the image, so a breaking change to bootc's on-disk format, CLI, or upgrade behavior would still merge automatically under the general rule above. Every other update type for this package (digest, pin, patch, minor), and every other update type for every other package, keeps automerging.",
+      "description": "Never automerge a major bootc-dev/bootc bump. The PR build only proves the Containerfile still compiles bootc and passes `bootc container lint`, and that the image boots once in a VM -- it does not install or upgrade a system, so a breaking change to bootc's on-disk format, CLI, or upgrade behavior would still merge automatically under the general rule above. Every other update type for this package (digest, pin, patch, minor), and every other update type for every other package, keeps automerging.",
       "matchPackageNames": ["bootc-dev/bootc"],
       "matchUpdateTypes": ["major"],
       "labels": [],
@@ -163,9 +163,10 @@
       "allowedVersions": "/^\\d+\\.\\d+\\.\\d+$/"
     },
     {
-      "description": "Offer only final bootc-dev/bcvk releases. A tag like `v0.22.0-rc1` is coerced to a stable `v0.22.0`, so the boot test's VM tool could move to a test release.",
+      "description": "Offer only final bootc-dev/bcvk releases. A tag like `v0.22.0-rc1` is coerced to a stable `v0.22.0`, so the boot test's VM tool could move to a test release. Also wait three days before taking a release: bcvk runs in the job that pushes and signs the image, and the new SHA-256 is computed from the new release, so it cannot catch a compromised one.",
       "matchPackageNames": ["bootc-dev/bcvk"],
-      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/",
+      "minimumReleaseAge": "3 days"
     },
     {
       "description": "Offer only final sigstore/cosign releases. A tag like `v3.1.0-rc.1` is coerced to a stable `v3.1.0`, so the signing CLI pin could move to a test release.",

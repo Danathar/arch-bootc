@@ -90,15 +90,16 @@ and leave to update unattended. Try it in a VM or on hardware you can wipe.
 
 What beta means here:
 
-- **CI proves the image builds, not that it boots.** Every pull request that
-  changes more than documentation builds the image, and every pull request runs
-  the shell suite and a quickstart dry run. No pull request check boots the
-  result. Once a day, after publishing, the boot test (`boot-test.yml`) boots
-  each flavor's `:latest` in a VM and checks it over SSH, so a published image
-  that no longer boots is found within a day, not stopped. Nothing in CI runs
-  installed first boot or upgrades a deployed system to the new image; those
-  are checked by hand. [Quality signals](docs/quality.md#where-the-gaps-are)
-  lists every gap.
+- **CI proves the image builds and boots, not that it installs or upgrades.**
+  Every pull request that changes more than documentation builds the image, and
+  every pull request runs the shell suite and a quickstart dry run. Each build
+  (`build.yml`) also boots each flavor in a VM and checks it over SSH. On `main`
+  that happens before publishing, so an image that does not boot is not
+  published. A pull request can still merge while its image build is red. Once
+  a day the boot test (`boot-test.yml`) does the same to the published
+  `:latest`. Nothing in CI runs installed first boot or upgrades a deployed
+  system to the new image; those are checked by hand.
+  [Quality signals](docs/quality.md#where-the-gaps-are) lists every gap.
 - **No release tag is kept for good.** Installs follow `:latest`, so every
   merge to `main` reaches every system on its next upgrade. Each publish also
   pushes a dated tag, `YYYYMMDD`, but old images are pruned, so a date stays
@@ -114,7 +115,7 @@ What beta means here:
 
 It moves to stable when all of these hold:
 
-- [ ] CI boots the built image in a VM on every pull request and fails when it
+- [x] CI boots the built image in a VM on every pull request and fails when it
       does not reach a login prompt.
 - [ ] CI upgrades a system deployed from the previous `:latest` to the new
       image with `bootc upgrade` or `bootc switch`, and checks it boots again.

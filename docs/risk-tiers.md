@@ -97,8 +97,8 @@ expectations that come with the real tier still apply.
 config" group in tests/check-invariants.sh fails when the two disagree),
 `scripts/pr-review-state.sh` (read-only; `ai-fix.yml` pastes
 its report of unresolved threads and failing checks into the work order),
-`scripts/boot-test.sh` (the daily boot test's driver; it boots a published
-image in a throwaway VM on a runner and changes nothing).
+`scripts/boot-test.sh` (it boots a built or published image in a throwaway VM
+on a runner, for the build and the daily boot test, and changes nothing).
 
 Plus `.github/ISSUE_TEMPLATE/`, per the note above.
 
@@ -159,8 +159,9 @@ Evidence:
   verify`, the dangling-symlink check) still pass, rather than having been
   relaxed.
 
-A green build proves the image **builds**. Pull request builds skip the rechunk,
-push, and sign steps, and no pull request check boots the image.
+A green build proves the image **builds and boots** once in a VM. Pull request
+builds skip the rechunk, push, and sign steps, and nothing in CI installs or
+upgrades a system.
 
 ## T3 — Boot, security model, provenance, or published artifacts
 
@@ -273,11 +274,12 @@ cleanup is a review failure even if the code is correct.
   the false-positive `su` result recorded in [CLAUDE.md](../CLAUDE.md) before
   trusting any in-guest security result.
 
-**T3 never merges on a green check alone.** No pull request check boots the
-image, and the publish, sign, and retention steps do not run on a pull request
-at all — so for both halves of T3, the signal that would catch a regression
-does not exist in a pull request's CI by construction. The daily boot test
-boots only what is already published.
+**T3 never merges on a green check alone.** The pull request build boots the
+image once, but installs nothing, upgrades nothing and tests no login path, and
+the publish, sign, and retention steps do not run on a pull request at all. So
+for both halves of T3, most of the signal that would catch a regression does
+not exist in a pull request's CI. The daily boot test boots only what is
+already published.
 
 ## What automation does per tier
 
@@ -288,7 +290,7 @@ boots only what is already published.
 | zizmor | Runs only when `.github/workflows/**` changes |
 | Ruleset on `main` | Every tier merges through a pull request that passed `Shell tests and coverage` |
 | Renovate automerge | On for digest/pin/pinDigest/patch/minor/major updates once the build is green |
-| Renovate carve-out | **Major `bootc-dev/bootc` bumps never automerge** — they are T3, and a green build does not boot-test the image |
+| Renovate carve-out | **Major `bootc-dev/bootc` bumps never automerge** — they are T3, and a green build does not test an install or an upgrade |
 
 The ruleset and the Renovate carve-out are this table's two real enforcement
 points. The ruleset is tier-blind by design: it only makes sure a change arrives

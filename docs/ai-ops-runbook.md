@@ -77,7 +77,7 @@ means more than it says.
 
 Six jobs: `lint`, `test`, `mutation` (advisory, pull requests only), `build_push` (three flavors), `cleanup_packages`
 (three flavors, `main` only) and `cleanup_buildcache` (`main` only). Pull-request builds skip rechunk, push and sign, so
-a green PR means the image builds, not that it boots or upgrades
+a green PR means the image builds and boots once in a VM, not that it installs or upgrades
 ([AGENTS.md](../AGENTS.md#review-ci-and-publication)).
 
 | Job and step | Red means | First thing to do |
@@ -90,6 +90,8 @@ a green PR means the image builds, not that it boots or upgrades
 | `test` / `Run shell tests and enforce coverage floors` | A test failed, or a script fell below its floor in `.coverage-thresholds.json` | Run `./tests/check-coverage.sh`. Never lower a floor to make a regression pass |
 | `test` / `Assert repository invariants` | A property `AGENTS.md` calls load-bearing is no longer visible | Run `./tests/check-invariants.sh`; the `not ok -` lines name it. See [Nightly compliance](#githubworkflowsnightly-complianceyml) |
 | `build_push` / `Build Image` | Compiling bootc, a package install, or a `Containerfile` step failed | Read the failing step. Packages are re-resolved daily on purpose (`PACMAN_CACHE_BUST`), so Arch moving is a real cause. Do not remove the cache bust ([AGENTS.md](../AGENTS.md#package-freshness-and-the-build-cache)) |
+| `build_push` / `Install the VM stack` | The boot step's VM tools did not install. The two steps before it, `Prepare the host the way bcvk's CI does` and `Give the runner user KVM`, fail the same way | The runner or the network, unless the same change moved a pin there. Nothing was built or pushed by this flavor in this run |
+| `build_push` / `Boot the built image and check it` | The image just built did not boot in a VM, or booted with a check failing | On `main` nothing was pushed: `latest` is still the last image that booted. The job summary and the `build-boot-<flavor>-<run id>-<attempt>` artifact say which check; tell the image from the runner as under [Boot test](#githubworkflowsboot-testyml). Do not remove or skip the step to publish |
 | `build_push` / `Rechunk image with chunkah` | The rechunk step failed on `main` | Nothing was pushed by this flavor in this run. If it follows an automerged `chunkah` bump, suspect that bump first ([renovate.md](renovate.md#what-merges-automatically)) |
 | `build_push` / `Push To GHCR` | The push failed after retries, or `is missing or unreadable` for the auth file | The `Log in to GHCR` step writes that file; fix it there. Do not put the credential on a command line |
 | `build_push` / `Sign container image` | Signing failed after the push | The dated tags are already published unsigned, but `latest` has not moved: hosts stay on the last verified image. Do not remove the step: signing fails closed |

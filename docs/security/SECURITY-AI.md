@@ -909,7 +909,31 @@ must be described as such.
   spellings are (#586).
   A command that passes alone still passes: `setarch x86_64 git diff HEAD`
   and `sh -c 'git status'` are unaffected. `echo`, `printf`, `grep` and `rg`
-  print or match their arguments and are not read. The hook reads every
+  print or match their arguments and are not read, unless what `echo` or
+  `printf` prints goes to a shell.
+  A shell with no script and no `-c` takes its commands from standard input
+  (also one that a `-c` string starts, as in `bash -c bash`),
+  so that text is read as a command of its own too: what an `echo` or `printf`
+  earlier in the pipeline prints, the format string included
+  (`printf 'git log --output=x\n' | sh`), and a here-string (`bash <<< '...'`),
+  also through another command, a group, a loop or a process substitution
+  (#885). A here-document body is read wherever it goes. Harmless text still
+  passes (`printf 'git log -1\n' | sh`), and so does text for a shell that has
+  a program of its own (`echo ... | bash check.sh`). Text the string does not
+  hold (a file, another program's output, a variable's value) cannot be read
+  here, and a here-string after a group (`{ bash; } <<< '...'`) and what a
+  function or a `case` prints into a shell are not followed. Neither is text
+  redirected into a process substitution (`echo ... > >(bash)`), text the
+  `source` or `.` builtin reads (`. /dev/stdin <<< '...'`), text `xargs`
+  makes the operand of a shell (`... | xargs -0 bash -c`), a shell named
+  only inside another program's `-c` string (`flock FILE -c 'exec sh'`), or a
+  shell that a `-c` string starts with quotes, a redirection or an assignment
+  around it (`bash -c 'bash 2>/dev/null'`, `bash -c 'NAME=value bash'`). A
+  `printf` format holding `%n` or an indexed conversion, width or precision
+  (`%1$s`, `%*2$s`) is refused when the string also has a shell reading its
+  standard input, because the hook does not read it. An assignment given to
+  `env` or `sudo` behind another program (`setarch x86_64 env NAME=value git
+  diff`) is refused as one typed in front of the command. The hook reads every
   command under a 10-second budget and refuses one it cannot finish reading
   in time, failing closed when `timeout` is missing, because Claude Code runs
   the command when a hook overruns its own timeout.
@@ -931,7 +955,8 @@ must be described as such.
 ## Supply chain
 
 Everything this build consumes is pinned, and the pins are tracked so they move
-by reviewed pull request rather than silently:
+by reviewed pull request rather than silently (`bootc-dev/actions` is moved by
+hand):
 
 | Dependency | Pinned by | Tracked by |
 | --- | --- | --- |
@@ -942,6 +967,7 @@ by reviewed pull request rather than silently:
 | ShellCheck container | Version tag | Renovate custom manager |
 | cosign CLI, zizmor | Version string | Renovate custom managers |
 | `bcvk` (the boot test's VM tool) | Version string **and** tarball SHA-256 | Renovate custom manager |
+| `bootc-dev/actions` (host setup scripts for the build and boot test) | Commit SHA | Not tracked: moved by hand ([renovate.md](../renovate.md)) |
 
 Adding a new dependency of any kind — an action, a container image, a package
 source, a tool invoked in CI — means pinning it the same way and adding Renovate
@@ -966,7 +992,7 @@ risk with three carve-outs: **a digest that changes under the same version never
 for bootc, libselinux and chunkah, because it means the upstream tag was moved,
 **the same holds for actions pinned to a full release**,
 and **major `bootc-dev/bootc` bumps never automerge**,
-because a green build does not boot-test the image. Do not broaden the automerge
+because a green build does not test an install or an upgrade. Do not broaden the automerge
 scope or remove a carve-out.
 
 ## CI is an execution boundary
