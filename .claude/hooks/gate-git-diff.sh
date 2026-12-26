@@ -3648,17 +3648,20 @@ done
 # here-string holds. It follows a pipeline through its other commands (`cat
 # <<< '...' | bash`) and out of a group, a loop, an `if` or a substitution
 # (`{ echo '...'; } | sh`, `bash <(echo '...')`). A here-document body is
-# among the words of the string and every scan above has read it.
+# among the words of the string and every scan above has read it. The `source`
+# and `.` builtins run such text in this shell (`source <(echo '...')`,
+# `. /dev/stdin <<< '...'`), so they are read as a shell is (#888).
 #
 # Not seen: text this string does not hold (a file, another program's output,
 # a variable's value), a redirection after a group (`{ bash; } <<< '...'`),
 # what a function or a `case` prints into a shell, text redirected into a
-# process substitution (`echo '...' > >(bash)`), text the `source` or `.`
-# builtin reads (`. /dev/stdin <<< '...'`), text xargs turns into the
-# operand of a shell (`echo '...' | xargs -0 bash -c`), a shell named only
-# inside another program's `-c` string (`flock FILE -c 'exec sh'`), and a shell
-# that a `-c` string starts with quotes, a redirection or an assignment around
-# it (`bash -c 'bash 2>/dev/null'`, `bash -c 'NAME=value bash'`).
+# process substitution (`echo '...' > >(bash)`), what text read by `source` or
+# `.` leaves behind for a later command (`source <(echo 'cd /tmp'); git diff
+# -- x .env`), text xargs turns into the operand of a shell (`echo '...' |
+# xargs -0 bash -c`), a shell named only inside another program's `-c` string
+# (`flock FILE -c 'exec sh'`), and a shell that a `-c` string starts with
+# quotes, a redirection or an assignment around it (`bash -c 'bash
+# 2>/dev/null'`, `bash -c 'NAME=value bash'`).
 
 # Puts what `printf` prints for these arguments into the caller's `printed`. The
 # builtin itself prints it, so escapes, widths and precisions are read as bash
@@ -3682,21 +3685,40 @@ printf_text() {
   fi
 }
 
+# Whether a script operand is text the shell already holds open: a process
+# substitution, standard input, or another descriptor (`source /dev/fd/3 3<<<
+# '...'`). The kernel reads `/dev//stdin`, `/dev/./stdin` and
+# `/dev/../dev/stdin` as the same file, so the path is matched by its `/dev/`
+# or `/proc/` and its last name, not by one spelling.
+descriptor_path_re='/(dev|proc)/(.*/)?(stdin|[0-9]+)$'
+names_descriptor() {
+  [[ "$1" == '<(' || "$1" =~ ${descriptor_path_re} ]]
+}
+
 # Whether a command, given as its words from its name on, starts a shell that
 # takes its commands from standard input. The shell may stand behind any
 # program that runs its arguments (`setarch x86_64 sh`), so the first word that
 # names one counts, except behind a program that takes the word as data: one
 # that prints or matches its arguments, gh (`--label bash`) and a gated command
 # (`shellcheck -s bash -`). The shell reads standard input with no operand,
-# with `-s`, or when its script is standard input or a process substitution,
-# whose output is text of this string too. Behind another program, a word named
-# like a shell may be that program's own operand (`flock /tmp/sh sh`), so when
-# it seems to have a script, the words from that script on are looked at too.
+# with `-s`, or when its script is standard input, another descriptor or a
+# process substitution, whose output is text of this string too. Behind
+# another program, a word named like a shell may be that program's own operand
+# (`flock /tmp/sh sh`), so when it seems to have a script, the words from that
+# script on are looked at too.
+# `source` and `.` start no shell, but run the same text when their file is
+# one of those. The string after each `-c` is added to the caller's
+# `shell_string`.
 stdin_shell() {
-  local behind=0 string_follows=0 segment
+  local behind=0 string_follows=0 reads_stdin=0 segment
   local -a segments inner
   [[ " ${ARGUMENT_ONLY_PROGRAMS[*]} gh " == *" $1 "* ]] && return 1
   [[ "$1" != bash ]] && names_gated_command "$1" && return 1
+  if [[ "$1" == source || "$1" == . ]]; then
+    [[ "${2-}" == -- ]] && shift
+    names_descriptor "${2-}"
+    return
+  fi
   while (($#)); do
     case "${1##*/}" in
     sh | bash | dash | ash | ksh | zsh) break ;;
@@ -3711,7 +3733,9 @@ stdin_shell() {
     --rcfile | --init-file) shift ;;
     --*) ;;
     -*c*) string_follows=1; [[ "$1" == *[oO]* ]] && shift ;;
-    -*s*) return 0 ;;
+    # `-s` is noted, not returned on: a `-c` may still follow, and its
+    # string has to reach `shell_string`.
+    -*s*) reads_stdin=1; [[ "$1" == *[oO]* ]] && shift ;;
     [-+]*[oO]*) shift ;; # `-o pipefail`, `-euo pipefail`: a value follows
     [-+]*) ;;
     *) break ;;
@@ -3722,17 +3746,18 @@ stdin_shell() {
   # bash`), so each command of that string is asked the same question.
   if ((string_follows)); then
     segment="${1-}" # `bash -c` with nothing after it
+    shell_string+="${segment}"$'\n'
     mapfile -t segments <<<"${segment//[;&|()]/$'\n'}"
     for segment in "${segments[@]}"; do
       read -r -a inner <<<"${segment}"
       ((${#inner[@]})) && stdin_shell "${inner[@]}" && return 0
     done
-    return 1
+    ((reads_stdin))
+    return
   fi
-  case "${1-/dev/stdin}" in
-  /dev/stdin | /dev/fd/0 | /proc/self/fd/0 | '<(') return 0 ;;
-  *) ((behind)) && stdin_shell "$@" ;;
-  esac
+  ((reads_stdin)) && return 0
+  names_descriptor "${1-/dev/stdin}" && return 0
+  ((behind)) && stdin_shell "$@"
 }
 
 # The string is walked once with one entry per open group in each of these,
@@ -3765,7 +3790,7 @@ close_fed_group() {
 # starts the shell somewhere else, an assignment in front of the shell
 # (`GIT_EXTERNAL_DIFF=./x bash <<< 'git diff HEAD'`), and an export.
 end_fed_command() {
-  local idx first=-1 assigned=0 sets_env=0 k out="${fed_in[fed_depth]}" printed script=''
+  local idx first=-1 assigned=0 sets_env=0 k out="${fed_in[fed_depth]}" printed script='' shell_string=''
   local -a indices args=()
   [[ -n "${fed_stage[fed_depth]}${fed_extra[fed_depth]}" ]] || return
   read -r -a indices <<<"${fed_stage[fed_depth]}"
@@ -3827,6 +3852,19 @@ end_fed_command() {
       refuse_if_refused_alone "${args[0]}" "${out}"
     fi
   fi
+  # A shell hands its environment to the commands of its `-c` string, so
+  # `GIT_EXTERNAL_DIFF=./x bash -c 'git diff HEAD'` ran ./x while the string
+  # read alone is a plain git diff (#888). So the string is read again with an
+  # export in front of it, which is refused when it runs a command this gate
+  # covers and passes otherwise (`CI=1 bash -c 'bash check.sh'`). A shell that
+  # the string starts in turn is held to the same rule by that reading, which
+  # is why an export in this string counts here as well.
+  if ((assigned || saw_export)) && mentions_gated_command "${shell_string}" &&
+    ! jq -nc --arg c "export GATE_ASSIGNED=1"$'\n'"${shell_string}" '{tool_name: "Bash", tool_input: {command: $c}}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget >/dev/null 2>&1; then
+    ((assigned)) && refuse "${GATED_ENV_MSG}"
+    refuse "${GATED_EXPORT_MSG}"
+  fi
   if (($1)); then
     fed_in[fed_depth]="${out}"
   else
@@ -3837,8 +3875,13 @@ end_fed_command() {
   fed_extra[fed_depth]=''
 }
 
-# Only a string that names a shell is walked, to spare the budget.
-if [[ "${command_string}" =~ (^|[^A-Za-z0-9_])(ba|da|a|k|z)?sh([^A-Za-z0-9_]|$) ]]; then
+# Only a string that names a shell, `source` or `.` is walked, to spare the
+# budget. The name is looked for with quotes and backslashes taken out, since
+# bash runs `'.'` and `s\ource` as the builtins.
+fed_reader_re='(^|[^A-Za-z0-9_])((ba|da|a|k|z)?sh|source)([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_./])[.][[:space:]]'
+fed_reader_text="${command_string//\\$'\n'/}"
+fed_reader_text="${fed_reader_text//[\\\"\']/}"
+if [[ "${fed_reader_text}" =~ ${fed_reader_re} ]]; then
   fed_depth=0
   fed_unread=0 # some printf of this string has a format holding `%n`
   fed_kind=('') fed_stage=('') fed_base=('') fed_in=('') fed_extra=('') fed_out=('')

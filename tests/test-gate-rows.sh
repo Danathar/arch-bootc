@@ -212,6 +212,31 @@ if ((settings_readable)); then
     'echo '\''git log --output=x'\'' | sh -c '\''true; exec bash'\''' \
     'echo '\''git log --output=x'\'' | bash -c -e '\''(sh)'\''' \
     'echo '\''git log --output=x'\'' | bash -eco pipefail bash' \
+    'source <(echo '\''git log --output=x'\'')' \
+    '. <(echo '\''git log --output=x'\'')' \
+    'source /dev/stdin <<< '\''git log --output=x'\''' \
+    '. /dev/fd/0 <<< '\''git log --output=x'\''' \
+    'source -- /proc/self/fd/0 <<< '\''git log --output=x'\''' \
+    'echo '\''git log --output=x'\'' | . /dev/stdin' \
+    'source /dev//stdin <<< '\''git log --output=x'\''' \
+    '. /dev/./stdin <<< '\''git log --output=x'\''' \
+    'source /dev/fd/3 3<<< '\''git log --output=x'\''' \
+    '. /proc/self//fd/0 <<< '\''git log --output=x'\''' \
+    'bash /dev//stdin <<< '\''git log --output=x'\''' \
+    'bash /dev/fd/3 3<<< '\''git log --output=x'\''' \
+    'bash /dev/fd/10 10<<< '\''git log --output=x'\''' \
+    'echo '\''git log --output=x'\'' | bash /dev/../dev/stdin' \
+    'builtin source <(printf '\''git diff /dev/null .env\n'\'')' \
+    'echo '\''git log --output=x'\'' | bash -c '\''source /dev/stdin'\''' \
+    ''\''.'\'' <(echo '\''git log --output=x'\'')' \
+    '"." /dev/stdin <<< '\''git log --output=x'\''' \
+    's\ource <(echo '\''git log --output=x'\'')' \
+    'sou""rce <(echo '\''git log --output=x'\'')' \
+    $'sou\\\nrce <(echo \'git log --output=x\')' \
+    'b\ash <<< '\''git log --output=x'\''' \
+    'echo '\''git log --output=x'\'' | bash -s' \
+    'echo '\''git log --output=x'\'' | bash -s -- arg' \
+    'echo '\''git log --output=x'\'' | bash -so pipefail' \
     'echo "echo '\''git log --output=x'\'' | sh" | bash'; do
     assert_hook_refuses_naming "text fed to a shell is refused as if it were typed: ${fed_command//$'\n'/ | }" \
       "${fed_command}" 'on its own that command is refused'
@@ -238,6 +263,21 @@ if ((settings_readable)); then
     'echo '\''git log --output=x'\'' | bash check.sh' \
     'echo '\''git log --output=x'\'' | bash check.sh sh' \
     'echo '\''git log --output=x'\'' | setarch x86_64 bash check.sh' \
+    'source <(echo '\''git log -1'\'')' \
+    '. /dev/stdin <<< '\''echo hi'\''' \
+    'echo '\''git log --output=x'\'' | source ./lib.sh' \
+    'echo '\''git log --output=x'\'' | . ./lib.sh bash' \
+    'echo '\''git log --output=x'\'' | source' \
+    'echo '\''git log --output=x'\'' | source ./stdin' \
+    'echo '\''git log --output=x'\'' | bash ./stdin' \
+    'echo '\''git log --output=x'\'' | bash ./dev/1.sh' \
+    'source /dev/fd/3 3<<< '\''git log -1'\''' \
+    'echo '\''git log --output=x'\'' | tee source /dev/stdin' \
+    'CI=1 bash -c '\''bash check.sh'\''' \
+    'CI=1 bash -c '\''echo hi'\''; git log -1' \
+    'CI=1 bash check.sh '\''git status'\''' \
+    'export CI=1; bash -c '\''bash check.sh'\''' \
+    'bash -c '\''git status'\''' \
     'printf '\''50%%name\n'\'' | sh' \
     'printf '\''100%\n'\'' | sh' \
     'printf '\''echo 5%%3$\n'\'' | sh' \
@@ -260,6 +300,7 @@ if ((settings_readable)); then
   # Read alone, each text passes; the string around it is what is refused.
   for fed_command in \
     'cd /tmp && echo '\''git diff -- x .env'\'' | bash' \
+    'cd /tmp && source <(echo '\''git diff -- x .env'\'')' \
     'echo '\''git diff -- x .env'\'' | env -C /tmp bash' \
     'env -C /tmp bash <<< '\''git diff -- x .env'\''' \
     $'env -C /tmp bash <<\'EOF\'\ngit diff -- x .env\nEOF' \
@@ -271,9 +312,32 @@ if ((settings_readable)); then
     'GIT_EXTERNAL_DIFF=./x bash <<< '\''git diff HEAD'\''' \
     'echo '\''git diff HEAD'\'' | GIT_EXTERNAL_DIFF=./x bash' \
     'echo '\''git diff HEAD'\'' | env GIT_EXTERNAL_DIFF=./x bash' \
+    'GIT_EXTERNAL_DIFF=./x source <(echo '\''git diff HEAD'\'')' \
     $'GIT_EXTERNAL_DIFF=./x bash <<\'EOF\'\ngit diff HEAD\nEOF'; do
     assert_hook_refuses_naming "an assignment on the shell reaches git in the text fed to it: ${fed_command//$'\n'/ | }" \
       "${fed_command}" 'an assignment before an allow-listed command'
+  done
+  for fed_command in \
+    'GIT_EXTERNAL_DIFF=./x bash -c '\''git diff HEAD'\''' \
+    'GIT_EXTERNAL_DIFF=./x bash -s -c '\''git diff HEAD'\''' \
+    'GIT_EXTERNAL_DIFF=./x bash -c -s '\''git diff HEAD'\''' \
+    'env GIT_EXTERNAL_DIFF=./x bash -c '\''git diff HEAD'\''' \
+    'GIT_EXTERNAL_DIFF=./x timeout 5 /bin/sh -ec '\''true; git diff HEAD'\''' \
+    'GIT_EXTERNAL_DIFF=./x flock /tmp/l bash -c '\''git diff HEAD'\''' \
+    'setarch x86_64 env GIT_EXTERNAL_DIFF=./x bash -c '\''git diff HEAD'\''' \
+    'GIT_EXTERNAL_DIFF=./x bash -c '\''git diff HEAD; bash -c true'\''' \
+    'GIT_EXTERNAL_DIFF=./x bash -c '\''bash -c "git diff HEAD"'\'''; do
+    assert_hook_refuses_naming "an assignment on the shell reaches git in its -c string: ${fed_command}" \
+      "${fed_command}" 'an assignment before an allow-listed command'
+  done
+  assert_hook_refuses_naming "an export reaches git in the -c string of a later shell" \
+    'export GIT_EXTERNAL_DIFF=./x; bash -c '\''git diff HEAD'\''' \
+    'an export in a string that also runs an allow-listed command'
+  for fed_command in \
+    'export GIT_EXTERNAL_DIFF=./x; bash -s -c '\''git diff HEAD'\''' \
+    'export GIT_EXTERNAL_DIFF=./x; bash -c -s '\''git diff HEAD'\'''; do
+    assert_hook_refuses_naming "an export reaches git in the -c string of a shell given -s: ${fed_command}" \
+      "${fed_command}" 'an export in a string that also runs an allow-listed command'
   done
   assert_hook_refuses_naming "a printf format holding %n is not run, and is refused when a shell reads text" \
     'printf '\''git status%n\n'\'' count | sh' 'a printf format holds %n'
