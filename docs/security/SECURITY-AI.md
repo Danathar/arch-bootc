@@ -955,7 +955,8 @@ must be described as such.
 ## Supply chain
 
 Everything this build consumes is pinned, and the pins are tracked so they move
-by reviewed pull request rather than silently:
+by reviewed pull request rather than silently (`bootc-dev/actions` is moved by
+hand):
 
 | Dependency | Pinned by | Tracked by |
 | --- | --- | --- |
@@ -966,6 +967,7 @@ by reviewed pull request rather than silently:
 | ShellCheck container | Version tag | Renovate custom manager |
 | cosign CLI, zizmor | Version string | Renovate custom managers |
 | `bcvk` (the boot test's VM tool) | Version string **and** tarball SHA-256 | Renovate custom manager |
+| `bootc-dev/actions` (host setup scripts for the build and boot test) | Commit SHA | Not tracked: moved by hand ([renovate.md](../renovate.md)) |
 
 Adding a new dependency of any kind — an action, a container image, a package
 source, a tool invoked in CI — means pinning it the same way and adding Renovate
@@ -990,7 +992,7 @@ risk with three carve-outs: **a digest that changes under the same version never
 for bootc, libselinux and chunkah, because it means the upstream tag was moved,
 **the same holds for actions pinned to a full release**,
 and **major `bootc-dev/bootc` bumps never automerge**,
-because a green build does not boot-test the image. Do not broaden the automerge
+because a green build does not test an install or an upgrade. Do not broaden the automerge
 scope or remove a carve-out.
 
 ## CI is an execution boundary

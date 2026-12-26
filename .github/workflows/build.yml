@@ -302,9 +302,10 @@ jobs:
     needs: [lint, test]
     runs-on: ubuntu-26.04
     # Green runs on main have landed between roughly 12 and 50 minutes,
-    # dominated by compiling bootc and by the rechunk step. 90 leaves room
-    # for a slow runner or a cold layer cache while still catching a real
-    # hang well before the 360-minute default would.
+    # dominated by compiling bootc and by the rechunk step. The boot step adds
+    # a few minutes, and at most 30 when both of its boots run into their time
+    # limit. 90 leaves room for that, a slow runner or a cold layer cache while
+    # still catching a real hang well before the 360-minute default would.
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -399,6 +400,50 @@ jobs:
             /usr/share/swift
           sudo docker image prune --all --force || true
           df -h
+
+      # The VM tools for the boot step below, three steps copied from
+      # boot-test.yml, which says why each is there and why bcvk is the version
+      # it is. tests/check-invariants.sh fails if the copies' active lines
+      # differ. They run before the build because the host setup has to come
+      # before anything touches podman, and before the login step so that none
+      # of these tools is installed with the registry credential on disk.
+      # boot-test.yml's storage step is not copied: this job has already freed
+      # the root filesystem.
+      - name: Prepare the host the way bcvk's CI does
+        env:
+          BOOTC_ACTIONS_SHA: f77e18eca58220a5f8e82a115d65ee5973fcec83
+          BOOTC_HOST_LIBVIRT: "true"
+        run: |
+          set -euo pipefail
+          git clone -q https://github.com/bootc-dev/actions "${RUNNER_TEMP}/bootc-actions"
+          git -C "${RUNNER_TEMP}/bootc-actions" checkout -q "${BOOTC_ACTIONS_SHA}"
+          bash "${RUNNER_TEMP}/bootc-actions/bootc-host-setup/ci/install-deps.sh"
+          bash "${RUNNER_TEMP}/bootc-actions/bootc-host-setup/ci/workarounds.sh"
+
+      - name: Give the runner user KVM
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Install the VM stack
+        run: |
+          set -euo pipefail
+          # The host setup script above also installs a bcvk with no checksum.
+          # Remove it, so only the verified copy below can ever run.
+          sudo rm -f /usr/local/bin/bcvk
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils virtiofsd skopeo
+          mkdir -p "${RUNNER_TEMP}/bin"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/bcvk.tar.gz" \
+            https://github.com/bootc-dev/bcvk/releases/download/v0.22.0/bcvk-x86_64-unknown-linux-gnu.tar.gz
+          echo "eb72198c0d36fab75bfcadbb6794a87afa6f496a4da6b1b34d27728243fa6474  ${RUNNER_TEMP}/bcvk.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/bcvk.tar.gz" -C "${RUNNER_TEMP}/bin" bcvk-x86_64-unknown-linux-gnu
+          mv "${RUNNER_TEMP}/bin/bcvk-x86_64-unknown-linux-gnu" "${RUNNER_TEMP}/bin/bcvk"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       - name: Log in to GHCR for the build cache and image signing
         # buildah resolves registry credentials in this order: REGISTRY_AUTH_FILE,
@@ -510,6 +555,36 @@ jobs:
         run: |
           buildah rm --all || true
           buildah prune -f || true
+
+      # Start the image once before anyone can pull it. On a pull request a
+      # failure turns this build red. On main it stops the job here, before the
+      # push, so `latest` stays on the last image that booted. Every event runs
+      # it: there is deliberately no `if:`.
+      #
+      # After the cache steps rather than straight after Build Image: the image
+      # in storage is then the one the rechunk step reads, the disk holds no
+      # intermediate layers, and a rerun after a runner fault can reuse the
+      # cache. What boots is the image before rechunking. The rechunked one is
+      # booted by boot-test.yml, once a day, after it is published.
+      - name: Boot the built image and check it
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+          WORK: ${{ runner.temp }}/boot-test
+        run: ./scripts/boot-test.sh --local --image "localhost/${IMAGE_NAME}:${DEFAULT_TAG}" --flavor "${FLAVOR}" --work "${WORK}"
+
+      # Only on failure, so that an artifact service fault cannot stop a
+      # publish. A passing boot leaves its result in the job summary.
+      - name: Upload boot logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-boot-${{ matrix.flavor }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/boot-test/result.json
+            ${{ runner.temp }}/boot-test/checks/
+            ${{ runner.temp }}/boot-test/boot-*/
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Rechunk image with chunkah
         id: rechunk

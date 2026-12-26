@@ -140,9 +140,16 @@ what execute, so a line in it cannot become a command.
 verify` on the shipped units, and a dangling-symlink check. A successful build
 therefore carries real signal beyond "the syntax parsed."
 
-It proves the image **builds**. It does not prove it boots, that first boot
-succeeds, that logins behave, or that `bootc upgrade` works from a previously
-deployed version. No pull request check boots the image. PR builds additionally
+**Every build boots the image it built.** After the build, each flavor starts
+once in a VM on the runner and is checked over SSH, with the same script and
+checks as the daily boot test below. On a pull request a failure turns the
+build red; on `main` it stops the job before the push, so `latest` stays on the
+last image that booted ([ci-cd.md](ci-cd.md#boot-test)).
+
+A green build therefore proves the image **builds and boots**. It does not
+prove that an installed system's first boot succeeds, that logins at the console
+or login screen behave, or that `bootc upgrade` works from a previously
+deployed version. PR builds additionally
 skip the rechunk, push, sign, signature-verify and move-`latest` steps, so a
 green PR check exercises less than a push to `main` does.
 
@@ -150,11 +157,11 @@ green PR check exercises less than a push to `main` does.
 published `:latest` in a VM once a day, after it is published, and checks over
 SSH that boot finished, NetworkManager and firewalld are active, the display
 manager is active on kde and xfce, and `bootc` runs
-([ci-cd.md](ci-cd.md#boot-test)). It finds a published image that no longer
-boots within a day; it does not stop one from being published, it boots
-ephemerally rather than from an installed disk, and it does not exercise
-first-boot setup or `bootc upgrade`. Those, and anything before publication,
-are still covered only by the manual VM procedure in [CLAUDE.md](../CLAUDE.md).
+([ci-cd.md](ci-cd.md#boot-test)). It covers what the boot in the build cannot:
+the rechunked image, as users pull it. It gates nothing. Both boot ephemerally
+rather than from an installed disk, and neither exercises first-boot setup or
+`bootc upgrade`. Those are still covered only by the manual VM procedure in
+[CLAUDE.md](../CLAUDE.md).
 
 **The bare-metal guard tests.** `tests/test-quickstart-baremetal.sh` covers the
 four functions in `scripts/quickstart.sh` whose only job is to refuse an install
@@ -277,7 +284,7 @@ from this pipeline; it says nothing about whether the contents are correct.
 **Renovate.** Keeps `bootc`, the base image digest, the pinned actions, and the
 cosign/chunkah/zizmor versions current, automerging once the PR build is green.
 The carve-outs matter: major `bootc-dev/bootc` bumps never automerge, because a
-green build does not boot-test the image and a breaking change to bootc's
+green build does not test an install or an upgrade and a breaking change to bootc's
 on-disk format or upgrade behavior would otherwise merge unattended. See
 [renovate.md](renovate.md).
 
@@ -339,11 +346,14 @@ rather than a default worth imposing: `permissions.defaultMode`, and
 
 Stated plainly so nobody mistakes silence for coverage:
 
-- **No boot test before publication, and no upgrade test in CI.** The largest
-  gap. The daily boot test boots what is already at `:latest`, from a
-  read-only root rather than an installed disk. Installed first boot, login
-  paths, and `bootc upgrade` from a deployed system are verified only by the
-  manual VM procedure in [CLAUDE.md](../CLAUDE.md).
+- **No install or upgrade test in CI.** The largest gap. The build and the
+  daily boot test both boot from a read-only root rather than an installed
+  disk. Installed first boot, login paths, and `bootc upgrade` from a deployed
+  system are verified only by the manual VM procedure in
+  [CLAUDE.md](../CLAUDE.md).
+- **The rechunked image is booted only after it is published.** The build boots
+  the image before rechunking. A fault the rechunk step introduces is found by
+  the daily boot test, within a day, not stopped.
 - **Coverage floors are line-based, not branch-based**, and bash-version
   sensitive as described above.
 - **`flow_baremetal`'s orchestration is exercised in dry-run only.** The four
@@ -458,11 +468,11 @@ Stated plainly so nobody mistakes silence for coverage:
   the review-state section appears for a pull request and not for an issue.
   No test lifts these bodies at all: `ShellCheck`, `Free runner disk space`,
   `Prune buildah build cache`, `Assert repository invariants` (in both the
-  build and the nightly workflow), `Run zizmor`, and the boot test's host
+  build and the nightly workflow), `Run zizmor`, and the boot tests' host
   setup: `Prepare the host the way bcvk's CI does`, `Give the runner user KVM`,
   `Install the VM stack`, `Put container storage on the larger disk` and
-  `Boot the image and check it`, which only calls the boot test script that
-  has its own test file, and `Edit changed lines and run their tests`, which
+  `Boot the image and check it` and `Boot the built image and check it`, which
+  only call the boot test script that has its own test file, and `Edit changed lines and run their tests`, which
   only calls the mutation check script that has its own test file.
   One more, `Run shell tests and enforce coverage floors`, is read for its
   `env:` block but never executed — it is the step that runs the suite, so
