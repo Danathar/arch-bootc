@@ -937,6 +937,10 @@ must be described as such.
   `source <(echo '...')` and `. /dev/stdin <<< '...'` are read the same way
   (#888). So is a script path under `/dev` or `/proc` that names an open
   descriptor, extra slashes and dots included (`source /dev/fd/3 3<<< '...'`, `bash /dev//stdin <<< '...'`).
+  An `exec` with no command leaves the text it opens to every later command, so
+  that text is read with each later shell, `source` or `.` as well
+  (`exec 3<<< '...'; bash <&3`, `exec {fd}<<< '...'; source /dev/fd/$fd`,
+  #894). Harmless text opened that way still passes.
   What that text leaves behind for a later command, such as a
   directory change or an export, is not followed. An assignment in front of a
   shell, or an export in the string, reaches the commands of the shell's `-c`

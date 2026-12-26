@@ -237,6 +237,18 @@ if ((settings_readable)); then
     'echo '\''git log --output=x'\'' | bash -s' \
     'echo '\''git log --output=x'\'' | bash -s -- arg' \
     'echo '\''git log --output=x'\'' | bash -so pipefail' \
+    'exec 3<<< '\''git log --output=x'\''; source /dev/fd/3' \
+    'exec 3<<< '\''git log --output=x'\''; . /dev/fd/3' \
+    'exec 3<<< '\''git log --output=x'\''; bash /dev/fd/3' \
+    'exec 3<<< '\''git log --output=x'\''; bash <&3' \
+    'exec <<< '\''git log --output=x'\''; bash' \
+    'exec <<< '\''git log --output=x'\'' && true && bash -s' \
+    'command exec 3<<< '\''git log --output=x'\''; bash <&3' \
+    'exec 3< <(echo '\''git log --output=x'\''); bash <&3' \
+    'exec {fd}<<< '\''git log --output=x'\''; source /dev/fd/$fd' \
+    'exec {fd}<<< '\''git log --output=x'\''; bash /dev/fd/${fd}' \
+    'exec 3<<< '\''git log --output=x'\''; exec 4<<< '\''echo hi'\''; bash <&3' \
+    'exec 3<<< '\''git log --output=x'\''; echo hi | bash /dev/fd/3' \
     'echo "echo '\''git log --output=x'\'' | sh" | bash'; do
     assert_hook_refuses_naming "text fed to a shell is refused as if it were typed: ${fed_command//$'\n'/ | }" \
       "${fed_command}" 'on its own that command is refused'
@@ -272,6 +284,13 @@ if ((settings_readable)); then
     'echo '\''git log --output=x'\'' | bash ./stdin' \
     'echo '\''git log --output=x'\'' | bash ./dev/1.sh' \
     'source /dev/fd/3 3<<< '\''git log -1'\''' \
+    'exec 3<<< '\''git log -1'\''; bash <&3' \
+    'exec 3<<< '\''git log -1'\''; source /dev/fd/3' \
+    'exec {fd}<<< '\''echo hi'\''; source /dev/fd/$fd' \
+    'exec 3<<< '\''git log --output=x'\''; cat <&3' \
+    'exec 3<<< '\''git log --output=x'\''; bash check.sh' \
+    'exec 3<<< '\''git log --output=x'\''; source ./lib.sh' \
+    'cat <<< '\''git log --output=x'\''; bash' \
     'echo '\''git log --output=x'\'' | tee source /dev/stdin' \
     'CI=1 bash -c '\''bash check.sh'\''' \
     'CI=1 bash -c '\''echo hi'\''; git log -1' \

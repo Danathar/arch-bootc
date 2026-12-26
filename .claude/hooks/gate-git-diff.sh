@@ -3650,7 +3650,12 @@ done
 # (`{ echo '...'; } | sh`, `bash <(echo '...')`). A here-document body is
 # among the words of the string and every scan above has read it. The `source`
 # and `.` builtins run such text in this shell (`source <(echo '...')`,
-# `. /dev/stdin <<< '...'`), so they are read as a shell is (#888).
+# `. /dev/stdin <<< '...'`), so they are read as a shell is (#888). An `exec`
+# with no command keeps what it opens for the rest of the shell (`exec 3<<<
+# '...'; bash <&3`), so its text is kept and read again with the text of every
+# later shell, `source` or `.` (#894). Which descriptor the later command reads
+# is not worked out, nor whether the `exec` stood in a subshell; both can only
+# over-refuse, and only when a shell reading all of that text would be refused.
 #
 # Not seen: text this string does not hold (a file, another program's output,
 # a variable's value), a redirection after a group (`{ bash; } <<< '...'`),
@@ -3689,8 +3694,10 @@ printf_text() {
 # substitution, standard input, or another descriptor (`source /dev/fd/3 3<<<
 # '...'`). The kernel reads `/dev//stdin`, `/dev/./stdin` and
 # `/dev/../dev/stdin` as the same file, so the path is matched by its `/dev/`
-# or `/proc/` and its last name, not by one spelling.
-descriptor_path_re='/(dev|proc)/(.*/)?(stdin|[0-9]+)$'
+# or `/proc/` and its last name, not by one spelling. The last name may be a
+# variable, which is how the descriptor `exec {fd}<<< '...'` picks is written
+# (`source /dev/fd/$fd`).
+descriptor_path_re='/(dev|proc)/(.*/)?(stdin|[0-9]+|[$][{]?[A-Za-z_][A-Za-z0-9_]*[}]?)$'
 names_descriptor() {
   [[ "$1" == '<(' || "$1" =~ ${descriptor_path_re} ]]
 }
@@ -3790,11 +3797,12 @@ close_fed_group() {
 # starts the shell somewhere else, an assignment in front of the shell
 # (`GIT_EXTERNAL_DIFF=./x bash <<< 'git diff HEAD'`), and an export.
 end_fed_command() {
-  local idx first=-1 assigned=0 sets_env=0 k out="${fed_in[fed_depth]}" printed script='' shell_string=''
+  local idx first=-1 assigned=0 sets_env=0 execs=0 k out="${fed_in[fed_depth]}" printed script='' shell_string=''
   local -a indices args=()
   [[ -n "${fed_stage[fed_depth]}${fed_extra[fed_depth]}" ]] || return
   read -r -a indices <<<"${fed_stage[fed_depth]}"
   for idx in "${indices[@]}"; do
+    ((${exec_names[idx]:-0})) && execs=1
     if ((first < 0 && ${command_names[idx]:-0})); then
       first=${idx}
     fi
@@ -3833,8 +3841,11 @@ end_fed_command() {
     break
   done
   out+="${fed_extra[fed_depth]}"
+  # An exec that names no command leaves its text open for later commands.
+  ((execs && first < 0)) && fed_exec+=$'\n'"${out}"
   if stdin_shell "${args[@]-}"; then
     ((fed_unread)) && refuse "${UNLISTED_PROGRAM_MSG} Here a printf format holds %n, which stores a number in a variable, or an indexed conversion, which only some printf programs read, so the text a shell reads is not worked out."
+    out+="${fed_exec}"
     # A here-document body was read above as commands run here, so only a
     # shell started somewhere else needs it again.
     for idx in "${!words[@]}"; do
@@ -3884,6 +3895,7 @@ fed_reader_text="${fed_reader_text//[\\\"\']/}"
 if [[ "${fed_reader_text}" =~ ${fed_reader_re} ]]; then
   fed_depth=0
   fed_unread=0 # some printf of this string has a format holding `%n`
+  fed_exec=''  # the text every exec with no command has opened so far
   fed_kind=('') fed_stage=('') fed_base=('') fed_in=('') fed_extra=('') fed_out=('')
   # One step past the end, where the last command ends.
   for ((idx = 0; idx <= ${#words[@]}; idx++)); do
