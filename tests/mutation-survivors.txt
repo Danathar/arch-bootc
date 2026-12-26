@@ -169,3 +169,9 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # that reading could make was already made by this one. The skip only saves
 # the second reading.
 .claude/hooks/gate-git-diff.sh	delete	((eval_is_map)) && [[ -z "${eval_text}" ]] && continue
+# With `||` a word holding no `$'...'` is taken apart too, and its pieces
+# unquote to the text the whole word does. The test only saves that walk. They
+# part only on a `$'` in a quote nothing closes, which bash does not run.
+.claude/hooks/gate-git-diff.sh	&&	while [[ "${rest}" == *"$'"* && "${rest}" =~ ${word_piece_re} ]]; do
+# read -a and mapfile make both arrays anyway, and the loop's list is expanded before a recursive call can overwrite it.
+.claude/hooks/gate-git-diff.sh	delete	local -a segments inner

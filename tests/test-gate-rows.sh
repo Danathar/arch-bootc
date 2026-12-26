@@ -130,6 +130,185 @@ if ((settings_readable)); then
     fi
   }
 
+  # Text piped or redirected into a shell that has no script of its own runs
+  # as though it were typed (#885), so it is refused for what it holds. These
+  # rows stand first because tests/mutation-check.sh stops at the first
+  # failure, and most edits of that reading are caught here.
+  # shellcheck disable=SC2016 # literal shell text, not run here
+  for fed_command in \
+    'echo '\''git log --output=x'\'' | bash' \
+    'echo '\''git diff /dev/null .env'\'' | /bin/sh' \
+    'echo -n '\''git log --output=x'\'' | bash' \
+    'echo -e '\''true\ngit log --output=x'\'' | bash' \
+    'X=1 echo '\''git log --output=x'\'' | bash' \
+    'command echo '\''git log --output=x'\'' | bash' \
+    'printf '\''git log --output=x\n'\'' | sh' \
+    'printf '\''git diff /dev/null .env\n'\'' | sh' \
+    'printf -- '\''git log --output=x\n'\'' | sh' \
+    '/usr/bin/printf '\''git log --output=x\n'\'' | sh' \
+    'printf '\''%s\n'\'' '\''git log --output=x'\'' | sh' \
+    'printf '\''%s\n'\'' '\''git status'\'' '\''git log --output=x'\'' | sh' \
+    'printf '\''%s %s\n'\'' git '\''log --output=x'\'' | sh' \
+    'printf '\''git %s\n'\'' '\''log --output=x'\'' | sh' \
+    'printf '\''%b'\'' '\''true\ngit log --output=x\n'\'' | sh' \
+    'printf '\''git\tlog --output=x\n'\'' | sh' \
+    'printf '\''git diff /dev/nu\\\nll .env\n'\'' | sh' \
+    'printf $'\''true\ngit log --output=x\n'\'' | sh' \
+    'printf '\''%s%s\n'\'' '\''git log --out'\'' '\''put=x'\'' | sh' \
+    'printf '\''true\012git log --output=x\n'\'' | sh' \
+    'printf '\''git log --outpu\x74=x\n'\'' | sh' \
+    'echo -e '\''true\x0agit log --output=x'\'' | bash' \
+    'bash <<< $'\''\x67it log --output=x'\''' \
+    'bash <<< $'\''echo 5%\ngit log --output=x'\''' \
+    'bash <<< $'\''true\cjgit log --output=x'\''' \
+    'echo $'\''true\cJgit log --output=x'\'' | bash' \
+    'bash <<< '\''true'\''$'\''\ngit log --output=x'\''' \
+    'bash <<< $'\''true\n'\''"git log --output=x"' \
+    'bash <<< ""$'\''\x67it log --output=x'\''' \
+    'echo '\''true'\''$'\''\n'\'''\''git log --output=x'\'' | bash' \
+    'echo '\''git log'\''$'\''\x20'\'''\''--output=x'\'' | bash' \
+    'bash <<< git\ log\ $'\''--output\x3dx'\''' \
+    'printf '\''%*s\n'\'' 0 '\''git log --output=x'\'' | sh' \
+    'printf '\''%.0sgit log --output=x\n'\'' foo | sh' \
+    'printf '\''%cit log --output=x\n'\'' gone | sh' \
+    'echo '\''git log --output=x'\'' | flock /tmp/sh sh' \
+    'echo '\''git log --output=x'\'' | flock /tmp/sh timeout 5 sh' \
+    'bash <<< '\''git log --output=x'\''' \
+    'bash <<< $'\''true\ngit log --output=x'\''' \
+    'cat <<< '\''git log --output=x'\'' | bash' \
+    'echo '\''git log --output=x'\'' | tee log.txt | bash' \
+    'echo '\''git log --output=x'\'' |& bash' \
+    $'echo \'git log --output=x\' |\nbash' \
+    'echo '\''git log --output=x'\'' | bash 2>/dev/null' \
+    'echo '\''git log --output=x'\'' | bash -e' \
+    'echo '\''git log --output=x'\'' | bash -s one' \
+    'echo '\''git log --output=x'\'' | bash -euo pipefail' \
+    'echo '\''git log --output=x'\'' | bash --rcfile rc --norc' \
+    'echo '\''git log --output=x'\'' | bash -' \
+    'echo '\''git log --output=x'\'' | bash /dev/stdin' \
+    'echo '\''git log --output=x'\'' | timeout 5 bash' \
+    'echo '\''git log --output=x'\'' | setarch x86_64 sh' \
+    'bash <(echo '\''git log --output=x'\'')' \
+    'bash < <(echo '\''git log --output=x'\'')' \
+    'echo `printf '\''git log --output=x'\''` | bash' \
+    'echo `bash <<< '\''git log --output=x'\''`' \
+    '(echo '\''git log --output=x'\'') | bash' \
+    '{ true; echo '\''git log --output=x'\''; } | bash' \
+    '{ echo '\''git log --output=x'\'' || echo ok; } | bash' \
+    '{ f() { :; }; echo '\''git log --output=x'\''; } | bash' \
+    'for i in 1 2; do echo '\''git log --output=x'\''; done | bash' \
+    'if true; then echo '\''git log --output=x'\''; fi | bash' \
+    'echo '\''git log --output=x'\'' | { bash; }' \
+    'echo '\''git log --output=x'\'' | { true; bash; }' \
+    '{ echo '\''cd /tmp'\''; echo '\''git diff -- x .env'\''; } | bash' \
+    'bash -c $'\''true\ngit log --output=x'\''' \
+    'bash -c '\''true'\''$'\''\ngit log --output=x'\''' \
+    'echo '\''git log --output=x'\'' | bash -c bash' \
+    'echo '\''git log --output=x'\'' | flock ./sh -c sh' \
+    'env printf '\''%s\n'\'' '\''git log --output=x'\'' | sh' \
+    'setarch x86_64 printf '\''git %s\n'\'' '\''log --output=x'\'' | sh' \
+    'setarch x86_64 echo '\''git log --output=x'\'' | sh' \
+    'echo '\''git log --output=x'\'' | tee printf | sh' \
+    'echo '\''git log --output=x'\'' | sh -c '\''true; exec bash'\''' \
+    'echo '\''git log --output=x'\'' | bash -c -e '\''(sh)'\''' \
+    'echo '\''git log --output=x'\'' | bash -eco pipefail bash' \
+    'echo "echo '\''git log --output=x'\'' | sh" | bash'; do
+    assert_hook_refuses_naming "text fed to a shell is refused as if it were typed: ${fed_command//$'\n'/ | }" \
+      "${fed_command}" 'on its own that command is refused'
+  done
+  # Harmless text, text no shell runs, and a shell with a program of its own.
+  # shellcheck disable=SC2016 # literal shell text, not run here
+  for fed_command in \
+    'printf '\''git log -1\n'\'' | sh' \
+    'printf '\''git log -1\n'\'' extra | sh' \
+    'echo git status | bash' \
+    'echo printf %n | sh' \
+    'bash <<< '\''echo hi'\''' \
+    'bash <<< $'\''git status\ngit log -1'\''' \
+    $'bash <<\'EOF\'\nset -e\ngit status\nEOF' \
+    'echo "it'\''s fine" | bash' \
+    'echo '\''git log --output=x'\''; bash' \
+    'echo '\''git log --output=x'\'' | tee notes.txt' \
+    'echo '\''git log --output=x'\'' | grep bash' \
+    'echo '\''git log --output=x'\'' | wc -l; bash' \
+    'echo '\''git log --output=x'\'' | wc -l; echo done | bash' \
+    '(echo '\''git log --output=x'\''); bash' \
+    '{ echo '\''git log --output=x'\''; } | cat; { echo ok; } | bash' \
+    'printf '\''git log --output=x\n'\'' | cat; printf '\''git log -1\n'\'' | sh' \
+    'echo '\''git log --output=x'\'' | bash check.sh' \
+    'echo '\''git log --output=x'\'' | bash check.sh sh' \
+    'echo '\''git log --output=x'\'' | setarch x86_64 bash check.sh' \
+    'printf '\''50%%name\n'\'' | sh' \
+    'printf '\''100%\n'\'' | sh' \
+    'printf '\''echo 5%%3$\n'\'' | sh' \
+    'X=1 bash <<< '\''echo hi'\''' \
+    'bash -s X=1 <<< '\''git status'\''' \
+    'echo '\''git log --output=x'\'' | bash -c cat' \
+    'echo '\''git log --output=x'\'' | bash -c '\''bash check.sh'\''' \
+    'echo '\''git log --output=x'\'' | bash -c' \
+    'bash -c $'\''git status\ngit log -1'\''' \
+    'echo '\''git log --output=x'\'' | shellcheck -s bash -' \
+    'echo '\''git log --output=x'\'' | gh pr create --label bash --body-file -' \
+    'printf -v line '\''git log --output=x'\'' | bash' \
+    'printf '\''%%s\n'\'' '\''git log --output=x'\'' | sh' \
+    'echo -e hi; echo '\''echo \ngit log --output=x'\'' | bash' \
+    'case x in x) echo '\''git log -1'\'' | bash ;; esac' \
+    $'env -C docs bash <<\'EOF\'\nls\nEOF'; do
+    assert_hook_permits "harmless text fed to a shell, or text no shell runs, is unprompted: ${fed_command//$'\n'/ | }" \
+      "${fed_command}"
+  done
+  # Read alone, each text passes; the string around it is what is refused.
+  for fed_command in \
+    'cd /tmp && echo '\''git diff -- x .env'\'' | bash' \
+    'echo '\''git diff -- x .env'\'' | env -C /tmp bash' \
+    'env -C /tmp bash <<< '\''git diff -- x .env'\''' \
+    $'env -C /tmp bash <<\'EOF\'\ngit diff -- x .env\nEOF' \
+    'systemd-run --user --pipe bash <<< '\''git diff -- x .env'\'''; do
+    assert_hook_refuses_naming "text fed to a shell outside the checkout is refused: ${fed_command//$'\n'/ | }" \
+      "${fed_command}" 'a directory change in this string'
+  done
+  for fed_command in \
+    'GIT_EXTERNAL_DIFF=./x bash <<< '\''git diff HEAD'\''' \
+    'echo '\''git diff HEAD'\'' | GIT_EXTERNAL_DIFF=./x bash' \
+    'echo '\''git diff HEAD'\'' | env GIT_EXTERNAL_DIFF=./x bash' \
+    $'GIT_EXTERNAL_DIFF=./x bash <<\'EOF\'\ngit diff HEAD\nEOF'; do
+    assert_hook_refuses_naming "an assignment on the shell reaches git in the text fed to it: ${fed_command//$'\n'/ | }" \
+      "${fed_command}" 'an assignment before an allow-listed command'
+  done
+  assert_hook_refuses_naming "a printf format holding %n is not run, and is refused when a shell reads text" \
+    'printf '\''git status%n\n'\'' count | sh' 'a printf format holds %n'
+  # shellcheck disable=SC2016 # literal shell text, not run here
+  for fed_command in \
+    '/usr/bin/printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' \
+    'printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' \
+    '/usr/bin/printf '\''%*2$s\n'\'' '\''git log --output=x'\'' 1 | sh' \
+    '/usr/bin/printf '\''%.*2$s\n'\'' '\''git log --output=x'\'' 99 | sh' \
+    'setarch x86_64 printf '\''%1$s\n'\'' '\''git status'\'' | sh'; do
+    assert_hook_refuses_naming "an indexed printf format is refused when a shell reads text: ${fed_command}" \
+      "${fed_command}" 'or an indexed conversion'
+  done
+  # shellcheck disable=SC2016 # literal shell text, not run here
+  assert_hook_refuses_naming "env printf with an indexed format is refused" \
+    'env printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' 'blocked:'
+  for fed_command in \
+    'echo '\''git diff HEAD'\'' | setarch x86_64 env GIT_EXTERNAL_DIFF=./x bash' \
+    'echo '\''git diff HEAD'\'' | setsid env GIT_EXTERNAL_DIFF=./x bash' \
+    'echo '\''git diff HEAD'\'' | setarch x86_64 sudo GIT_EXTERNAL_DIFF=./x bash' \
+    'echo '\''git diff HEAD'\'' | flock /tmp/sh env GIT_EXTERNAL_DIFF=./x sh' \
+    'setarch x86_64 env GIT_EXTERNAL_DIFF=./x git diff HEAD' \
+    'setsid env GIT_EXTERNAL_DIFF=./x git diff HEAD' \
+    'setarch x86_64 sudo GIT_EXTERNAL_DIFF=./x git diff HEAD'; do
+    assert_hook_refuses_naming "an assignment behind another program reaches git: ${fed_command}" \
+      "${fed_command}" 'an assignment before an allow-listed command'
+  done
+  assert_hook_permits "env behind another program with no assignment is unprompted" \
+    'setarch x86_64 env git diff HEAD'
+  assert_hook_permits "an operand shaped like an assignment is no environment" \
+    'echo '\''git status'\'' | setarch x86_64 bash -s X=1'
+  assert_hook_refuses_naming "an export reaches git in the text fed to a shell" \
+    'export GIT_EXTERNAL_DIFF=./x; echo '\''git diff HEAD'\'' | bash' \
+    'an export in a string that also runs an allow-listed command'
+
   # The strings are inspected, not executed: comments, parameter expansions
   # and backtick escapes can conceal a protected command in quoted text.
   # shellcheck disable=SC2016,SC1003 # literal shell text, including backslashes
@@ -1643,7 +1822,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="77adbc3fce2131189164d78fe775e0317b5a697b8e0e65a653640f6606ec38d2"
+CORPUS_SHA256="2567db9c8f3231750bde2ba9d372cad557960b2432754b7c7a718a4efb820dcb"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
@@ -1908,6 +2087,8 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
     'plain-file read|plain file'
     'redirection|redirection'
     'shell expansion|brace'
+    'shell standard input|here-string'
+    'shell standard input|standard input'
     'unlisted program|setarch'
     'wrapper|wrapper'
     'write through git|--output='
