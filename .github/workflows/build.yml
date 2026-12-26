@@ -690,8 +690,21 @@ jobs:
           PUSH_DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
-          cosign verify --key cosign.pub --new-bundle-format=false \
-            "${IMAGE_REGISTRY}/${IMAGE_NAME}@${PUSH_DIGEST}" > /dev/null
+          # GHCR can answer "no signatures found" for a moment after the
+          # signature was written (run 51827910268), so that answer, cosign's
+          # exit status 10, is read again before it counts. Any other failure,
+          # such as a signature made with another key (12), counts at once.
+          delays=(5 15 30)
+          for ((i = 0; i <= ${#delays[@]}; i++)); do
+            status=0
+            cosign verify --key cosign.pub --new-bundle-format=false \
+              "${IMAGE_REGISTRY}/${IMAGE_NAME}@${PUSH_DIGEST}" > /dev/null || status=$?
+            ((status == 10 && i < ${#delays[@]})) || break
+            sleep "${delays[i]}"
+          done
+          if ((status != 0)); then
+            exit "${status}"
+          fi
           echo "Signature verifies against cosign.pub"
 
       # Copied server-side from the signed digest; --preserve-digests makes
