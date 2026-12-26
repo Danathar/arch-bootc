@@ -17,6 +17,11 @@ name: Boot test
 # user would pull right now: the image, or the runner that could not boot it
 # (docs/ai-ops-runbook.md says how to tell). auto-issues.yml turns a red
 # scheduled run into an issue.
+#
+# The second job, `upgrade`, installs an older published build of each flavor to
+# a disk file, upgrades it to `:latest` and checks it again
+# (scripts/upgrade-test.sh). A read-only boot cannot see a system that is unable
+# to update itself.
 
 on:
   # On a clock, not on `workflow_run` after build.yml. A `workflow_run` start
@@ -30,6 +35,13 @@ on:
   # most an hour, so auto-issues.yml at 13:17 reads it after it is done.
   schedule:
     - cron: "7 12 * * *"
+  # A pull request that changes the upgrade test runs it, on the images already
+  # published, so a change to it is not first tried after it merges. The boot
+  # job skips pull requests: build.yml boots what they build.
+  pull_request:
+    paths:
+      - ".github/workflows/boot-test.yml"
+      - "scripts/upgrade-test.sh"
   workflow_dispatch:
     inputs:
       flavor:
@@ -44,12 +56,14 @@ on:
         default: all
 
 concurrency:
-  group: ${{ github.workflow }}
+  # By ref, so a pull request never holds up or replaces the daily run.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   boot:
     name: Boot ${{ matrix.flavor }}
+    if: github.event_name != 'pull_request'
     # Schedules run on the default branch only, so `:latest` is the image
     # build.yml publishes from main.
     # 26.04 ships podman 5 and a QEMU and virtiofsd new enough for bcvk.
@@ -149,5 +163,95 @@ jobs:
             ${{ env.WORK }}/result.json
             ${{ env.WORK }}/checks/
             ${{ env.WORK }}/boot-*/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  upgrade:
+    name: Upgrade ${{ matrix.flavor }}
+    runs-on: ubuntu-26.04
+    # Two boots of ten to twenty minutes at worst, plus a pull, an install and
+    # the guest's own download. It still ends before auto-issues.yml at 13:17.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: ${{ fromJSON((inputs.flavor == '' || inputs.flavor == 'all') && '["base","kde","xfce"]' || format('["{0}"]', inputs.flavor)) }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The boot job's first two setup steps; the reasons are there, and
+      # tests/check-invariants.sh fails if the copies differ. The first also
+      # frees disk space. scripts/upgrade-test.sh runs QEMU directly, so bcvk is
+      # not installed.
+      - name: Prepare the host the way bcvk's CI does
+        env:
+          BOOTC_ACTIONS_SHA: f77e18eca58220a5f8e82a115d65ee5973fcec83
+          BOOTC_HOST_LIBVIRT: "true"
+        run: |
+          set -euo pipefail
+          git clone -q https://github.com/bootc-dev/actions "${RUNNER_TEMP}/bootc-actions"
+          git -C "${RUNNER_TEMP}/bootc-actions" checkout -q "${BOOTC_ACTIONS_SHA}"
+          bash "${RUNNER_TEMP}/bootc-actions/bootc-host-setup/ci/install-deps.sh"
+          bash "${RUNNER_TEMP}/bootc-actions/bootc-host-setup/ci/workarounds.sh"
+
+      - name: Give the runner user KVM
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Install QEMU and the installer's tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf skopeo jq xorriso openssl openssh-client
+
+      # The disk ends up holding two deployments, and podman's storage holds the
+      # older image until the install is done. Whether that fits for kde is what
+      # the numbers printed here are for.
+      - name: Put the disk file on the larger disk
+        run: |
+          set -euo pipefail
+          df -h / /mnt 2>/dev/null || df -h /
+          work="${GITHUB_WORKSPACE}/upgrade-test"
+          if [ -d /mnt ] && [ "$(df --output=avail -B1 /mnt | tail -1)" -gt "$(df --output=avail -B1 / | tail -1)" ]; then
+            work=/mnt/upgrade-test
+            sudo mkdir -p "${work}"
+            sudo chown "$(id -u):$(id -g)" "${work}"
+          fi
+          echo "WORK=${work}" >> "${GITHUB_ENV}"
+
+      # tests/check-invariants.sh and docs/strategy.md find the upgrade test by
+      # the command in this name.
+      - name: Install an older build, run bootc upgrade, reboot and check it
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}-${{ matrix.flavor }}:latest
+        run: ./scripts/upgrade-test.sh --image "${IMAGE,,}" --flavor "${FLAVOR}" --work "${WORK}"
+
+      - name: Show the disk space left
+        if: always()
+        run: df -h
+
+      # Not the key, the seed or the disk: only what explains a failure.
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upgrade-test-${{ matrix.flavor }}-${{ github.run_id }}
+          path: |
+            ${{ env.WORK }}/checks.log
+            ${{ env.WORK }}/console.log
+            ${{ env.WORK }}/journal.log
+            ${{ env.WORK }}/qemu.log
           if-no-files-found: ignore
           retention-days: 30

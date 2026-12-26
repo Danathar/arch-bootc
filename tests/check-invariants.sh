@@ -3105,6 +3105,8 @@ else
   done
   assert_equal "the documented loopback install runs the flags the quickstart runs" \
     "${doc_loopback_flags}" "${quickstart_loopback_flags}"
+  assert_equal "the upgrade test installs with the documented loopback flags" \
+    "$(bootc_install_flags loopback <scripts/upgrade-test.sh)" "${doc_loopback_flags}"
   assert_equal "the documented bare-metal install runs the flags the quickstart runs" \
     "${doc_device_flags}" "${quickstart_device_flags}"
 fi
@@ -7559,8 +7561,8 @@ fi
 # anything, so the sentence describing it survives the work that ended it.
 
 # "Every build boots the image it built": a workflow a pull request runs still
-# starts a VM, and the document still says so. "Nothing in CI installs the
-# image to a disk": that claim is about something that must not exist.
+# starts a VM, and the document still says so. The gaps section also says which
+# install and upgrade test exists, so it has to name the script a workflow runs.
 quality_boot_hits=""
 quality_install_hits=""
 for quality_workflow in "${quality_workflows[@]+"${quality_workflows[@]}"}"; do
@@ -7569,11 +7571,9 @@ for quality_workflow in "${quality_workflows[@]+"${quality_workflows[@]}"}"; do
       quality_boot_hits+="${quality_workflow}:${quality_hit} "
     done < <(grep -nE 'virt-install|qemu-system|bcvk|bootc install' "${quality_workflow}" | grep -v '^[0-9]*:[[:space:]]*#')
   fi
-  # "from a read-only root rather than an installed disk": no workflow installs
-  # the image anywhere, on any trigger.
   while IFS= read -r quality_hit; do
     quality_install_hits+="${quality_workflow}:${quality_hit} "
-  done < <(grep -nE 'virt-install|bootc install' "${quality_workflow}" | grep -v '^[0-9]*:[[:space:]]*#')
+  done < <(grep -nE 'virt-install|bootc install|run: \./scripts/upgrade-test\.sh' "${quality_workflow}" | grep -v '^[0-9]*:[[:space:]]*#')
 done
 assert_present "the document says every build boots the image it built" \
   "${QUALITY_DOC}" '\*\*Every build boots the image it built\.\*\*'
@@ -7583,12 +7583,10 @@ else
   fail "a workflow a pull request runs boots the image, as the document says" \
     "no active line in a pull_request workflow names a VM tool"
 fi
-if [[ -z "${quality_install_hits}" ]]; then
-  pass "no CI job installs the image to a disk, as the gaps section says"
-else
-  fail "no CI job installs the image to a disk, as the gaps section says" \
-    "a workflow now installs the image, and the gaps section still says nothing does: ${quality_install_hits}"
-fi
+quality_gaps="$(awk '/^## Where the gaps are$/ { on = 1; next } on && /^## / { exit } on' "${QUALITY_DOC}")"
+assert_equal "the gaps section names scripts/upgrade-test.sh exactly while a workflow installs the image with it" \
+  "$(grep -qF 'scripts/upgrade-test.sh' <<<"${quality_gaps}" && echo named || echo absent)" \
+  "$([[ -n "${quality_install_hits}" ]] && echo named || echo absent)"
 
 # "PR builds additionally skip the rechunk, push, sign, signature-verify and
 # move-`latest` steps, so a green PR check exercises less than a push to `main`
@@ -9174,7 +9172,7 @@ cicd_boot_options="$(awk '
     in_options { exit }
   ' "${cicd_boot_workflow}" | grep -vx all | sort | tr '\n' ' ' | sed 's/ $//')"
 cicd_boot_daily="$(grep -oE "'\[\"[a-z0-9\",-]*\"\]'" "${cicd_boot_workflow}" |
-  tr -d "'[]\"" | tr ',' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
+  tr -d "'[]\"" | tr ',' '\n' | sort -u | tr '\n' ' ' | sed 's/ $//')"
 cicd_boot_script="$(awk '
     /^case "\$\{flavor\}" in$/ { in_case = 1; next }
     in_case && /^esac$/ { exit }
@@ -9279,6 +9277,31 @@ Prepare the host the way bcvk's CI does
 Give the runner user KVM
 Install the VM stack
 CICD_VM_SETUP
+# The upgrade job (#889) runs the same flavors after the same host setup. Its
+# failure has to fail the run, on a pull request too, so nothing in it may be
+# skipped or allowed to fail.
+cicd_upgrade_job="$(cicd_job "${cicd_boot_workflow}" upgrade | grep -Ev '^[[:space:]]*#')"
+assert_equal "the upgrade job upgrades the flavors the boot job boots" \
+  "$(sed -n 's/^        flavor: //p' <<<"${cicd_upgrade_job}")" "${cicd_boot_matrix}"
+assert_equal "no upgrade job step may fail quietly, and only the two log steps have an if:" \
+  "$(grep -E 'continue-on-error|^ +if:' <<<"${cicd_upgrade_job}" | tr -s ' ' | tr '\n' ',')" " if: always(), if: always(),"
+cicd_upgrade_step="$(awk '
+    /^      - / { grab = /^      - name: Install an older build, run bootc upgrade, reboot and check it$/; next }
+    grab && NF
+  ' <<<"${cicd_upgrade_job}")"
+# shellcheck disable=SC2016 # literal GitHub expressions and shell expansions
+assert_equal "the upgrade step upgrades the published image of its matrix flavor" \
+  "${cicd_upgrade_step}" \
+  "${cicd_boot_step/boot-test.sh/upgrade-test.sh}"
+for cicd_setup_name in "Prepare the host" "Give the runner"; do
+  cicd_setup_daily="$(cicd_step "${cicd_boot_job}" "$(grep -oE "${cicd_setup_name}.*" <<<"${cicd_boot_job}" | head -n 1)")"
+  assert_equal "the upgrade job runs the boot job's setup step unchanged: ${cicd_setup_name}" \
+    "$(cicd_step "${cicd_upgrade_job}" "$(grep -oE "${cicd_setup_name}.*" <<<"${cicd_upgrade_job}" | head -n 1)")" \
+    "${cicd_setup_daily:-no such step in the boot job}"
+done
+assert_equal "a pull request starts boot-test.yml only when the upgrade test's own files change" \
+  "$(cicd_trigger_paths "${cicd_boot_workflow}" pull_request | tr '\n' ' ')" \
+  ".github/workflows/boot-test.yml scripts/upgrade-test.sh "
 
 fi
 
@@ -11610,8 +11633,16 @@ else
     assert_equal "${STATUS_DOC}'s upgrade criterion is open while no workflow runs bootc upgrade or switch" \
       "${status_upgrade_box}" "open"
   else
-    fail "${STATUS_DOC}'s upgrade criterion is open while no workflow runs bootc upgrade or switch" \
-      "a workflow now upgrades a deployment (${status_upgrade_hits}); update the Project status section and tick the box"
+    # A test that has never passed proves nothing, and no file here can show
+    # that it has. So the box may stay open beside the test only while the
+    # section says why, and that sentence goes when the box is ticked.
+    if grep -qF 'no run of it has passed yet' <<<"$(tr '\n' ' ' <<<"${status_section}" | tr -s ' ')"; then
+      status_upgrade_expected="open"
+    else
+      status_upgrade_expected="ticked"
+    fi
+    assert_equal "${STATUS_DOC}'s upgrade criterion is ticked once a workflow upgrades a deployment, or open while the section says no run of it has passed yet" \
+      "${status_upgrade_box}" "${status_upgrade_expected}"
   fi
 
   # The prose statement the boxes back. Joined to both hit lists: it is true

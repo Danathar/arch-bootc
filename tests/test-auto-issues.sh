@@ -545,7 +545,7 @@ assert_equal "a failed boot test opens exactly one issue, named for the boot tes
   "issue create --repo Danathar/arch-bootc --title Scheduled run of the boot test failed on main --body-file" \
   "$(writes | sed -E 's/ [^ ]+$//')"
 assert_contains "the issue says what a failed boot test means, and where to read about it" "$(body_of create)" \
-  "A published flavor did not boot in a VM, or booted with a check failing; that is the image users pull now. The run summary names the flavor and the check. See docs/ci-cd.md, section \"Boot test\"."
+  "A published flavor did not boot in a VM, or booted with a check failing, or an older build could not upgrade to it; that is the image users pull now. The run summary names the flavor and the check. See docs/ci-cd.md, section \"Boot test\"."
 
 # --- No scheduled run at all, and an API failure ------------------------------
 reset_fixtures

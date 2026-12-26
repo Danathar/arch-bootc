@@ -50,7 +50,7 @@ the daily scheduled build and a manual dispatch also build, publish and sign
 | `.github/workflows/agent-audit.yml` | `Agent audit trail` | Monthly on the 1st, 05:23 UTC, manual | [Agent audit](#githubworkflowsagent-audityml) |
 | `.github/workflows/agent-signature.yml` | `Agent PR signature` | Agent PRs opened, reopened, pushed to | [Agent signature](#githubworkflowsagent-signatureyml) |
 | `.github/workflows/auto-issues.yml` | `File issues for failed scheduled runs` | Daily 13:17 UTC, manual | [Auto issues](#githubworkflowsauto-issuesyml) |
-| `.github/workflows/boot-test.yml` | `Boot test` | Daily 12:07 UTC, manual | [Boot test](#githubworkflowsboot-testyml) |
+| `.github/workflows/boot-test.yml` | `Boot test` | Daily 12:07 UTC, manual, PRs editing the upgrade test | [Boot test](#githubworkflowsboot-testyml) |
 
 What each signal proves, and what it cannot see, is in
 [quality.md](quality.md#the-dashboard). Read that before deciding a green check
@@ -220,7 +220,7 @@ Detail: [ci-cd.md](ci-cd.md#auto-issues-for-failed-scheduled-runs).
 
 ## `.github/workflows/boot-test.yml`
 
-`Boot test`, one job (`boot`), run once per flavor. It boots each flavor's
+`Boot test`, two jobs: `boot` and `upgrade`, each run once per flavor. `boot` boots each flavor's
 published `:latest` in a VM with `bcvk` on the runner and checks it over SSH;
 it gates nothing and changes nothing. The checking step is
 `Boot the image and check it`, which runs `scripts/boot-test.sh`. The job
@@ -236,6 +236,18 @@ summary and the `boot-test-<flavor>-<run id>` artifact (`result.json`,
   journal first: a kernel panic or an emergency shell there is the image.
 - A failure in an earlier step (host setup, `Install the VM stack`, the pull)
   is the runner or the network, not the image.
+
+`upgrade` installs an older published build to a disk file and upgrades it to
+`:latest` (`scripts/upgrade-test.sh`). Its last `error:` line names the step
+that failed, and the `upgrade-test-<flavor>-<run id>` artifact holds the
+console log and, when the guest still answered, its journal:
+
+- `after bootc upgrade and a reboot the system runs ...` means installed
+  systems do not reach `:latest`. First rule out a publish that moved `:latest`
+  while the job ran.
+- `no login as upgradetest over SSH after ...` means that boot failed. Read the
+  console log.
+- `bootc install failed` with `No space left on device` is the runner's disk.
 
 Failed units are listed and not judged. Re-running or dispatching it is an
 Actions write: ask the maintainer. Detail: [ci-cd.md](ci-cd.md#boot-test).

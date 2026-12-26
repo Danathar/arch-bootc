@@ -111,6 +111,9 @@ job belongs here unless every pull request gets it.
   `if:`.
 - `Apply path labels` classifies a change rather than checking it, and its `if:`
   skips pull requests from forks.
+- `Boot ${{ matrix.flavor }}` is skipped on every pull request by its `if:`.
+- `Upgrade ${{ matrix.flavor }}` runs only in `boot-test.yml`, and only for a
+  pull request that edits the upgrade test. It tests published images.
 - `Scan workflows with zizmor` runs only when `.github/workflows/**` changes.
 - `Repository invariants` runs on a pull request only when
   `nightly-compliance.yml` itself changes. The same checks run in

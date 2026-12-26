@@ -815,7 +815,7 @@ runs on a clock rather than with `workflow_run` after `build.yml`, because
 the published result of a push to `main` is booted the next day, with that
 day's build. It reports and gates nothing: by the time it runs, `latest` has already moved.
 
-One job, `boot`, runs once per flavor on `ubuntu-26.04` with a `fail-fast:
+The `boot` job runs once per flavor on `ubuntu-26.04` with a `fail-fast:
 false` matrix. It prepares the host the way bcvk's own CI does, gives the
 runner user `/dev/kvm`, installs QEMU, virtiofsd and the pinned bcvk release
 (checked by sha256), moves container storage to the larger disk, and runs
@@ -873,6 +873,34 @@ pager and `--wait` settings, and what the two injected units run.
 
 The boot in the build is what ticks the README's first criterion. Neither boot
 installs the image or upgrades a system, which the second one asks for.
+
+**After an install and an upgrade.** The `upgrade` job in the same workflow
+runs `scripts/upgrade-test.sh` once per flavor. The script:
+
+1. Resolves `:latest`, and picks the newest `YYYYMMDD` tag with a different
+   digest. If there is none it fails, because nothing was tested.
+2. Installs that older digest to a raw disk file with the flags
+   [installation.md](installation.md) documents, `--target-imgref` included.
+   `tests/check-invariants.sh` compares the two.
+3. Boots the disk in QEMU under UEFI, with the cloud-init seed
+   `scripts/quickstart.sh` writes, and logs in over SSH as the user it creates.
+4. Runs `sudo bootc upgrade` and reboots.
+5. Checks that the running digest is the one step 1 resolved, then runs the
+   checks in the table above, which `scripts/boot-test.sh --print-checks` gives
+   it.
+
+A system installed without `--target-imgref` follows a digest that never
+changes, so step 5 fails for it. If a publish moves `:latest` during the run,
+step 5 fails too, and the next run answers.
+
+It runs daily with the boot test, and on a pull request that changes
+`boot-test.yml` or the script. There it tests the published images, not
+anything the pull request builds. It is not a required check. Its token is
+`contents: read`, and it reads no secret. On a real runner no run of it has
+passed yet, and whether the disk has room for two kde deployments is not known,
+so the README's second criterion stays open. `tests/test-upgrade-test.sh` runs
+the script against stubs, one case being the install without
+`--target-imgref`.
 
 ## Auto issues for failed scheduled runs
 

@@ -101,7 +101,7 @@ jobs:
                 ;;
               boot-test.yml)
                 what="the boot test"
-                impact="A published flavor did not boot in a VM, or booted with a check failing; that is the image users pull now. The run summary names the flavor and the check. See docs/ci-cd.md, section \"Boot test\"."
+                impact="A published flavor did not boot in a VM, or booted with a check failing, or an older build could not upgrade to it; that is the image users pull now. The run summary names the flavor and the check. See docs/ci-cd.md, section \"Boot test\"."
                 ;;
             esac
             marker="<!-- auto-issues:${workflow} -->"

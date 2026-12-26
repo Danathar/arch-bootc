@@ -237,9 +237,10 @@ XFCE=(--image ghcr.io/danathar/arch-bootc-xfce:latest --flavor xfce)
 output="$(run_boot -- --help)"
 assert_status "--help exits 0" 0 "$?"
 assert_contains "--help explains the exit codes" "${output}" "Exit status:"
-assert_contains "--help shows how to call it" "${output}" "Usage: boot-test.sh --image REF --flavor FLAVOR [--local] [--work DIR]"
+assert_contains "--help shows how to call it" "${output}" "Usage: boot-test.sh --image REF --flavor FLAVOR [--local] [--print-checks] [--work DIR]"
 assert_contains "--help says what it does" "${output}" "Boot an arch-bootc image in a throwaway VM"
 assert_contains "--help explains --local" "${output}" "--local          REF is already in local container storage"
+assert_contains "--help explains --print-checks" "${output}" "--print-checks   Print the script the guest would run and exit. Boot nothing."
 assert_contains "--help says --local asks no registry" "${output}" "contact no registry"
 
 output="$(run_boot -- --flavor kde)"
@@ -269,6 +270,9 @@ else
   output="$(run_boot -- "${BASE[@]}")"
   assert_status "a missing bcvk is a setup error" 2 "$?"
   assert_contains "the missing tool is named" "${output}" "bcvk is required"
+  # upgrade-test.sh asks for the checks on a runner that has no bcvk.
+  output="$(run_boot -- "${BASE[@]}" --print-checks)"
+  assert_status "--print-checks needs no bcvk" 0 "$?"
   mv "${STUB_DIR}/bcvk.hidden" "${STUB_DIR}/bcvk"
 fi
 
@@ -316,6 +320,12 @@ assert_equal "degraded counts as a finished boot" "pass degraded" \
 assert_equal "failed units are recorded" "bootloader-update.service" "$(result '.report.failed_units | join(" ")')"
 # shellcheck disable=SC2016 # the backticks are the summary's own markup
 assert_contains "failed units are listed as not judged" "${output}" 'Failed units (not judged): `bootloader-update.service`'
+printed="$(run_boot -- "${KDE[@]}" --print-checks)"
+assert_status "--print-checks exits 0" 0 "$?"
+assert_equal "--print-checks boots nothing" "0" "$(bcvk_calls)"
+output="$(run_boot GUEST_STATE=degraded GUEST_FAILED_UNITS=bootloader-update.service -- "${KDE[@]}")"
+assert_equal "--print-checks prints the script the guest runs" \
+  "$(cat "${WORK_DIR}/work/checks/checks.sh")" "${printed}"
 assert_equal "the kernel is read back from the guest" "$(uname -r)" "$(result .report.kernel)"
 assert_equal "the systemd state is read back from the guest" "degraded" "$(result .report.state)"
 # shellcheck disable=SC2016 # the backticks are the summary's own markup

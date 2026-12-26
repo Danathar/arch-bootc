@@ -97,8 +97,9 @@ What beta means here:
   that happens before publishing, so an image that does not boot is not
   published. A pull request can still merge while its image build is red. Once
   a day the boot test (`boot-test.yml`) does the same to the published
-  `:latest`. Nothing in CI runs installed first boot or upgrades a deployed
-  system to the new image; those are checked by hand.
+  `:latest`. A second job there installs an older build to a disk, starts it
+  and upgrades it to `:latest`. It is new and no run of it has passed yet, so
+  installed first boot and upgrades still count as checked by hand only.
   [Quality signals](docs/quality.md#where-the-gaps-are) lists every gap.
 - **No release tag is kept for good.** Installs follow `:latest`, so every
   merge to `main` reaches every system on its next upgrade. Each publish also
