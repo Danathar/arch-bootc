@@ -90,8 +90,9 @@ This is where reviews most often need to push back.
 
 - [ ] The PR states the exact commands run and what they printed.
 - [ ] Static checks, builds, and VM boots are distinguished from each other. A
-      green PR check proves the image **builds** — PR builds skip rechunk, push,
-      and sign, and no pull request check boots the image.
+      green image build proves the image **builds and boots** once in a VM. PR
+      builds skip rechunk, push, and sign, and nothing in CI installs or
+      upgrades a system.
 - [ ] Skipped and inconclusive checks are listed. A stated gap is fine; an
       implied pass is not.
 - [ ] Claims about a VM test name the artifact tested and confirm its revision

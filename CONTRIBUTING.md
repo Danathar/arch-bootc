@@ -150,9 +150,10 @@ What reviewers look for is written down in
 [docs/review-rubric.md](docs/review-rubric.md). Reading it before you open the
 PR is usually faster than finding out in review.
 
-A green PR check proves the image **builds**. PR builds deliberately skip the
-rechunk, push, and sign steps, and no pull request check boots the image, so a
-green check is not evidence that it boots or upgrades cleanly. Say which of
+A green image build proves the image **builds and boots** once in a VM. PR
+builds deliberately skip the rechunk, push, and sign steps, and nothing in CI
+installs or upgrades a system, so a green check is not evidence that it installs
+or upgrades cleanly. Say which of
 those you actually verified.
 
 ## If you are an AI agent working in this repository

@@ -34,11 +34,12 @@ checked-out tree, so run them in a clone at the commit you mean to measure.
 
 **CI boots the built** image in a VM on every pull request: an active workflow
 line that starts one. No output means no workflow boots anything. A hit has to
-be read: the box needs it in a workflow that runs on `pull_request`, and
-`boot-test.yml` is not one. It boots the published `:latest` once a day. The
-pattern is the one `tests/check-invariants.sh` uses to keep the README's first
-box open while no pull request workflow boots a VM; that script's own match
-also skips commented lines, so a hit here that is only a comment is not a job.
+be read: the box needs it in a workflow that runs on `pull_request`.
+`build.yml` is one, and `boot-test.yml`, which boots the published `:latest`
+once a day, is not. The pattern is the one `tests/check-invariants.sh` uses to
+keep the README's first box ticked only while a pull request workflow boots a
+VM; that script's own match also skips commented lines, so a hit here that is
+only a comment is not a job.
 
 ```bash
 git grep -nE 'qemu-system|virt-install|virsh[[:space:]]|systemd-vmspawn|bcvk' -- .github/workflows

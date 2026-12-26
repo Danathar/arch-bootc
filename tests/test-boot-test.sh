@@ -81,6 +81,7 @@ assert_equal() {
 }
 
 DIGEST="sha256:$(printf '%064d' 7 | tr 0 a)"
+IMAGE_ID="$(printf '%064d' 9 | tr 0 b)"
 REVISION="0123456789abcdef0123456789abcdef01234567"
 
 # skopeo answers `inspect --format` with the digest and revision the test set.
@@ -99,6 +100,13 @@ cat >"${STUB_DIR}/podman" <<'STUB'
 printf 'podman %s\n' "$*" >>"${STUB_CALLS}"
 if [[ "$1" == "pull" && -n "${PODMAN_PULL_FAIL:-}" ]]; then
   exit 125
+fi
+if [[ "$1 $2" == "image inspect" ]]; then
+  if [[ -n "${PODMAN_INSPECT_FAIL:-}" ]]; then
+    echo "no such image" >&2
+    exit 125
+  fi
+  printf '%s %s\n' "${PODMAN_IMAGE_ID}" "${SKOPEO_REVISION-}"
 fi
 STUB
 
@@ -196,6 +204,7 @@ run_boot() {
     STUB_CALLS="${CALLS}" \
     SKOPEO_DIGEST="${DIGEST}" \
     SKOPEO_REVISION="${REVISION}" \
+    PODMAN_IMAGE_ID="${IMAGE_ID}" \
     BCVK_MODE=guest \
     BCVK_CANNED="${CANNED}" \
     GUEST_PATH="${GUEST_DIR}" \
@@ -228,6 +237,10 @@ XFCE=(--image ghcr.io/danathar/arch-bootc-xfce:latest --flavor xfce)
 output="$(run_boot -- --help)"
 assert_status "--help exits 0" 0 "$?"
 assert_contains "--help explains the exit codes" "${output}" "Exit status:"
+assert_contains "--help shows how to call it" "${output}" "Usage: boot-test.sh --image REF --flavor FLAVOR [--local] [--work DIR]"
+assert_contains "--help says what it does" "${output}" "Boot an arch-bootc image in a throwaway VM"
+assert_contains "--help explains --local" "${output}" "--local          REF is already in local container storage"
+assert_contains "--help says --local asks no registry" "${output}" "contact no registry"
 
 output="$(run_boot -- --flavor kde)"
 assert_status "a missing --image is a usage error" 2 "$?"
@@ -264,6 +277,9 @@ fi
 output="$(run_boot SKOPEO_FAIL=1 -- "${KDE[@]}")"
 assert_status "an image that does not resolve is a setup error" 2 "$?"
 assert_equal "nothing boots when the image does not resolve" "0" "$(bcvk_calls)"
+assert_contains "the image that does not resolve is named" "${output}" \
+  "could not resolve ghcr.io/danathar/arch-bootc-kde:latest to a digest"
+assert_absent "an image that does not resolve is reported once" "${output}" "which is not a digest"
 
 output="$(run_boot SKOPEO_DIGEST=latest -- "${KDE[@]}")"
 assert_status "an answer that is not a digest is a setup error" 2 "$?"
@@ -275,11 +291,15 @@ assert_status "a digest with trailing characters is a setup error" 2 "$?"
 output="$(run_boot PODMAN_PULL_FAIL=1 -- "${KDE[@]}")"
 assert_status "a failed pull is a setup error" 2 "$?"
 assert_equal "nothing boots when the pull failed" "0" "$(bcvk_calls)"
+assert_contains "the digest that could not be pulled is named" "${output}" \
+  "could not pull ghcr.io/danathar/arch-bootc-kde@${DIGEST}"
 
 # --- a passing boot -----------------------------------------------------------
 
 output="$(run_boot GUEST_STATE=degraded GUEST_FAILED_UNITS=bootloader-update.service -- "${KDE[@]}")"
 assert_status "kde passes when every check passes" 0 "$?"
+assert_contains "the log says what is booted and from which commit" "${output}" \
+  "Booting ghcr.io/danathar/arch-bootc-kde@${DIGEST} (revision ${REVISION})"
 assert_equal "result.json records the pass" "true" "$(result .passed)"
 assert_equal "kde runs the display manager check" \
   "boot:finished unit:NetworkManager unit:firewalld unit:display-manager bootc:version" \
@@ -381,6 +401,50 @@ assert_equal "a missing revision label is recorded as unknown" "unknown" "$(resu
 # What skopeo's --format really prints for a label the image does not have.
 output="$(run_boot SKOPEO_REVISION="<no value>" -- "${BASE[@]}")"
 assert_equal "skopeo's <no value> is recorded as unknown" "unknown" "$(result .revision)"
+
+# --- an image already in local storage (--local) ------------------------------
+
+# How build.yml boots the image it just built, before it publishes it.
+LOCAL_KDE=(--local --image localhost/arch-bootc-kde:latest --flavor kde)
+
+output="$(run_boot -- "${LOCAL_KDE[@]}")"
+assert_status "a local image that boots passes" 0 "$?"
+assert_equal "a local image is looked up in local storage, with its revision" \
+  "podman image inspect --format {{.Id}} {{index .Labels \"org.opencontainers.image.revision\"}} localhost/arch-bootc-kde:latest" \
+  "$(calls_of 'podman image')"
+assert_equal "a local image is not looked up in a registry" "" "$(calls_of 'skopeo ')"
+assert_equal "a local image is not pulled" "" "$(calls_of 'podman pull')"
+assert_contains "bcvk boots the local image by the name it was given" \
+  "$(grep '^bcvk ' "${CALLS}")" " localhost/arch-bootc-kde:latest -- "
+assert_equal "the local image's ID is recorded as what booted" \
+  "localhost/arch-bootc-kde:latest (image ID ${IMAGE_ID})" "$(result .booted)"
+assert_equal "the local image's revision is recorded" "${REVISION}" "$(result .revision)"
+assert_equal "a local image gets its flavor's checks" \
+  "boot:finished unit:NetworkManager unit:firewalld unit:display-manager bootc:version" \
+  "$(result '[.report.checks[].name] | join(" ")')"
+
+output="$(run_boot PODMAN_INSPECT_FAIL=1 -- "${LOCAL_KDE[@]}")"
+assert_status "a local image that is not there is a setup error" 2 "$?"
+assert_contains "the absent local image is named" "${output}" \
+  "localhost/arch-bootc-kde:latest is not in local container storage"
+assert_equal "nothing boots when the local image is not there" "0" "$(bcvk_calls)"
+assert_absent "an absent local image is reported once" "${output}" "which is not an ID"
+
+output="$(run_boot PODMAN_IMAGE_ID=latest -- "${LOCAL_KDE[@]}")"
+assert_status "an answer that is not an image ID is a setup error" 2 "$?"
+assert_contains "the bad image ID is named" "${output}" "has image ID latest, which is not an ID"
+output="$(run_boot PODMAN_IMAGE_ID="${IMAGE_ID}0" -- "${LOCAL_KDE[@]}")"
+assert_status "an image ID with trailing characters is a setup error" 2 "$?"
+
+# The two results that must stop build.yml before it pushes: a check that
+# failed, and an image that never finished booting.
+output="$(run_boot GUEST_INACTIVE=display-manager.service -- "${LOCAL_KDE[@]}")"
+assert_status "a local image with a failed check fails" 1 "$?"
+printf '%s\n' "Error: SSH connection timed out after 240s" >"${CANNED}"
+output="$(run_boot BCVK_MODE=canned BCVK_EXIT=1 -- "${LOCAL_KDE[@]}")"
+assert_status "a local image that never finishes booting fails" 1 "$?"
+assert_contains "the error line names the local image and its ID" "${output}" \
+  "error: boot test failed for localhost/arch-bootc-kde:latest (image ID ${IMAGE_ID})"
 
 # --- failing checks -----------------------------------------------------------
 
