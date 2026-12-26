@@ -923,8 +923,7 @@ must be described as such.
   hold (a file, another program's output, a variable's value) cannot be read
   here, and a here-string after a group (`{ bash; } <<< '...'`) and what a
   function or a `case` prints into a shell are not followed. Neither is text
-  redirected into a process substitution (`echo ... > >(bash)`), text the
-  `source` or `.` builtin reads (`. /dev/stdin <<< '...'`), text `xargs`
+  redirected into a process substitution (`echo ... > >(bash)`), text `xargs`
   makes the operand of a shell (`... | xargs -0 bash -c`), a shell named
   only inside another program's `-c` string (`flock FILE -c 'exec sh'`), or a
   shell that a `-c` string starts with quotes, a redirection or an assignment
@@ -933,7 +932,14 @@ must be described as such.
   (`%1$s`, `%*2$s`) is refused when the string also has a shell reading its
   standard input, because the hook does not read it. An assignment given to
   `env` or `sudo` behind another program (`setarch x86_64 env NAME=value git
-  diff`) is refused as one typed in front of the command. The hook reads every
+  diff`) is refused as one typed in front of the command.
+  The `source` and `.` builtins run such text in the current shell, so
+  `source <(echo '...')` and `. /dev/stdin <<< '...'` are read the same way
+  (#888). What that text leaves behind for a later command, such as a
+  directory change or an export, is not followed. An assignment in front of a
+  shell, or an export in the string, reaches the commands of the shell's `-c`
+  string too, so `NAME=value bash -c 'git diff HEAD'` is refused, while
+  `NAME=value bash -c 'bash check.sh'` still passes. The hook reads every
   command under a 10-second budget and refuses one it cannot finish reading
   in time, failing closed when `timeout` is missing, because Claude Code runs
   the command when a hook overruns its own timeout.
