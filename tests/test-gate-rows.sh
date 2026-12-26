@@ -154,6 +154,17 @@ if ((settings_readable)); then
     'printf '\''git\tlog --output=x\n'\'' | sh' \
     'printf '\''git diff /dev/nu\\\nll .env\n'\'' | sh' \
     'printf $'\''true\ngit log --output=x\n'\'' | sh' \
+    'printf '\''%s%s\n'\'' '\''git log --out'\'' '\''put=x'\'' | sh' \
+    'printf '\''true\012git log --output=x\n'\'' | sh' \
+    'printf '\''git log --outpu\x74=x\n'\'' | sh' \
+    'echo -e '\''true\x0agit log --output=x'\'' | bash' \
+    'bash <<< $'\''\x67it log --output=x'\''' \
+    'bash <<< $'\''echo 5%\ngit log --output=x'\''' \
+    'printf '\''%*s\n'\'' 0 '\''git log --output=x'\'' | sh' \
+    'printf '\''%.0sgit log --output=x\n'\'' foo | sh' \
+    'printf '\''%cit log --output=x\n'\'' gone | sh' \
+    'echo '\''git log --output=x'\'' | flock /tmp/sh sh' \
+    'echo '\''git log --output=x'\'' | flock /tmp/sh timeout 5 sh' \
     'bash <<< '\''git log --output=x'\''' \
     'bash <<< $'\''true\ngit log --output=x'\''' \
     'cat <<< '\''git log --output=x'\'' | bash' \
@@ -205,6 +216,12 @@ if ((settings_readable)); then
     '{ echo '\''git log --output=x'\''; } | cat; { echo ok; } | bash' \
     'printf '\''git log --output=x\n'\'' | cat; printf '\''git log -1\n'\'' | sh' \
     'echo '\''git log --output=x'\'' | bash check.sh' \
+    'echo '\''git log --output=x'\'' | bash check.sh sh' \
+    'echo '\''git log --output=x'\'' | setarch x86_64 bash check.sh' \
+    'printf '\''50%%name\n'\'' | sh' \
+    'printf '\''100%\n'\'' | sh' \
+    'X=1 bash <<< '\''echo hi'\''' \
+    'bash -s X=1 <<< '\''git status'\''' \
     'echo '\''git log --output=x'\'' | bash -c cat' \
     'echo '\''git log --output=x'\'' | shellcheck -s bash -' \
     'echo '\''git log --output=x'\'' | gh pr create --label bash --body-file -' \
@@ -226,6 +243,16 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "text fed to a shell outside the checkout is refused: ${fed_command//$'\n'/ | }" \
       "${fed_command}" 'a directory change in this string'
   done
+  for fed_command in \
+    'GIT_EXTERNAL_DIFF=./x bash <<< '\''git diff HEAD'\''' \
+    'echo '\''git diff HEAD'\'' | GIT_EXTERNAL_DIFF=./x bash' \
+    'echo '\''git diff HEAD'\'' | env GIT_EXTERNAL_DIFF=./x bash' \
+    $'GIT_EXTERNAL_DIFF=./x bash <<\'EOF\'\ngit diff HEAD\nEOF'; do
+    assert_hook_refuses_naming "an assignment on the shell reaches git in the text fed to it: ${fed_command//$'\n'/ | }" \
+      "${fed_command}" 'an assignment before an allow-listed command'
+  done
+  assert_hook_refuses_naming "a printf format holding %n is not run, and is refused when a shell reads text" \
+    'printf '\''git status%n\n'\'' count | sh' 'a printf format holds %n'
   assert_hook_refuses_naming "an export reaches git in the text fed to a shell" \
     'export GIT_EXTERNAL_DIFF=./x; echo '\''git diff HEAD'\'' | bash' \
     'an export in a string that also runs an allow-listed command'

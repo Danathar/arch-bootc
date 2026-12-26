@@ -921,8 +921,13 @@ must be described as such.
   a program of its own (`echo ... | bash check.sh`). Text the string does not
   hold (a file, another program's output, a variable's value) cannot be read
   here, and a here-string after a group (`{ bash; } <<< '...'`) and what a
-  function or a `case` prints into a shell are not followed. The hook reads
-  every command under a 10-second budget and refuses one it cannot finish reading
+  function or a `case` prints into a shell are not followed. Neither is text
+  redirected into a process substitution (`echo ... > >(bash)`), text the
+  `source` or `.` builtin reads (`. /dev/stdin <<< '...'`), or text `xargs`
+  makes the operand of a shell (`... | xargs -0 bash -c`). A `printf` format
+  holding `%n` is refused when the string also has a shell reading its
+  standard input, because the hook does not run it. The hook reads every
+  command under a 10-second budget and refuses one it cannot finish reading
   in time, failing closed when `timeout` is missing, because Claude Code runs
   the command when a hook overruns its own timeout.
 

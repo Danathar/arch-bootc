@@ -169,6 +169,3 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # that reading could make was already made by this one. The skip only saves
 # the second reading.
 .claude/hooks/gate-git-diff.sh	delete	((eval_is_map)) && [[ -z "${eval_text}" ]] && continue
-# printf_text assigns all three before reading them, and no caller has a
-# variable of these names, so global ones change nothing.
-.claude/hooks/gate-git-diff.sh	delete	local format before rest

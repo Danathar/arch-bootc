@@ -3625,70 +3625,39 @@ done
 #
 # Not seen: text this string does not hold (a file, another program's output,
 # a variable's value), a redirection after a group (`{ bash; } <<< '...'`),
-# and what a function or a `case` prints into a shell.
-
-# Text with the escapes `echo -e`, a printf format and `$'...'` all decode, as
-# far as they can split words and lines: `\n`, `\t` and `\\`, into `decoded`.
-decode_escapes() {
-  local backslash=$'\\'
-  decoded="${1//\\\\/$'\001'}"
-  decoded="${decoded//\\n/$'\n'}"
-  decoded="${decoded//\\t/$'\t'}"
-  decoded="${decoded//$'\001'/"${backslash}"}"
-}
+# what a function or a `case` prints into a shell, text redirected into a
+# process substitution (`echo '...' > >(bash)`), text the `source` or `.`
+# builtin reads (`. /dev/stdin <<< '...'`), and text xargs turns into the
+# operand of a shell (`echo '...' | xargs -0 bash -c`).
 
 # A word as the program receives it, into `unquoted`: `unquote_word`, and
-# `$'...'` with its escapes decoded.
+# `$'...'` with its escapes decoded. Bash decodes them as it does those of a
+# printf format, so a format with every `%` doubled is what decodes them here.
 word_as_run() {
   if [[ "$1" == \$\'*\' ]]; then
-    decode_escapes "${1:2:${#1}-3}"
-    unquoted="${decoded}"
+    local text="${1:2:${#1}-3}"
+    # shellcheck disable=SC2059 # the text is the format on purpose
+    printf -v unquoted -- "${text//%/%%}" 2>/dev/null
   else
     unquote_word "$1"
   fi
 }
 
-# What `echo` prints for these arguments, into `printed`.
-echo_text() {
-  local escapes=''
-  while [[ "${1-}" =~ ^-[neE]+$ ]]; do
-    escapes+="$1"
-    shift
-  done
-  printed="$*"
-  if [[ "${escapes}" == *e* ]]; then
-    decode_escapes "${printed}"
-    printed="${decoded}"
-  fi
-}
-
-# What `printf` prints for these arguments, into `printed`: each conversion
-# prints its argument as written, and the format is used again while arguments
-# are left. `printf` itself is not run on the text, because its `%n` assigns
-# to a variable the text names.
-printf_conversion_re='^([^%]*)%[-+ #0]*[0-9]*(\.[0-9]*)?([A-Za-z%])(.*)$'
+# Puts what `printf` prints for these arguments into the caller's `out`. The
+# builtin itself prints it, so escapes, widths and precisions are read as bash
+# reads them. Two things it does besides printing are kept from it, because
+# the name they store into can be `x[$(command)]`, which runs the command:
+# `-v NAME` is printed as text here, since `--` ends the options, and a format
+# holding `%n` is not run but noted, and refused if a shell reads such text.
+printf_assigns_re='%[^[:alpha:]%\\]*[hjlLtz]*n'
 printf_text() {
-  local format before rest
   [[ "${1-}" == -- ]] && shift
-  decode_escapes "${1-}"
-  format="${decoded}"
-  shift
-  printed=''
-  while :; do
-    before=$#
-    rest="${format}"
-    while [[ "${rest}" =~ ${printf_conversion_re} ]]; do
-      printed+="${BASH_REMATCH[1]}"
-      rest="${BASH_REMATCH[4]}"
-      case "${BASH_REMATCH[3]}" in
-      %) printed+='%' ;;
-      b) decode_escapes "${1-}"; printed+="${decoded}"; shift ;;
-      *) printed+="${1-}"; shift ;;
-      esac
-    done
-    printed+="${rest}"
-    (($# == 0 || $# == before)) && break
-  done
+  local format="${1-}"
+  if [[ "${format//%%/}" =~ ${printf_assigns_re} ]]; then
+    fed_unread=1
+  else
+    { out="$(builtin printf -- "$@")"; } 2>/dev/null
+  fi
 }
 
 # Whether a command, given as its words from its name on, starts a shell that
@@ -3698,14 +3667,17 @@ printf_text() {
 # that prints or matches its arguments, gh (`--label bash`) and a gated command
 # (`shellcheck -s bash -`). The shell reads standard input with no operand,
 # with `-s`, or when its script is standard input or a process substitution,
-# whose output is text of this string too.
+# whose output is text of this string too. Behind another program, a word named
+# like a shell may be that program's own operand (`flock /tmp/sh sh`), so when
+# it seems to have a script, the words from that script on are looked at too.
 stdin_shell() {
+  local behind=0
   [[ " ${ARGUMENT_ONLY_PROGRAMS[*]} gh " == *" $1 "* ]] && return 1
   [[ "$1" != bash ]] && names_gated_command "$1" && return 1
   while (($#)); do
     case "${1##*/}" in
     sh | bash | dash | ash | ksh | zsh) break ;;
-    *) shift ;;
+    *) behind=1; shift ;;
     esac
   done
   (($#)) || return 1
@@ -3725,7 +3697,7 @@ stdin_shell() {
   done
   case "${1-/dev/stdin}" in
   /dev/stdin | /dev/fd/0 | /proc/self/fd/0 | '<(') return 0 ;;
-  *) return 1 ;;
+  *) ((behind)) && stdin_shell "$@" ;;
   esac
 }
 
@@ -3756,15 +3728,19 @@ close_fed_group() {
 # taken to pass it on. A shell that reads the text is held to the outer rules
 # that a reading of the text alone would lose, as a quoted substitution is
 # above: a directory change that may have left the checkout, a program that
-# starts the shell somewhere else, and an export.
+# starts the shell somewhere else, an assignment in front of the shell
+# (`GIT_EXTERNAL_DIFF=./x bash <<< 'git diff HEAD'`), and an export.
 end_fed_command() {
-  local idx first=-1 out="${fed_in[fed_depth]}" script=''
+  local idx first=-1 assigned=0 out="${fed_in[fed_depth]}" script=''
   local -a indices args=()
   [[ -n "${fed_stage[fed_depth]}${fed_extra[fed_depth]}" ]] || return
   read -r -a indices <<<"${fed_stage[fed_depth]}"
   for idx in "${indices[@]}"; do
     if ((first < 0 && ${command_names[idx]:-0})); then
       first=${idx}
+    fi
+    if ((first < 0)) && [[ "${kinds[idx]}" == word && "${words[idx]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then
+      assigned=1
     fi
     if [[ "${redirects[idx]}" == '<<<' ]]; then
       word_as_run "${raw_words[idx]}"
@@ -3775,12 +3751,13 @@ end_fed_command() {
     fi
   done
   case "${args[0]-}" in
-  echo | */echo) echo_text "${args[@]:1}"; out="${printed}" ;;
-  printf | */printf) printf_text "${args[@]:1}"; out="${printed}" ;;
+  echo | */echo) { out="$(builtin echo "${args[@]:1}")"; } 2>/dev/null ;;
+  printf | */printf) printf_text "${args[@]:1}" ;;
   *) ;;
   esac
   out+="${fed_extra[fed_depth]}"
   if stdin_shell "${args[@]-}"; then
+    ((fed_unread)) && refuse "${UNLISTED_PROGRAM_MSG} Here a printf format holds %n, which stores a number in a variable, so the text a shell reads is not worked out."
     # A here-document body was read above as commands run here, so only a
     # shell started somewhere else needs it again.
     for idx in "${!words[@]}"; do
@@ -3788,6 +3765,9 @@ end_fed_command() {
     done
     if command_moves_directory "${indices[@]}" && mentions_gated_command "${out} ${script}"; then
       refuse "${DIRCHANGE_MSG}"
+    fi
+    if ((assigned)) && mentions_gated_command "${out} ${script}"; then
+      refuse "${GATED_ENV_MSG}"
     fi
     if mentions_gated_command "${out}"; then
       [[ -n "${dir_left}" ]] && ((first > dir_left_at)) && refuse "${DIRCHANGE_MSG}"
@@ -3808,6 +3788,7 @@ end_fed_command() {
 # Only a string that names a shell is walked, to spare the budget.
 if [[ "${command_string}" =~ (^|[^A-Za-z0-9_])(ba|da|a|k|z)?sh([^A-Za-z0-9_]|$) ]]; then
   fed_depth=0
+  fed_unread=0 # some printf of this string has a format holding `%n`
   fed_kind=('') fed_stage=('') fed_base=('') fed_in=('') fed_extra=('') fed_out=('')
   # One step past the end, where the last command ends.
   for ((idx = 0; idx <= ${#words[@]}; idx++)); do
