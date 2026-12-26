@@ -7556,11 +7556,9 @@ fi
 # next, and the half that goes stale silently: closing a gap does not fail
 # anything, so the sentence describing it survives the work that ended it.
 
-# "No pull request check boots the image." Every other claim in this document
-# is about something that exists; this one is about something that must not.
-# The daily boot test boots the published image on a schedule, so the claim is
-# scoped to the workflows a pull request runs, and the document must still make
-# it in those words.
+# "Every build boots the image it built": a workflow a pull request runs still
+# starts a VM, and the document still says so. "Nothing in CI installs the
+# image to a disk": that claim is about something that must not exist.
 quality_boot_hits=""
 quality_install_hits=""
 for quality_workflow in "${quality_workflows[@]+"${quality_workflows[@]}"}"; do
@@ -7575,13 +7573,13 @@ for quality_workflow in "${quality_workflows[@]+"${quality_workflows[@]}"}"; do
     quality_install_hits+="${quality_workflow}:${quality_hit} "
   done < <(grep -nE 'virt-install|bootc install' "${quality_workflow}" | grep -v '^[0-9]*:[[:space:]]*#')
 done
-assert_present "the document says no pull request check boots the image" \
-  "${QUALITY_DOC}" 'No pull request check boots the image\.'
-if [[ -z "${quality_boot_hits}" ]]; then
-  pass "no pull request check boots or installs the image, as the document says"
+assert_present "the document says every build boots the image it built" \
+  "${QUALITY_DOC}" '\*\*Every build boots the image it built\.\*\*'
+if [[ -n "${quality_boot_hits}" ]]; then
+  pass "a workflow a pull request runs boots the image, as the document says"
 else
-  fail "no pull request check boots or installs the image, as the document says" \
-    "the largest stated gap has been closed and the document still calls it open: ${quality_boot_hits}"
+  fail "a workflow a pull request runs boots the image, as the document says" \
+    "no active line in a pull_request workflow names a VM tool"
 fi
 if [[ -z "${quality_install_hits}" ]]; then
   pass "no CI job installs the image to a disk, as the gaps section says"
@@ -9234,6 +9232,51 @@ assert_equal "the boot step runs the checks for its matrix flavor" \
 assert_equal "the boot step passes the lowercased image and the matrix flavor to scripts/boot-test.sh" \
   "$(sed -n 's/^        run: //p' <<<"${cicd_boot_step}")" \
   './scripts/boot-test.sh --image "${IMAGE,,}" --flavor "${FLAVOR}" --work "${WORK}"'
+
+# build_push boots the image it built before it publishes it (#890). That only
+# protects `latest` while the step runs on every event, on the image the
+# rechunk step reads, ahead of the push. An `if:` on it, a move below the push,
+# or a fixed image or flavor would leave every job green with nothing gated.
+# test-nightly-compliance.sh refuses continue-on-error on it.
+cicd_build_job="$(cicd_job "${BUILD_WORKFLOW}" build_push | grep -Ev '^[[:space:]]*#')"
+cicd_step() { # job-text step-name
+  awk -v want="      - name: $2" '
+    /^      - / { grab = ($0 == want) }
+    grab && !/^[[:space:]]*(#|$)/
+  ' <<<"$1"
+}
+# Matched in the awk program, not passed as a quoted name: the quality group
+# takes a quoted step name in a test file to mean a test runs that body.
+cicd_built_step="$(awk '
+    /^      - / { grab = /^      - name: Boot the built image and check it$/; next }
+    grab && NF
+  ' <<<"${cicd_build_job}")"
+assert_equal "build_push boots the image before it rechunks and pushes it, with the VM tools installed before the registry login" \
+  "$(grep -E '^      - name: (Prepare the host|Give the runner|Install the VM|Log in to GHCR|Build Image|Prune buildah|Boot the built|Rechunk image|Push To GHCR)' <<<"${cicd_build_job}" |
+    sed -E 's/^      - name: ([A-Za-z]+ [A-Za-z]+).*/\1/' | tr '\n' ',')" \
+  "Prepare the,Give the,Install the,Log in,Build Image,Prune buildah,Boot the,Rechunk image,Push To,"
+# shellcheck disable=SC2016 # literal GitHub expressions and shell expansions
+assert_equal "build_push boots the image it built for its matrix flavor, on every event" \
+  "${cicd_built_step}" \
+  '        env:
+          FLAVOR: ${{ matrix.flavor }}
+          WORK: ${{ runner.temp }}/boot-test
+        run: ./scripts/boot-test.sh --local --image "localhost/${IMAGE_NAME}:${DEFAULT_TAG}" --flavor "${FLAVOR}" --work "${WORK}"'
+# The VM setup is written twice, once per workflow. A bcvk or host setup pin
+# moved in one copy only would have the two boots test different things.
+while IFS= read -r cicd_setup_name; do
+  cicd_setup_daily="$(cicd_step "${cicd_boot_job}" "${cicd_setup_name}")"
+  if [[ -z "${cicd_setup_daily}" ]]; then
+    fail "boot-test.yml's setup step can be read: ${cicd_setup_name}" "no such step in the boot job"
+  else
+    assert_equal "build_push runs boot-test.yml's setup step unchanged: ${cicd_setup_name}" \
+      "$(cicd_step "${cicd_build_job}" "${cicd_setup_name}")" "${cicd_setup_daily}"
+  fi
+done <<'CICD_VM_SETUP'
+Prepare the host the way bcvk's CI does
+Give the runner user KVM
+Install the VM stack
+CICD_VM_SETUP
 
 fi
 
@@ -11476,19 +11519,19 @@ group "README project status (the beta section's claims about CI are joined to t
 # README.md's "Project status" section tells a reader what CI does and does not
 # prove, and lists the criteria for calling the image stable as unticked boxes.
 # Two of those boxes describe CI jobs, and the prose above them says the same
-# thing in the present tense: "Nothing in CI boots the result, runs first boot,
-# or upgrades a deployed system to the new image." Nothing read the section, so
-# the first boot or upgrade job added to a workflow would leave the README still
-# telling users that it does not exist -- and the box still unticked.
+# thing in the present tense. Nothing read the section, so a boot or upgrade job
+# added to a workflow would leave the README still telling users that it does
+# not exist, and a job removed would leave its box ticked.
 #
 # The tree side is computed, not assumed: every active (non-comment) line in
 # .github/workflows/ that runs a VM or moves a deployment. The boot box asks
 # for a boot on every pull request, so only a boot in a workflow that runs on
-# `pull_request` can tick it; a boot of the published image on a schedule
-# (boot-test.yml) cannot, and while it exists the README must name it rather
-# than say nothing in CI boots the image. When a hit appears, the check fails
-# and says which line, so whoever lands it updates the README in the same
-# change. docs/quality.md's "Where the gaps are" list carries the same
+# `pull_request` can tick it, as build.yml's does; a boot of the published
+# image on a schedule (boot-test.yml) cannot. While either exists the README
+# must name it rather than say nothing in CI boots the image. The box and the
+# workflows must agree in both directions, so whoever adds or removes the boot
+# updates the README in the same change.
+# docs/quality.md's "Where the gaps are" list carries the same
 # statement and is joined the same way.
 
 STATUS_DOC="README.md"
@@ -11548,8 +11591,8 @@ else
     assert_equal "${STATUS_DOC}'s 'CI boots the built image' criterion is open while no pull request workflow boots a VM" \
       "${status_boot_box}" "open"
   else
-    fail "${STATUS_DOC}'s 'CI boots the built image' criterion is open while no pull request workflow boots a VM" \
-      "a workflow that runs on pull requests now boots a VM (${status_pr_boot_hits}); update the Project status section and tick the box"
+    assert_equal "${STATUS_DOC}'s 'CI boots the built image' criterion is ticked while a pull request workflow boots a VM" \
+      "${status_boot_box}" "ticked"
   fi
   # A workflow that boots the image on any trigger is named in the section, so
   # the prose cannot go on implying that nothing in CI boots it.

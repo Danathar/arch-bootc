@@ -783,20 +783,37 @@ the live API.
 
 ## Boot test
 
-`.github/workflows/boot-test.yml` boots each flavor's published `:latest` in a
-VM once a day and checks it over SSH. Every other check here reads the image as
-files: the build proves each flavor builds and passes `bootc container lint`,
-and [Nightly compliance](#nightly-compliance) proves `:latest` is signed.
-Neither starts it, so a flavor that no longer boots would stay at `:latest`
-until a machine tracking it rebooted into it.
+Two workflows start the image in a VM and check it over SSH, both with
+`scripts/boot-test.sh`. Every other check here reads the image as files.
+
+**Before publication.** `build_push` in `.github/workflows/build.yml` runs
+`Boot the built image and check it` for each flavor on every event, on the image
+in local storage (`--local`), before the rechunk step. On a pull request a
+failure turns the build red. On `main` it stops the job before the push, so
+`latest` stays on the last image that booted. Three limits:
+
+- A pull request merges on `Shell tests and coverage`, not on the image build,
+  so a red boot does not by itself block a merge. It does block publication.
+- What boots is the image before rechunking. The daily run below boots the
+  rechunked one.
+- A runner fault can hold back a publish until the next run. The script already
+  boots a second time when the guest reported nothing.
+
+On failure the job uploads the logs as `build-boot-<flavor>-<run id>-<attempt>`.
+The VM tools are installed before the step that writes the registry credential.
+Those setup steps are a copy of `boot-test.yml`'s, and
+`tests/check-invariants.sh` fails if the two differ.
+
+**After publication.** `.github/workflows/boot-test.yml` boots each flavor's
+published `:latest` once a day, as users pull it.
 
 It runs at 12:07 UTC, after the daily build has published, and on
 `workflow_dispatch` with a `flavor` input (`all`, `base`, `kde` or `xfce`). It
 runs on a clock rather than with `workflow_run` after `build.yml`, because
 `workflow_run` is a privileged trigger that the
 [workflow hygiene](quality.md) checks in `tests/check-invariants.sh` refuse. So
-a push to `main` is booted the next day, with that day's build. It reports and
-gates nothing: by the time it runs, `latest` has already moved.
+the published result of a push to `main` is booted the next day, with that
+day's build. It reports and gates nothing: by the time it runs, `latest` has already moved.
 
 One job, `boot`, runs once per flavor on `ubuntu-26.04` with a `fail-fast:
 false` matrix. It prepares the host the way bcvk's own CI does, gives the
@@ -806,8 +823,9 @@ runner user `/dev/kvm`, installs QEMU, virtiofsd and the pinned bcvk release
 
 1. Resolves `:latest` to a digest and reads its
    `org.opencontainers.image.revision` label, so the summary names the exact
-   artifact and commit that booted.
-2. Pulls the digest and boots it with `bcvk ephemeral run-ssh`: the image's own
+   artifact and commit that booted. With `--local` it records the image ID
+   instead and contacts no registry.
+2. Pulls the digest (not with `--local`) and boots it with `bcvk ephemeral run-ssh`: the image's own
    kernel and initramfs in QEMU, with the image as a read-only virtiofs root.
    Nothing is installed to a disk and nothing is upgraded.
 3. Logs in as root with a key bcvk provisions, and runs the checks below.
@@ -846,15 +864,15 @@ and `bcvk`. The `bcvk` stub runs the generated check script itself against
 stub `systemctl` and `bootc`, so the script the real guest runs is executed.
 It covers a passing boot per flavor, each check failing, a check missing from
 the output, a failed check cut off before the end (not retried), a boot that
-reported nothing (retried once), a boot that hit its time limit, and an image
-that does not resolve or pull. It also pins what the real run depends on but a
+reported nothing (retried once), a boot that hit its time limit, an image
+that does not resolve or pull, and a `--local` image that boots, fails, or is
+not there. It also pins what the real run depends on but a
 stub would not notice: the exact `bcvk` and `timeout` arguments, the CR LF line
 ends of the SSH terminal, skopeo's `<no value>` for a missing label, the guest's
 pager and `--wait` settings, and what the two injected units run.
 
-This does not close the README's first criterion. That one asks for a boot on
-every pull request, and pull request builds still publish nothing a VM could
-boot.
+The boot in the build is what ticks the README's first criterion. Neither boot
+installs the image or upgrades a system, which the second one asks for.
 
 ## Auto issues for failed scheduled runs
 

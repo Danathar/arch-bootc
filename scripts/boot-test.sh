@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Boot one published flavor in a throwaway VM and check, over SSH, that it
-# finished booting with its network, firewall, login screen and bootc working.
+# Boot one built or published flavor in a throwaway VM and check, over SSH,
+# that it finished booting with its network, firewall, login screen and bootc
+# working.
 #
-# Every other check in this repository reads the image as files. build.yml
-# proves each flavor builds and passes `bootc container lint`, and
-# nightly-compliance.yml proves `:latest` is signed. Neither starts the image,
-# so a flavor that no longer boots, or boots without networking or a display
-# manager, would sit at `:latest` until a machine tracking it rebooted into it.
+# Every other check in this repository reads the image as files: `bootc
+# container lint` in the build, the signature in nightly-compliance.yml. None
+# of them starts it, so without this a flavor that no longer boots, or boots
+# without networking or a display manager, would reach `:latest` and sit there
+# until a machine tracking it rebooted into it.
 #
 # What this does, in order:
 #
 #   1. Resolves the tag to a digest and reads the image's revision label. The
 #      digest is what boots, because `:latest` can move while this runs; the
 #      revision is printed so a reader can check the commit, as CLAUDE.md asks
-#      of every VM test of this image.
-#   2. Pulls that digest.
+#      of every VM test of this image. With --local the image is one already
+#      in local container storage: its ID is recorded, and no registry is asked.
+#   2. Pulls that digest (not with --local).
 #   3. Boots it with `bcvk ephemeral run-ssh`. bcvk starts the image's own
 #      kernel and initramfs in QEMU with the image as a read-only virtiofs root,
 #      logs in as root with a key it provisions, and runs the check script.
@@ -24,23 +26,29 @@ set -euo pipefail
 #   4. Reads the results back from marked lines of the SSH session's output and
 #      writes result.json and a summary.
 #
-# It reports; it gates nothing. .github/workflows/boot-test.yml runs it after
-# build.yml on main, against whatever `:latest` is then.
+# Two workflows run it. build.yml's build_push job runs it with --local on the
+# image it just built, on every event: a failure turns a pull request's build
+# red, and on main it stops the job before anything is pushed. boot-test.yml
+# runs it once a day on the published `:latest`, the rechunked image users pull,
+# and only reports.
 #
 # Exit status:
 #   0  the flavor booted and every check passed
 #   1  the boot or a check failed
-#   2  usage error, missing tool, or the image could not be resolved or pulled
+#   2  usage error, missing tool, or the image could not be found, resolved
+#      or pulled
 
 usage() {
   cat <<'USAGE'
-Usage: boot-test.sh --image REF --flavor FLAVOR [--work DIR]
+Usage: boot-test.sh --image REF --flavor FLAVOR [--local] [--work DIR]
 
-Boot a published arch-bootc image in a throwaway VM with bcvk and check it.
+Boot an arch-bootc image in a throwaway VM with bcvk and check it.
 
   --image REF      Image to boot, by tag or digest, e.g.
                    ghcr.io/danathar/arch-bootc-base:latest. Required.
   --flavor FLAVOR  base, kde or xfce: picks the checks. Required.
+  --local          REF is already in local container storage, as a build leaves
+                   it. Boot that image and contact no registry.
   --work DIR       Where logs, the check script and result.json go.
                    Defaults to ./boot-test.
 
@@ -75,6 +83,7 @@ PULL_RETRIES=3
 image=""
 flavor=""
 work="boot-test"
+local_image=false
 
 need_value() {
   if (($2 < 2)); then
@@ -94,6 +103,10 @@ while (($# > 0)); do
       need_value "$1" "$#"
       flavor="$2"
       shift 2
+      ;;
+    --local)
+      local_image=true
+      shift
       ;;
     --work)
       need_value "$1" "$#"
@@ -311,34 +324,54 @@ done
 mkdir -p "${work}"
 work="$(cd -- "${work}" && pwd)"
 
-# Boot a digest, not the tag: `:latest` can move while this runs, and the
-# summary must name exactly the artifact that was booted. --no-tags skips the
-# second request for the repository's whole tag list, which nothing here reads
-# and which can fail on its own while the manifest read succeeds.
-if ! inspected="$(skopeo inspect --no-tags --retry-times "${PULL_RETRIES}" \
-  --format '{{.Digest}} {{index .Labels "org.opencontainers.image.revision"}}' \
-  "docker://${image}")"; then
-  printf 'error: could not resolve %s to a digest\n' "${image}" >&2
-  exit 2
+revision_label='{{index .Labels "org.opencontainers.image.revision"}}'
+if [[ "${local_image}" == true ]]; then
+  # Boot by name, not by ID: the name is what bcvk is known to accept, and
+  # nothing retags the image between here and the boot. The ID is recorded so
+  # the summary still names exactly what was booted.
+  if ! inspected="$(podman image inspect --format "{{.Id}} ${revision_label}" "${image}")"; then
+    printf 'error: %s is not in local container storage\n' "${image}" >&2
+    exit 2
+  fi
+  image_id="${inspected%% *}"
+  if [[ ! "${image_id}" =~ ^[0-9a-f]{64}$ ]]; then
+    printf 'error: %s has image ID %s, which is not an ID\n' "${image}" "${image_id}" >&2
+    exit 2
+  fi
+  boot_ref="${image}"
+  booted="${image} (image ID ${image_id})"
+else
+  # Boot a digest, not the tag: `:latest` can move while this runs, and the
+  # summary must name exactly the artifact that was booted. --no-tags skips the
+  # second request for the repository's whole tag list, which nothing here reads
+  # and which can fail on its own while the manifest read succeeds.
+  if ! inspected="$(skopeo inspect --no-tags --retry-times "${PULL_RETRIES}" \
+    --format "{{.Digest}} ${revision_label}" \
+    "docker://${image}")"; then
+    printf 'error: could not resolve %s to a digest\n' "${image}" >&2
+    exit 2
+  fi
+  digest="${inspected%% *}"
+  if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf 'error: %s resolved to %s, which is not a digest\n' "${image}" "${digest}" >&2
+    exit 2
+  fi
+  repository="${image%%@*}"
+  if [[ "${repository##*/}" == *:* ]]; then
+    repository="${repository%:*}"
+  fi
+  boot_ref="${repository}@${digest}"
+  booted="${boot_ref}"
 fi
-digest="${inspected%% *}"
 revision="${inspected#* }"
-if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-  printf 'error: %s resolved to %s, which is not a digest\n' "${image}" "${digest}" >&2
-  exit 2
-fi
 if [[ -z "${revision}" || "${revision}" == "<no value>" ]]; then
   revision="unknown"
 fi
-repository="${image%%@*}"
-if [[ "${repository##*/}" == *:* ]]; then
-  repository="${repository%:*}"
-fi
-pinned="${repository}@${digest}"
-echo "Booting ${pinned} (revision ${revision})"
+echo "Booting ${booted} (revision ${revision})"
 
-if ! podman pull --quiet --retry "${PULL_RETRIES}" "${pinned}"; then
-  printf 'error: could not pull %s\n' "${pinned}" >&2
+if [[ "${local_image}" == false ]] &&
+  ! podman pull --quiet --retry "${PULL_RETRIES}" "${boot_ref}"; then
+  printf 'error: could not pull %s\n' "${boot_ref}" >&2
   exit 2
 fi
 
@@ -371,7 +404,7 @@ for ((attempt = 1; attempt <= BOOT_ATTEMPTS; attempt++)); do
     --vcpus "${VM_VCPUS}"
     --systemd-units "${work}/units"
     --log-dir "journal,console=${log_dir}/"
-    "${pinned}"
+    "${boot_ref}"
     --
     "${guest_command}"
   )
@@ -397,7 +430,7 @@ summary="${verdict#*$'\t'}"
 jq -n \
   --arg image "${image}" \
   --arg flavor "${flavor}" \
-  --arg booted "${pinned}" \
+  --arg booted "${booted}" \
   --arg revision "${revision}" \
   --argjson passed "$([[ "${outcome}" == pass ]] && echo true || echo false)" \
   --arg summary "${summary}" \
@@ -443,6 +476,6 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
 fi
 
 if [[ "${outcome}" != pass ]]; then
-  printf 'error: boot test failed for %s: %s\n' "${pinned}" "${summary}" >&2
+  printf 'error: boot test failed for %s: %s\n' "${booted}" "${summary}" >&2
   exit 1
 fi

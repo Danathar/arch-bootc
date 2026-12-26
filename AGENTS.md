@@ -472,11 +472,13 @@ A person who was not in your head will read what you write. Write for them.
   resolving a thread is a GitHub write and requires consent.
 - Passing checks mean only that the observed checks passed at the observed SHA.
   Recheck the head SHA and current state before reporting readiness.
-- Pull request builds deliberately skip the rechunk, push, and sign steps, and
-  no pull request check boot-tests the image. A green PR check therefore proves
-  the image builds, not that it boots or upgrades. Say so rather than implying
-  coverage. The daily boot test (`.github/workflows/boot-test.yml`) boots only
-  what is already published, so it is not evidence for a pull request either.
+- Pull request builds deliberately skip the rechunk, push, and sign steps. They
+  do boot each flavor once in a VM, from a read-only root. A green image build
+  therefore proves the image builds and boots, not that it installs, passes
+  first-boot setup or upgrades. Say so rather than implying coverage. The
+  required check, `Shell tests and coverage`, does not build or boot anything.
+  The daily boot test (`.github/workflows/boot-test.yml`) boots only what is
+  already published, so it is not evidence for a pull request.
 - Renovate is configured to automerge most updates, waiting for the PR build. The
   hive merges them once `Shell tests and coverage` is green, so the image builds may
   still be running or may fail afterwards, and a failed build leaves the published
