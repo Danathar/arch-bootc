@@ -160,6 +160,14 @@ if ((settings_readable)); then
     'echo -e '\''true\x0agit log --output=x'\'' | bash' \
     'bash <<< $'\''\x67it log --output=x'\''' \
     'bash <<< $'\''echo 5%\ngit log --output=x'\''' \
+    'bash <<< $'\''true\cjgit log --output=x'\''' \
+    'echo $'\''true\cJgit log --output=x'\'' | bash' \
+    'bash <<< '\''true'\''$'\''\ngit log --output=x'\''' \
+    'bash <<< $'\''true\n'\''"git log --output=x"' \
+    'bash <<< ""$'\''\x67it log --output=x'\''' \
+    'echo '\''true'\''$'\''\n'\'''\''git log --output=x'\'' | bash' \
+    'echo '\''git log'\''$'\''\x20'\'''\''--output=x'\'' | bash' \
+    'bash <<< git\ log\ $'\''--output\x3dx'\''' \
     'printf '\''%*s\n'\'' 0 '\''git log --output=x'\'' | sh' \
     'printf '\''%.0sgit log --output=x\n'\'' foo | sh' \
     'printf '\''%cit log --output=x\n'\'' gone | sh' \
@@ -1770,7 +1778,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="77adbc3fce2131189164d78fe775e0317b5a697b8e0e65a653640f6606ec38d2"
+CORPUS_SHA256="2567db9c8f3231750bde2ba9d372cad557960b2432754b7c7a718a4efb820dcb"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
@@ -2035,6 +2043,8 @@ if ((settings_readable)) && [[ -f "${CORPUS}" ]]; then
     'plain-file read|plain file'
     'redirection|redirection'
     'shell expansion|brace'
+    'shell standard input|here-string'
+    'shell standard input|standard input'
     'unlisted program|setarch'
     'wrapper|wrapper'
     'write through git|--output='

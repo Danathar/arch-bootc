@@ -3630,17 +3630,27 @@ done
 # builtin reads (`. /dev/stdin <<< '...'`), and text xargs turns into the
 # operand of a shell (`echo '...' | xargs -0 bash -c`).
 
-# A word as the program receives it, into `unquoted`: `unquote_word`, and
-# `$'...'` with its escapes decoded. Bash decodes them as it does those of a
-# printf format, so a format with every `%` doubled is what decodes them here.
+# A word as the program receives it, into `unquoted`: `unquote_word`, and each
+# `$'...'` in it with its escapes decoded by bash's own reader of them (`@E`).
+# A printf format is not that reader: it leaves `\cj`, a newline here, as
+# typed. The word is taken one quoted or unquoted piece at a time, because
+# `$'...'` may stand beside other quotes (`'true'$'\n''git log'`) and is plain
+# text inside them.
+word_piece_re="^([$]'(([^'\\\\]|\\\\.)*)'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|[^$'\"\\\\]+|[$])"
 word_as_run() {
-  if [[ "$1" == \$\'*\' ]]; then
-    local text="${1:2:${#1}-3}"
-    # shellcheck disable=SC2059 # the text is the format on purpose
-    printf -v unquoted -- "${text//%/%%}" 2>/dev/null
-  else
-    unquote_word "$1"
-  fi
+  local rest="$1" piece text=''
+  while [[ "${rest}" == *"$'"* && "${rest}" =~ ${word_piece_re} ]]; do
+    piece="${BASH_REMATCH[0]}"
+    rest="${rest:${#piece}}"
+    if [[ "${piece}" == "$'"* ]]; then
+      unquoted="${BASH_REMATCH[2]@E}"
+    else
+      unquote_word "${piece}"
+    fi
+    text+="${unquoted}"
+  done
+  unquote_word "${rest}"
+  unquoted="${text}${unquoted}"
 }
 
 # Puts what `printf` prints for these arguments into the caller's `out`. The
