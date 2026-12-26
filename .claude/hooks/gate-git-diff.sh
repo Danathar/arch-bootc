@@ -3638,7 +3638,8 @@ for text in "${outer_commands[@]}"; do
 done
 
 # A shell with no script and no `-c` reads its commands from standard input
-# (and so does one that a `-c` string starts that way), so text piped or redirected into one runs as though it were typed: `echo
+# (and so does one that a `-c` string starts that way), so text piped or
+# redirected into one runs as though it were typed: `echo
 # 'git log --output=x' | bash` and `bash <<< 'git log --output=x'` write the
 # file, while the words of the string hold only an echo and a bash (#885).
 # So the text each such shell is handed is worked out here and read as a
@@ -3654,8 +3655,10 @@ done
 # what a function or a `case` prints into a shell, text redirected into a
 # process substitution (`echo '...' > >(bash)`), text the `source` or `.`
 # builtin reads (`. /dev/stdin <<< '...'`), text xargs turns into the
-# operand of a shell (`echo '...' | xargs -0 bash -c`), and a shell named only
-# inside another program's `-c` string (`flock FILE -c 'exec sh'`).
+# operand of a shell (`echo '...' | xargs -0 bash -c`), a shell named only
+# inside another program's `-c` string (`flock FILE -c 'exec sh'`), and a shell
+# that a `-c` string starts with quotes, a redirection or an assignment around
+# it (`bash -c 'bash 2>/dev/null'`, `bash -c 'NAME=value bash'`).
 
 # Puts what `printf` prints for these arguments into the caller's `printed`. The
 # builtin itself prints it, so escapes, widths and precisions are read as bash
@@ -3663,10 +3666,11 @@ done
 # the name they store into can be `x[$(command)]`, which runs the command:
 # `-v NAME` is printed as text here, since `--` ends the options, and a format
 # holding `%n` is not run but noted, and refused if a shell reads such text.
-# So is one with an indexed conversion (`%1$s`): /usr/bin/printf and `env
-# printf` start coreutils printf, which prints it, and the builtin does not.
+# So is one with an indexed conversion, width or precision (`%1$s`, `%*2$s`,
+# `%.*2$s`): /usr/bin/printf and `env printf` start coreutils printf, which
+# prints it, and the builtin does not.
 printf_assigns_re='%[^[:alpha:]%\\]*[hjlLtz]*n'
-printf_indexed_re='%[0-9]+\$'
+printf_indexed_re='%[^[:alpha:]%\\]*[0-9]\$'
 printf_text() {
   [[ "${1-}" == -- ]] && shift
   local format="${1-}"

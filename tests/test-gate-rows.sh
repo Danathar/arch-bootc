@@ -240,6 +240,7 @@ if ((settings_readable)); then
     'echo '\''git log --output=x'\'' | setarch x86_64 bash check.sh' \
     'printf '\''50%%name\n'\'' | sh' \
     'printf '\''100%\n'\'' | sh' \
+    'printf '\''echo 5%%3$\n'\'' | sh' \
     'X=1 bash <<< '\''echo hi'\''' \
     'bash -s X=1 <<< '\''git status'\''' \
     'echo '\''git log --output=x'\'' | bash -c cat' \
@@ -280,6 +281,8 @@ if ((settings_readable)); then
   for fed_command in \
     '/usr/bin/printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' \
     'printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' \
+    '/usr/bin/printf '\''%*2$s\n'\'' '\''git log --output=x'\'' 1 | sh' \
+    '/usr/bin/printf '\''%.*2$s\n'\'' '\''git log --output=x'\'' 99 | sh' \
     'setarch x86_64 printf '\''%1$s\n'\'' '\''git status'\'' | sh'; do
     assert_hook_refuses_naming "an indexed printf format is refused when a shell reads text: ${fed_command}" \
       "${fed_command}" 'or an indexed conversion'

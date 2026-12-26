@@ -925,13 +925,15 @@ must be described as such.
   function or a `case` prints into a shell are not followed. Neither is text
   redirected into a process substitution (`echo ... > >(bash)`), text the
   `source` or `.` builtin reads (`. /dev/stdin <<< '...'`), text `xargs`
-  makes the operand of a shell (`... | xargs -0 bash -c`), or a shell named
-  only inside another program's `-c` string (`flock FILE -c 'exec sh'`). A
-  `printf` format holding `%n` or an indexed conversion (`%1$s`) is refused
-  when the string also has a shell reading its standard input, because the
-  hook does not read it. An assignment given to `env` or `sudo` behind another
-  program (`setarch x86_64 env NAME=value git diff`) is refused as one typed
-  in front of the command. The hook reads every
+  makes the operand of a shell (`... | xargs -0 bash -c`), a shell named
+  only inside another program's `-c` string (`flock FILE -c 'exec sh'`), or a
+  shell that a `-c` string starts with quotes, a redirection or an assignment
+  around it (`bash -c 'bash 2>/dev/null'`, `bash -c 'NAME=value bash'`). A
+  `printf` format holding `%n` or an indexed conversion, width or precision
+  (`%1$s`, `%*2$s`) is refused when the string also has a shell reading its
+  standard input, because the hook does not read it. An assignment given to
+  `env` or `sudo` behind another program (`setarch x86_64 env NAME=value git
+  diff`) is refused as one typed in front of the command. The hook reads every
   command under a 10-second budget and refuses one it cannot finish reading
   in time, failing closed when `timeout` is missing, because Claude Code runs
   the command when a hook overruns its own timeout.
