@@ -3650,7 +3650,14 @@ done
 # (`{ echo '...'; } | sh`, `bash <(echo '...')`). A here-document body is
 # among the words of the string and every scan above has read it. The `source`
 # and `.` builtins run such text in this shell (`source <(echo '...')`,
-# `. /dev/stdin <<< '...'`), so they are read as a shell is (#888).
+# `. /dev/stdin <<< '...'`), so they are read as a shell is (#888). An `exec`
+# with no command keeps what it opens for the rest of the shell (`exec 3<<<
+# '...'; bash <&3`), so its text is kept and read again with the text of every
+# later shell, `source` or `.` (#894). Which descriptor the later command reads
+# is not worked out, nor whether the `exec` stood in a subshell; both can only
+# over-refuse, and only when a shell reading one of those texts would be
+# refused. Each opened text is read on its own, every here-string and process
+# substitution apart, so an unmatched quote in one does not hide the next.
 #
 # Not seen: text this string does not hold (a file, another program's output,
 # a variable's value), a redirection after a group (`{ bash; } <<< '...'`),
@@ -3689,8 +3696,10 @@ printf_text() {
 # substitution, standard input, or another descriptor (`source /dev/fd/3 3<<<
 # '...'`). The kernel reads `/dev//stdin`, `/dev/./stdin` and
 # `/dev/../dev/stdin` as the same file, so the path is matched by its `/dev/`
-# or `/proc/` and its last name, not by one spelling.
-descriptor_path_re='/(dev|proc)/(.*/)?(stdin|[0-9]+)$'
+# or `/proc/` and its last name, not by one spelling. The last name may be a
+# variable, which is how the descriptor `exec {fd}<<< '...'` picks is written
+# (`source /dev/fd/$fd`).
+descriptor_path_re='/(dev|proc)/(.*/)?(stdin|[0-9]+|[$][{]?[A-Za-z_][A-Za-z0-9_]*[}]?)$'
 names_descriptor() {
   [[ "$1" == '<(' || "$1" =~ ${descriptor_path_re} ]]
 }
@@ -3763,8 +3772,9 @@ stdin_shell() {
 # The string is walked once with one entry per open group in each of these,
 # the whole string being entry 0: what opened the group, the indices of the
 # command being read, the text on the group's standard input, the text on that
-# command's, the text substitutions and groups inside that command printed, and
-# all the text the group has printed.
+# command's, the text substitutions and groups inside that command printed (once
+# joined and once kept apart, divided by `\x1e`), and all the text the group has
+# printed.
 open_fed_group() {
   fed_depth=$((fed_depth + 1))
   fed_kind[fed_depth]="$1"
@@ -3779,6 +3789,7 @@ close_fed_group() {
   if [[ "${fed_kind[fed_depth]}" == "$1" ]]; then
     fed_depth=$((fed_depth - 1))
     fed_extra[fed_depth]+="${fed_out[fed_depth + 1]}"
+    fed_parts[fed_depth]+="${fed_out[fed_depth + 1]}"$'\x1e'
   fi
 }
 
@@ -3790,11 +3801,12 @@ close_fed_group() {
 # starts the shell somewhere else, an assignment in front of the shell
 # (`GIT_EXTERNAL_DIFF=./x bash <<< 'git diff HEAD'`), and an export.
 end_fed_command() {
-  local idx first=-1 assigned=0 sets_env=0 k out="${fed_in[fed_depth]}" printed script='' shell_string=''
-  local -a indices args=()
+  local idx first=-1 assigned=0 sets_env=0 execs=0 k out="${fed_in[fed_depth]}" printed script='' shell_string='' text
+  local -a indices args=() heres=() parts=()
   [[ -n "${fed_stage[fed_depth]}${fed_extra[fed_depth]}" ]] || return
   read -r -a indices <<<"${fed_stage[fed_depth]}"
   for idx in "${indices[@]}"; do
+    ((${exec_names[idx]:-0})) && execs=1
     if ((first < 0 && ${command_names[idx]:-0})); then
       first=${idx}
     fi
@@ -3804,6 +3816,7 @@ end_fed_command() {
     if [[ "${redirects[idx]}" == '<<<' ]]; then
       word_as_run "${raw_words[idx]}"
       out+=$'\n'"${unquoted}"
+      heres+=("${unquoted}")
     elif ((first >= 0)) && [[ "${kinds[idx]}" == word ]]; then
       word_as_run "${raw_words[idx]}"
       args+=("${unquoted}")
@@ -3833,6 +3846,11 @@ end_fed_command() {
     break
   done
   out+="${fed_extra[fed_depth]}"
+  # An exec that names no command leaves its text open for later commands.
+  if ((execs && first < 0)); then
+    mapfile -d $'\x1e' -t parts < <(printf '%s' "${fed_parts[fed_depth]-}")
+    fed_exec+=("${fed_in[fed_depth]}" "${heres[@]}" "${parts[@]}")
+  fi
   if stdin_shell "${args[@]-}"; then
     ((fed_unread)) && refuse "${UNLISTED_PROGRAM_MSG} Here a printf format holds %n, which stores a number in a variable, or an indexed conversion, which only some printf programs read, so the text a shell reads is not worked out."
     # A here-document body was read above as commands run here, so only a
@@ -3840,17 +3858,21 @@ end_fed_command() {
     for idx in "${!words[@]}"; do
       ((body_flags[idx])) && script+="${raw_words[idx]} "
     done
-    if command_moves_directory "${indices[@]}" && mentions_gated_command "${out} ${script}"; then
-      refuse "${DIRCHANGE_MSG}"
-    fi
-    if ((assigned)) && mentions_gated_command "${out} ${script}"; then
-      refuse "${GATED_ENV_MSG}"
-    fi
-    if mentions_gated_command "${out}"; then
-      [[ -n "${dir_left}" ]] && ((first > dir_left_at)) && refuse "${DIRCHANGE_MSG}"
-      ((saw_export)) && refuse "${GATED_EXPORT_MSG}"
-      refuse_if_refused_alone "${args[0]}" "${out}"
-    fi
+    # What the shell is handed, then each here-string and each text an exec
+    # opened by itself: joined, an unmatched quote in one hides the next.
+    for text in "${out}" "${heres[@]}" "${fed_exec[@]}"; do
+      if command_moves_directory "${indices[@]}" && mentions_gated_command "${text} ${script}"; then
+        refuse "${DIRCHANGE_MSG}"
+      fi
+      if ((assigned)) && mentions_gated_command "${text} ${script}"; then
+        refuse "${GATED_ENV_MSG}"
+      fi
+      if mentions_gated_command "${text}"; then
+        [[ -n "${dir_left}" ]] && ((first > dir_left_at)) && refuse "${DIRCHANGE_MSG}"
+        ((saw_export)) && refuse "${GATED_EXPORT_MSG}"
+        refuse_if_refused_alone "${args[0]}" "${text}"
+      fi
+    done
   fi
   # A shell hands its environment to the commands of its `-c` string, so
   # `GIT_EXTERNAL_DIFF=./x bash -c 'git diff HEAD'` ran ./x while the string
@@ -3873,6 +3895,7 @@ end_fed_command() {
   fi
   fed_stage[fed_depth]=''
   fed_extra[fed_depth]=''
+  fed_parts[fed_depth]=''
 }
 
 # Only a string that names a shell, `source` or `.` is walked, to spare the
@@ -3884,7 +3907,8 @@ fed_reader_text="${fed_reader_text//[\\\"\']/}"
 if [[ "${fed_reader_text}" =~ ${fed_reader_re} ]]; then
   fed_depth=0
   fed_unread=0 # some printf of this string has a format holding `%n`
-  fed_kind=('') fed_stage=('') fed_base=('') fed_in=('') fed_extra=('') fed_out=('')
+  # `fed_exec` holds each text an exec with no command has opened so far.
+  fed_kind=('') fed_stage=('') fed_base=('') fed_in=('') fed_extra=('') fed_out=('') fed_exec=() fed_parts=('')
   # One step past the end, where the last command ends.
   for ((idx = 0; idx <= ${#words[@]}; idx++)); do
     if ((idx < ${#words[@]})) && [[ "${kinds[idx]}" != sep ]]; then
