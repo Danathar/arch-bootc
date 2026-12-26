@@ -3656,6 +3656,7 @@ printf_text() {
   if [[ "${format//%%/}" =~ ${printf_assigns_re} ]]; then
     fed_unread=1
   else
+    # shellcheck disable=SC2059 # the format is the command's own, on purpose
     { out="$(builtin printf -- "$@")"; } 2>/dev/null
   fi
 }
@@ -3751,7 +3752,10 @@ end_fed_command() {
     fi
   done
   case "${args[0]-}" in
-  echo | */echo) { out="$(builtin echo "${args[@]:1}")"; } 2>/dev/null ;;
+  echo | */echo)
+    # shellcheck disable=SC2116 # echo reads its own options (-n, -e) here
+    { out="$(builtin echo "${args[@]:1}")"; } 2>/dev/null
+    ;;
   printf | */printf) printf_text "${args[@]:1}" ;;
   *) ;;
   esac
