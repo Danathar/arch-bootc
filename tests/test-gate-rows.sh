@@ -276,6 +276,7 @@ if ((settings_readable)); then
   done
   assert_hook_refuses_naming "a printf format holding %n is not run, and is refused when a shell reads text" \
     'printf '\''git status%n\n'\'' count | sh' 'a printf format holds %n'
+  # shellcheck disable=SC2016 # literal shell text, not run here
   for fed_command in \
     '/usr/bin/printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' \
     'printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' \
@@ -283,6 +284,7 @@ if ((settings_readable)); then
     assert_hook_refuses_naming "an indexed printf format is refused when a shell reads text: ${fed_command}" \
       "${fed_command}" 'or an indexed conversion'
   done
+  # shellcheck disable=SC2016 # literal shell text, not run here
   assert_hook_refuses_naming "env printf with an indexed format is refused" \
     'env printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' 'blocked:'
   for fed_command in \
