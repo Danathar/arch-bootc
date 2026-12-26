@@ -909,7 +909,24 @@ must be described as such.
   spellings are (#586).
   A command that passes alone still passes: `setarch x86_64 git diff HEAD`
   and `sh -c 'git status'` are unaffected. `echo`, `printf`, `grep` and `rg`
-  print or match their arguments and are not read. The hook reads every
+  print or match their arguments and are not read, unless what `echo` or
+  `printf` prints goes to a shell.
+  A shell with no script and no `-c` takes its commands from standard input,
+  so that text is read as a command of its own too: what an `echo` or `printf`
+  earlier in the pipeline prints, the format string included
+  (`printf 'git log --output=x\n' | sh`), and a here-string (`bash <<< '...'`),
+  also through another command, a group, a loop or a process substitution
+  (#885). A here-document body is read wherever it goes. Harmless text still
+  passes (`printf 'git log -1\n' | sh`), and so does text for a shell that has
+  a program of its own (`echo ... | bash check.sh`). Text the string does not
+  hold (a file, another program's output, a variable's value) cannot be read
+  here, and a here-string after a group (`{ bash; } <<< '...'`) and what a
+  function or a `case` prints into a shell are not followed. Neither is text
+  redirected into a process substitution (`echo ... > >(bash)`), text the
+  `source` or `.` builtin reads (`. /dev/stdin <<< '...'`), or text `xargs`
+  makes the operand of a shell (`... | xargs -0 bash -c`). A `printf` format
+  holding `%n` is refused when the string also has a shell reading its
+  standard input, because the hook does not run it. The hook reads every
   command under a 10-second budget and refuses one it cannot finish reading
   in time, failing closed when `timeout` is missing, because Claude Code runs
   the command when a hook overruns its own timeout.

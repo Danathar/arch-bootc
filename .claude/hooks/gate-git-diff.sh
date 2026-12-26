@@ -3217,7 +3217,8 @@ done
 # `-c` takes a command string) is read by the scans above and not here. A
 # program that prints or matches its arguments and never runs them is not
 # read at all -- echo, printf, grep and rg, typed as the bare name or under
-# /usr/bin or /bin -- so `echo 'git diff /dev/null ./.env'` is left alone;
+# /usr/bin or /bin -- so `echo 'git diff /dev/null ./.env'` is left alone,
+# unless what it prints is piped into a shell (see `stdin_shell`);
 # rg's `--pre` runs a program on each file it searches, never a command line.
 # Both skips hold only when no wrapper stands in front: behind one, every
 # word is a possible name and the first of them may be the wrapper's own
@@ -3226,7 +3227,7 @@ done
 # command is read whatever its first word is.
 # Reading again is bounded by the budget at the top of this file.
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
-UNLISTED_PROGRAM_MSG='blocked: a program this gate neither checks nor steps over runs a command that is refused when it stands alone. `script -qc '"'"'git diff /dev/null ./.env'"'"' /dev/null` hands the quoted string to a shell and printed .env, and `setarch x86_64 bash -n -v .env` runs bash -n with the words after it; strace, prlimit, setpriv and sh -c are the same shape. No allow rule covers such a program, so Claude Code prompts for it in the default mode, but bypass and auto modes prompt for nothing, so the command it runs is read here as though it stood alone. Run that command on its own instead.'
+UNLISTED_PROGRAM_MSG='blocked: a program this gate neither checks nor steps over runs a command that is refused when it stands alone. `script -qc '"'"'git diff /dev/null ./.env'"'"' /dev/null` hands the quoted string to a shell and printed .env, and `setarch x86_64 bash -n -v .env` runs bash -n with the words after it; strace, prlimit, setpriv and sh -c are the same shape, and so is text piped or redirected into a shell with no script of its own (`echo TEXT | bash`, `bash <<< TEXT`). No allow rule covers such a program, so Claude Code prompts for it in the default mode, but bypass and auto modes prompt for nothing, so the command it runs is read here as though it stood alone. Run that command on its own instead.'
 
 ARGUMENT_ONLY_PROGRAMS=(echo printf grep egrep fgrep rg)
 
@@ -3609,6 +3610,231 @@ for text in "${outer_commands[@]}"; do
   read -r -a current <<<"${text}"
   ((${#current[@]})) && unlisted_program_refusal "${current[@]}"
 done
+
+# A shell with no script and no `-c` reads its commands from standard input,
+# so text piped or redirected into one runs as though it were typed: `echo
+# 'git log --output=x' | bash` and `bash <<< 'git log --output=x'` write the
+# file, while the words of the string hold only an echo and a bash (#885).
+# So the text each such shell is handed is worked out here and read as a
+# command of its own, by the same rules as a string after `sh -c`. The text is
+# what an `echo` or `printf` prints, the printf format included, and what a
+# here-string holds. It follows a pipeline through its other commands (`cat
+# <<< '...' | bash`) and out of a group, a loop, an `if` or a substitution
+# (`{ echo '...'; } | sh`, `bash <(echo '...')`). A here-document body is
+# among the words of the string and every scan above has read it.
+#
+# Not seen: text this string does not hold (a file, another program's output,
+# a variable's value), a redirection after a group (`{ bash; } <<< '...'`),
+# what a function or a `case` prints into a shell, text redirected into a
+# process substitution (`echo '...' > >(bash)`), text the `source` or `.`
+# builtin reads (`. /dev/stdin <<< '...'`), and text xargs turns into the
+# operand of a shell (`echo '...' | xargs -0 bash -c`).
+
+# A word as the program receives it, into `unquoted`: `unquote_word`, and
+# `$'...'` with its escapes decoded. Bash decodes them as it does those of a
+# printf format, so a format with every `%` doubled is what decodes them here.
+word_as_run() {
+  if [[ "$1" == \$\'*\' ]]; then
+    local text="${1:2:${#1}-3}"
+    # shellcheck disable=SC2059 # the text is the format on purpose
+    printf -v unquoted -- "${text//%/%%}" 2>/dev/null
+  else
+    unquote_word "$1"
+  fi
+}
+
+# Puts what `printf` prints for these arguments into the caller's `out`. The
+# builtin itself prints it, so escapes, widths and precisions are read as bash
+# reads them. Two things it does besides printing are kept from it, because
+# the name they store into can be `x[$(command)]`, which runs the command:
+# `-v NAME` is printed as text here, since `--` ends the options, and a format
+# holding `%n` is not run but noted, and refused if a shell reads such text.
+printf_assigns_re='%[^[:alpha:]%\\]*[hjlLtz]*n'
+printf_text() {
+  [[ "${1-}" == -- ]] && shift
+  local format="${1-}"
+  if [[ "${format//%%/}" =~ ${printf_assigns_re} ]]; then
+    fed_unread=1
+  else
+    # shellcheck disable=SC2059 # the format is the command's own, on purpose
+    { out="$(builtin printf -- "$@")"; } 2>/dev/null
+  fi
+}
+
+# Whether a command, given as its words from its name on, starts a shell that
+# takes its commands from standard input. The shell may stand behind any
+# program that runs its arguments (`setarch x86_64 sh`), so the first word that
+# names one counts, except behind a program that takes the word as data: one
+# that prints or matches its arguments, gh (`--label bash`) and a gated command
+# (`shellcheck -s bash -`). The shell reads standard input with no operand,
+# with `-s`, or when its script is standard input or a process substitution,
+# whose output is text of this string too. Behind another program, a word named
+# like a shell may be that program's own operand (`flock /tmp/sh sh`), so when
+# it seems to have a script, the words from that script on are looked at too.
+stdin_shell() {
+  local behind=0
+  [[ " ${ARGUMENT_ONLY_PROGRAMS[*]} gh " == *" $1 "* ]] && return 1
+  [[ "$1" != bash ]] && names_gated_command "$1" && return 1
+  while (($#)); do
+    case "${1##*/}" in
+    sh | bash | dash | ash | ksh | zsh) break ;;
+    *) behind=1; shift ;;
+    esac
+  done
+  (($#)) || return 1
+  shift
+  while (($#)); do
+    case "$1" in
+    - | --) shift; break ;;
+    --rcfile | --init-file) shift ;;
+    --*) ;;
+    -*c*) return 1 ;;
+    -*s*) return 0 ;;
+    [-+]*[oO]*) shift ;; # `-o pipefail`, `-euo pipefail`: a value follows
+    [-+]*) ;;
+    *) break ;;
+    esac
+    shift
+  done
+  case "${1-/dev/stdin}" in
+  /dev/stdin | /dev/fd/0 | /proc/self/fd/0 | '<(') return 0 ;;
+  *) ((behind)) && stdin_shell "$@" ;;
+  esac
+}
+
+# The string is walked once with one entry per open group in each of these,
+# the whole string being entry 0: what opened the group, the indices of the
+# command being read, the text on the group's standard input, the text on that
+# command's, the text substitutions and groups inside that command printed, and
+# all the text the group has printed.
+open_fed_group() {
+  fed_depth=$((fed_depth + 1))
+  fed_kind[fed_depth]="$1"
+  fed_base[fed_depth]="${fed_in[fed_depth - 1]}"
+  fed_in[fed_depth]="${fed_in[fed_depth - 1]}"
+  fed_stage[fed_depth]='' fed_extra[fed_depth]='' fed_out[fed_depth]=''
+}
+
+# Ends the innermost group when `$1` is what opened it. A `)` that ends a
+# `case` pattern, or a stray closing word in a here-document body, ends none.
+close_fed_group() {
+  if [[ "${fed_kind[fed_depth]}" == "$1" ]]; then
+    fed_depth=$((fed_depth - 1))
+    fed_extra[fed_depth]+="${fed_out[fed_depth + 1]}"
+  fi
+}
+
+# The command being read ends, at a pipe when `$1` is 1. An echo or a printf
+# replaces the text on its standard input with its own; any other command is
+# taken to pass it on. A shell that reads the text is held to the outer rules
+# that a reading of the text alone would lose, as a quoted substitution is
+# above: a directory change that may have left the checkout, a program that
+# starts the shell somewhere else, an assignment in front of the shell
+# (`GIT_EXTERNAL_DIFF=./x bash <<< 'git diff HEAD'`), and an export.
+end_fed_command() {
+  local idx first=-1 assigned=0 out="${fed_in[fed_depth]}" script=''
+  local -a indices args=()
+  [[ -n "${fed_stage[fed_depth]}${fed_extra[fed_depth]}" ]] || return
+  read -r -a indices <<<"${fed_stage[fed_depth]}"
+  for idx in "${indices[@]}"; do
+    if ((first < 0 && ${command_names[idx]:-0})); then
+      first=${idx}
+    fi
+    if ((first < 0)) && [[ "${kinds[idx]}" == word && "${words[idx]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then
+      assigned=1
+    fi
+    if [[ "${redirects[idx]}" == '<<<' ]]; then
+      word_as_run "${raw_words[idx]}"
+      out+=$'\n'"${unquoted}"
+    elif ((first >= 0)) && [[ "${kinds[idx]}" == word ]]; then
+      word_as_run "${raw_words[idx]}"
+      args+=("${unquoted}")
+    fi
+  done
+  case "${args[0]-}" in
+  echo | */echo)
+    # shellcheck disable=SC2116 # echo reads its own options (-n, -e) here
+    { out="$(builtin echo "${args[@]:1}")"; } 2>/dev/null
+    ;;
+  printf | */printf) printf_text "${args[@]:1}" ;;
+  *) ;;
+  esac
+  out+="${fed_extra[fed_depth]}"
+  if stdin_shell "${args[@]-}"; then
+    ((fed_unread)) && refuse "${UNLISTED_PROGRAM_MSG} Here a printf format holds %n, which stores a number in a variable, so the text a shell reads is not worked out."
+    # A here-document body was read above as commands run here, so only a
+    # shell started somewhere else needs it again.
+    for idx in "${!words[@]}"; do
+      ((body_flags[idx])) && script+="${raw_words[idx]} "
+    done
+    if command_moves_directory "${indices[@]}" && mentions_gated_command "${out} ${script}"; then
+      refuse "${DIRCHANGE_MSG}"
+    fi
+    if ((assigned)) && mentions_gated_command "${out} ${script}"; then
+      refuse "${GATED_ENV_MSG}"
+    fi
+    if mentions_gated_command "${out}"; then
+      [[ -n "${dir_left}" ]] && ((first > dir_left_at)) && refuse "${DIRCHANGE_MSG}"
+      ((saw_export)) && refuse "${GATED_EXPORT_MSG}"
+      refuse_if_refused_alone "${args[0]}" "${out}"
+    fi
+  fi
+  if (($1)); then
+    fed_in[fed_depth]="${out}"
+  else
+    fed_out[fed_depth]+=$'\n'"${out}"
+    fed_in[fed_depth]="${fed_base[fed_depth]}"
+  fi
+  fed_stage[fed_depth]=''
+  fed_extra[fed_depth]=''
+}
+
+# Only a string that names a shell is walked, to spare the budget.
+if [[ "${command_string}" =~ (^|[^A-Za-z0-9_])(ba|da|a|k|z)?sh([^A-Za-z0-9_]|$) ]]; then
+  fed_depth=0
+  fed_unread=0 # some printf of this string has a format holding `%n`
+  fed_kind=('') fed_stage=('') fed_base=('') fed_in=('') fed_extra=('') fed_out=('')
+  # One step past the end, where the last command ends.
+  for ((idx = 0; idx <= ${#words[@]}; idx++)); do
+    if ((idx < ${#words[@]})) && [[ "${kinds[idx]}" != sep ]]; then
+      if [[ -z "${fed_stage[fed_depth]}" ]]; then
+        case "${raw_words[idx]}" in
+        '{' | if | while | until | for | select) open_fed_group '{'; continue ;;
+        '}' | fi | done) close_fed_group '{'; continue ;;
+        '!' | then | else | elif | do | time) continue ;;
+        *) ;;
+        esac
+      fi
+      fed_stage[fed_depth]+="${idx} "
+      continue
+    fi
+    # shellcheck disable=SC2016 # the literal `$(`, `$)` and backtick are separator names
+    case "${words[idx]-}" in
+    '(' | '$(') open_fed_group '(' ;;
+    ')' | '$)')
+      end_fed_command 0
+      close_fed_group '('
+      # `f()`: the body that follows is a group of its own.
+      [[ "${words[idx - 1]}" == '(' ]] && fed_stage[fed_depth]=''
+      ;;
+    '`')
+      if [[ "${fed_kind[fed_depth]}" == '`' ]]; then
+        end_fed_command 0
+        close_fed_group '`'
+      else
+        open_fed_group '`'
+      fi
+      ;;
+    '|')
+      # `||` is two separators and pipes nothing.
+      fed_piped=1
+      [[ "${words[idx + 1]-}" == '|' ]] && fed_piped=0
+      end_fed_command "${fed_piped}"
+      ;;
+    *) end_fed_command 0 ;;
+    esac
+  done
+fi
 
 # The wrappers the settings pass below steps over: the ones the name scan
 # above steps over, and the programs that run the command after their own
