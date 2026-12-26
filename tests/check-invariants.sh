@@ -2283,6 +2283,8 @@ if ((renovate_readable)); then
   # release date and could stall.
   assert_equal "a new GitHub Actions release waits three days before Renovate takes it" \
     "$(jq -r '[.packageRules[]? | select(.matchManagers == ["github-actions"]) | .minimumReleaseAge] | first // "unset"' "${RENOVATE}")" "3 days"
+  assert_equal "a new bcvk release waits three days, as it runs in the signing job" \
+    "$(jq -r '[.packageRules[]? | select(.matchPackageNames == ["bootc-dev/bcvk"]) | .minimumReleaseAge // empty] | first // "unset"' "${RENOVATE}")" "3 days"
   assert_equal "the release-age wait is not set at the top level" \
     "$(jq -r 'if has("minimumReleaseAge") then "set" else "unset" end' "${RENOVATE}")" "unset"
 

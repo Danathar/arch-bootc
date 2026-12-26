@@ -105,6 +105,9 @@ jobs:
       - name: Install the VM stack
         run: |
           set -euo pipefail
+          # The host setup script above also installs a bcvk with no checksum.
+          # Remove it, so only the verified copy below can ever run.
+          sudo rm -f /usr/local/bin/bcvk
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils virtiofsd skopeo
           mkdir -p "${RUNNER_TEMP}/bin"

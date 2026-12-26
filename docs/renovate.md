@@ -233,8 +233,9 @@ That last point is the weakest link in the automerge gate, whichever of the two 
 A new **GitHub Actions** release waits three days (`minimumReleaseAge`) before Renovate takes
 it. A compromised action usually ships as a fresh release that is found and pulled within days,
 and `sigstore/cosign-installer` would otherwise reach the signing job on `main` untested. The
-wait applies to the `github-actions` manager only: container digest updates often carry no
-release date, and a wait on them could stall them.
+wait applies to the `github-actions` manager and to `bootc-dev/bcvk`, which also runs in the
+signing job. It is not set globally: container digest updates often carry no release date, and
+a wait on them could stall them.
 
 That trade is accepted deliberately: this is an experimental image, not production. A bad
 update surfaces either as a red build on `main` (GitHub notifies) or on the next

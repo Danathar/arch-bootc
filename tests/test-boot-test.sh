@@ -237,6 +237,10 @@ XFCE=(--image ghcr.io/danathar/arch-bootc-xfce:latest --flavor xfce)
 output="$(run_boot -- --help)"
 assert_status "--help exits 0" 0 "$?"
 assert_contains "--help explains the exit codes" "${output}" "Exit status:"
+assert_contains "--help shows how to call it" "${output}" "Usage: boot-test.sh --image REF --flavor FLAVOR [--local] [--work DIR]"
+assert_contains "--help says what it does" "${output}" "Boot an arch-bootc image in a throwaway VM"
+assert_contains "--help explains --local" "${output}" "--local          REF is already in local container storage"
+assert_contains "--help says --local asks no registry" "${output}" "contact no registry"
 
 output="$(run_boot -- --flavor kde)"
 assert_status "a missing --image is a usage error" 2 "$?"
@@ -273,6 +277,9 @@ fi
 output="$(run_boot SKOPEO_FAIL=1 -- "${KDE[@]}")"
 assert_status "an image that does not resolve is a setup error" 2 "$?"
 assert_equal "nothing boots when the image does not resolve" "0" "$(bcvk_calls)"
+assert_contains "the image that does not resolve is named" "${output}" \
+  "could not resolve ghcr.io/danathar/arch-bootc-kde:latest to a digest"
+assert_absent "an image that does not resolve is reported once" "${output}" "which is not a digest"
 
 output="$(run_boot SKOPEO_DIGEST=latest -- "${KDE[@]}")"
 assert_status "an answer that is not a digest is a setup error" 2 "$?"
@@ -284,11 +291,15 @@ assert_status "a digest with trailing characters is a setup error" 2 "$?"
 output="$(run_boot PODMAN_PULL_FAIL=1 -- "${KDE[@]}")"
 assert_status "a failed pull is a setup error" 2 "$?"
 assert_equal "nothing boots when the pull failed" "0" "$(bcvk_calls)"
+assert_contains "the digest that could not be pulled is named" "${output}" \
+  "could not pull ghcr.io/danathar/arch-bootc-kde@${DIGEST}"
 
 # --- a passing boot -----------------------------------------------------------
 
 output="$(run_boot GUEST_STATE=degraded GUEST_FAILED_UNITS=bootloader-update.service -- "${KDE[@]}")"
 assert_status "kde passes when every check passes" 0 "$?"
+assert_contains "the log says what is booted and from which commit" "${output}" \
+  "Booting ghcr.io/danathar/arch-bootc-kde@${DIGEST} (revision ${REVISION})"
 assert_equal "result.json records the pass" "true" "$(result .passed)"
 assert_equal "kde runs the display manager check" \
   "boot:finished unit:NetworkManager unit:firewalld unit:display-manager bootc:version" \
@@ -417,6 +428,7 @@ assert_status "a local image that is not there is a setup error" 2 "$?"
 assert_contains "the absent local image is named" "${output}" \
   "localhost/arch-bootc-kde:latest is not in local container storage"
 assert_equal "nothing boots when the local image is not there" "0" "$(bcvk_calls)"
+assert_absent "an absent local image is reported once" "${output}" "which is not an ID"
 
 output="$(run_boot PODMAN_IMAGE_ID=latest -- "${LOCAL_KDE[@]}")"
 assert_status "an answer that is not an image ID is a setup error" 2 "$?"

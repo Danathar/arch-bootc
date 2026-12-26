@@ -163,9 +163,10 @@
       "allowedVersions": "/^\\d+\\.\\d+\\.\\d+$/"
     },
     {
-      "description": "Offer only final bootc-dev/bcvk releases. A tag like `v0.22.0-rc1` is coerced to a stable `v0.22.0`, so the boot test's VM tool could move to a test release.",
+      "description": "Offer only final bootc-dev/bcvk releases. A tag like `v0.22.0-rc1` is coerced to a stable `v0.22.0`, so the boot test's VM tool could move to a test release. Also wait three days before taking a release: bcvk runs in the job that pushes and signs the image, and the new SHA-256 is computed from the new release, so it cannot catch a compromised one.",
       "matchPackageNames": ["bootc-dev/bcvk"],
-      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/",
+      "minimumReleaseAge": "3 days"
     },
     {
       "description": "Offer only final sigstore/cosign releases. A tag like `v3.1.0-rc.1` is coerced to a stable `v3.1.0`, so the signing CLI pin could move to a test release.",
