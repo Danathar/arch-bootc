@@ -962,8 +962,9 @@ packages come from: adding a third-party pacman repository or signing key is a
 change to the trust model and is out of scope for it.
 
 Renovate automerges most updates once the build is green. That is an accepted
-risk with two carve-outs: **a digest that changes under the same version never automerges**
+risk with three carve-outs: **a digest that changes under the same version never automerges**
 for bootc, libselinux and chunkah, because it means the upstream tag was moved,
+**the same holds for actions pinned to a full release**,
 and **major `bootc-dev/bootc` bumps never automerge**,
 because a green build does not boot-test the image. Do not broaden the automerge
 scope or remove a carve-out.

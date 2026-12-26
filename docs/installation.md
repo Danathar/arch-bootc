@@ -113,6 +113,7 @@ repository, which carries `cosign.pub`:
 
 ```bash
 IMAGE=ghcr.io/danathar/arch-bootc-kde:latest
+UPDATE_IMAGE="${IMAGE}"
 sudo podman pull "${IMAGE}"
 DIGEST="$(sudo podman image inspect --format '{{.Digest}}' "${IMAGE}")"
 cosign verify --key cosign.pub "${IMAGE%:*}@${DIGEST}"
@@ -122,7 +123,9 @@ IMAGE="${IMAGE%:*}@${DIGEST}"
 If `cosign verify` fails, stop: the image is not signed by this repository's
 key. The last line pins `IMAGE` to the digest that verified, and the install
 uses `--pull=never`, so it runs exactly the bytes that were checked and the tag
-cannot move in between:
+cannot move in between. `UPDATE_IMAGE` keeps the tag, and `--target-imgref`
+tells the installed system to update from it. Without that flag it would follow
+the digest, which never changes, and `bootc upgrade` would never find an update:
 
 ```bash
 mkdir -p output
@@ -133,7 +136,8 @@ sudo podman run --rm -it --privileged --pid=host --pull=never \
   -v "$(pwd)/output:/data" \
   "${IMAGE}" \
   bootc install to-disk --composefs-backend --via-loopback /data/bootable.img \
-    --filesystem ext4 --wipe --bootloader systemd
+    --filesystem ext4 --wipe --bootloader systemd \
+    --target-imgref "${UPDATE_IMAGE}"
 ```
 *(Note: Replace `danathar/arch-bootc-kde` with `<your-user>/arch-bootc-kde` if
 you are using your own fork's image, and verify it with your fork's
@@ -283,7 +287,8 @@ sudo lsblk -o NAME,SIZE,TYPE,MOUNTPOINT,MODEL
    signature exactly as in [Path A](#verify-published-image), which leaves
    `IMAGE` pinned to the verified digest (swap `-kde` for `-xfce` for the Xfce
    flavor). For a local build, there is nothing to verify: after
-   `just build-containerfile`, set `IMAGE=localhost/arch-bootc:latest`.
+   `just build-containerfile`, set `IMAGE=localhost/arch-bootc:latest` and
+   `UPDATE_IMAGE="${IMAGE}"`.
 
 3. Install directly to the disk (example target `/dev/nvme0n1`):
 ```bash
@@ -292,7 +297,8 @@ sudo podman run --rm -it --privileged --pid=host --pull=never \
   -v /dev:/dev \
   "${IMAGE}" \
   bootc install to-disk --composefs-backend /dev/nvme0n1 \
-    --filesystem ext4 --wipe --bootloader systemd
+    --filesystem ext4 --wipe --bootloader systemd \
+    --target-imgref "${UPDATE_IMAGE}"
 ```
    *(Keep Secure Boot disabled unless you manage your own signed boot chain;
    grow the root filesystem afterward if your disk is larger than the
