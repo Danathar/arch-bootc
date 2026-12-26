@@ -28,6 +28,10 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 cd -- "${REPO_ROOT}" || exit 1
 
+# Several checks compare sorted lists with lists written here in byte order. In
+# a locale such as en_US.UTF-8, sort and globs order names differently.
+export LC_ALL=C.UTF-8
+
 CONTAINERFILE="Containerfile"
 POLICY="system_files/etc/containers/policy.json"
 REGISTRIES_D="system_files/etc/containers/registries.d/arch-bootc.yaml"
