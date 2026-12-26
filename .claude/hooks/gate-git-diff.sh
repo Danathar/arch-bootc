@@ -3537,7 +3537,10 @@ unlisted_program_refusal() {
       continue
     fi
     expansions=()
-    if names_gated_command "${words[idx]}"; then
+    # env and sudo set variables for the command they run, so a reading that
+    # started at that command would lose them: `setarch x86_64 env
+    # GIT_EXTERNAL_DIFF=./x git diff HEAD` ran ./x. Read from them too.
+    if names_gated_command "${words[idx]}" || [[ "${words[idx]##*/}" == env || "${words[idx]##*/}" == sudo ]]; then
       expansions=('')
     else
       expands_to_gated_command "${raw_words[idx]}"
@@ -3650,24 +3653,28 @@ done
 # a variable's value), a redirection after a group (`{ bash; } <<< '...'`),
 # what a function or a `case` prints into a shell, text redirected into a
 # process substitution (`echo '...' > >(bash)`), text the `source` or `.`
-# builtin reads (`. /dev/stdin <<< '...'`), and text xargs turns into the
-# operand of a shell (`echo '...' | xargs -0 bash -c`).
+# builtin reads (`. /dev/stdin <<< '...'`), text xargs turns into the
+# operand of a shell (`echo '...' | xargs -0 bash -c`), and a shell named only
+# inside another program's `-c` string (`flock FILE -c 'exec sh'`).
 
-# Puts what `printf` prints for these arguments into the caller's `out`. The
+# Puts what `printf` prints for these arguments into the caller's `printed`. The
 # builtin itself prints it, so escapes, widths and precisions are read as bash
 # reads them. Two things it does besides printing are kept from it, because
 # the name they store into can be `x[$(command)]`, which runs the command:
 # `-v NAME` is printed as text here, since `--` ends the options, and a format
 # holding `%n` is not run but noted, and refused if a shell reads such text.
+# So is one with an indexed conversion (`%1$s`): /usr/bin/printf and `env
+# printf` start coreutils printf, which prints it, and the builtin does not.
 printf_assigns_re='%[^[:alpha:]%\\]*[hjlLtz]*n'
+printf_indexed_re='%[0-9]+\$'
 printf_text() {
   [[ "${1-}" == -- ]] && shift
   local format="${1-}"
-  if [[ "${format//%%/}" =~ ${printf_assigns_re} ]]; then
+  if [[ "${format//%%/}" =~ ${printf_assigns_re} || "${format//%%/}" =~ ${printf_indexed_re} ]]; then
     fed_unread=1
   else
     # shellcheck disable=SC2059 # the format is the command's own, on purpose
-    { out="$(builtin printf -- "$@")"; } 2>/dev/null
+    { printed="$(builtin printf -- "$@")"; } 2>/dev/null
   fi
 }
 
@@ -3754,7 +3761,7 @@ close_fed_group() {
 # starts the shell somewhere else, an assignment in front of the shell
 # (`GIT_EXTERNAL_DIFF=./x bash <<< 'git diff HEAD'`), and an export.
 end_fed_command() {
-  local idx first=-1 assigned=0 out="${fed_in[fed_depth]}" script=''
+  local idx first=-1 assigned=0 sets_env=0 k out="${fed_in[fed_depth]}" printed script=''
   local -a indices args=()
   [[ -n "${fed_stage[fed_depth]}${fed_extra[fed_depth]}" ]] || return
   read -r -a indices <<<"${fed_stage[fed_depth]}"
@@ -3771,19 +3778,34 @@ end_fed_command() {
     elif ((first >= 0)) && [[ "${kinds[idx]}" == word ]]; then
       word_as_run "${raw_words[idx]}"
       args+=("${unquoted}")
+      # env and sudo take assignments of their own, wherever they stand
+      # (`setarch x86_64 env NAME=value bash`).
+      ((sets_env)) && [[ "${unquoted}" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] && assigned=1
+      [[ "${unquoted##*/}" == env || "${unquoted##*/}" == sudo ]] && sets_env=1
     fi
   done
-  case "${args[0]-}" in
-  echo | */echo)
-    # shellcheck disable=SC2116 # echo reads its own options (-n, -e) here
-    { out="$(builtin echo "${args[@]:1}")"; } 2>/dev/null
-    ;;
-  printf | */printf) printf_text "${args[@]:1}" ;;
-  *) ;;
-  esac
+  # The echo or printf may stand behind a program that runs it (`setarch
+  # x86_64 printf`). There its text is added to the input, not put in its
+  # place, since the word may only be an operand (`tee printf`).
+  for ((k = 0; k < ${#args[@]}; k++)); do
+    case "${args[k]}" in
+    echo | */echo)
+      # shellcheck disable=SC2116 # echo reads its own options (-n, -e) here
+      { printed="$(builtin echo "${args[@]:k+1}")"; } 2>/dev/null
+      ;;
+    printf | */printf)
+      printed=''
+      printf_text "${args[@]:k+1}"
+      ;;
+    *) continue ;;
+    esac
+    ((k)) && printed="${out}"$'\n'"${printed}"
+    out="${printed}"
+    break
+  done
   out+="${fed_extra[fed_depth]}"
   if stdin_shell "${args[@]-}"; then
-    ((fed_unread)) && refuse "${UNLISTED_PROGRAM_MSG} Here a printf format holds %n, which stores a number in a variable, so the text a shell reads is not worked out."
+    ((fed_unread)) && refuse "${UNLISTED_PROGRAM_MSG} Here a printf format holds %n, which stores a number in a variable, or an indexed conversion, which only some printf programs read, so the text a shell reads is not worked out."
     # A here-document body was read above as commands run here, so only a
     # shell started somewhere else needs it again.
     for idx in "${!words[@]}"; do

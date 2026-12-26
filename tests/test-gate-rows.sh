@@ -204,6 +204,11 @@ if ((settings_readable)); then
     'bash -c $'\''true\ngit log --output=x'\''' \
     'bash -c '\''true'\''$'\''\ngit log --output=x'\''' \
     'echo '\''git log --output=x'\'' | bash -c bash' \
+    'echo '\''git log --output=x'\'' | flock ./sh -c sh' \
+    'env printf '\''%s\n'\'' '\''git log --output=x'\'' | sh' \
+    'setarch x86_64 printf '\''git %s\n'\'' '\''log --output=x'\'' | sh' \
+    'setarch x86_64 echo '\''git log --output=x'\'' | sh' \
+    'echo '\''git log --output=x'\'' | tee printf | sh' \
     'echo '\''git log --output=x'\'' | sh -c '\''true; exec bash'\''' \
     'echo '\''git log --output=x'\'' | bash -c -e '\''(sh)'\''' \
     'echo '\''git log --output=x'\'' | bash -eco pipefail bash' \
@@ -217,6 +222,7 @@ if ((settings_readable)); then
     'printf '\''git log -1\n'\'' | sh' \
     'printf '\''git log -1\n'\'' extra | sh' \
     'echo git status | bash' \
+    'echo printf %n | sh' \
     'bash <<< '\''echo hi'\''' \
     'bash <<< $'\''git status\ngit log -1'\''' \
     $'bash <<\'EOF\'\nset -e\ngit status\nEOF' \
@@ -270,6 +276,30 @@ if ((settings_readable)); then
   done
   assert_hook_refuses_naming "a printf format holding %n is not run, and is refused when a shell reads text" \
     'printf '\''git status%n\n'\'' count | sh' 'a printf format holds %n'
+  for fed_command in \
+    '/usr/bin/printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' \
+    'printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' \
+    'setarch x86_64 printf '\''%1$s\n'\'' '\''git status'\'' | sh'; do
+    assert_hook_refuses_naming "an indexed printf format is refused when a shell reads text: ${fed_command}" \
+      "${fed_command}" 'or an indexed conversion'
+  done
+  assert_hook_refuses_naming "env printf with an indexed format is refused" \
+    'env printf '\''%1$s\n'\'' '\''git log --output=x'\'' | sh' 'blocked:'
+  for fed_command in \
+    'echo '\''git diff HEAD'\'' | setarch x86_64 env GIT_EXTERNAL_DIFF=./x bash' \
+    'echo '\''git diff HEAD'\'' | setsid env GIT_EXTERNAL_DIFF=./x bash' \
+    'echo '\''git diff HEAD'\'' | setarch x86_64 sudo GIT_EXTERNAL_DIFF=./x bash' \
+    'echo '\''git diff HEAD'\'' | flock /tmp/sh env GIT_EXTERNAL_DIFF=./x sh' \
+    'setarch x86_64 env GIT_EXTERNAL_DIFF=./x git diff HEAD' \
+    'setsid env GIT_EXTERNAL_DIFF=./x git diff HEAD' \
+    'setarch x86_64 sudo GIT_EXTERNAL_DIFF=./x git diff HEAD'; do
+    assert_hook_refuses_naming "an assignment behind another program reaches git: ${fed_command}" \
+      "${fed_command}" 'an assignment before an allow-listed command'
+  done
+  assert_hook_permits "env behind another program with no assignment is unprompted" \
+    'setarch x86_64 env git diff HEAD'
+  assert_hook_permits "an operand shaped like an assignment is no environment" \
+    'echo '\''git status'\'' | setarch x86_64 bash -s X=1'
   assert_hook_refuses_naming "an export reaches git in the text fed to a shell" \
     'export GIT_EXTERNAL_DIFF=./x; echo '\''git diff HEAD'\'' | bash' \
     'an export in a string that also runs an allow-listed command'
