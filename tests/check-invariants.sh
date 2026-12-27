@@ -7584,9 +7584,26 @@ else
     "no active line in a pull_request workflow names a VM tool"
 fi
 quality_gaps="$(awk '/^## Where the gaps are$/ { on = 1; next } on && /^## / { exit } on' "${QUALITY_DOC}")"
+# Gaps section $1 against the workflow lines in $2 that install the image.
+quality_install_verdict() {
+  local named=absent want=absent
+  if grep -qF 'scripts/upgrade-test.sh' <<<"$1"; then named=named; fi
+  if [[ -n "$2" ]]; then want=named; fi
+  if [[ "${named}" == "${want}" ]]; then
+    printf 'accepted'
+  else
+    printf 'refused: the script is %s, not %s' "${named}" "${want}"
+  fi
+}
 assert_equal "the gaps section names scripts/upgrade-test.sh exactly while a workflow installs the image with it" \
-  "$(grep -qF 'scripts/upgrade-test.sh' <<<"${quality_gaps}" && echo named || echo absent)" \
-  "$([[ -n "${quality_install_hits}" ]] && echo named || echo absent)"
+  "$(quality_install_verdict "${quality_gaps}" "${quality_install_hits}")" "accepted"
+# The two disagreements the live page is not in, as fixtures.
+assert_equal "a workflow that installs the image while the gaps section names no upgrade test is refused" \
+  "$(quality_install_verdict "- **No install or upgrade test in CI.**" "build.yml:1:run: bootc install to-disk ")" \
+  "refused: the script is absent, not named"
+assert_equal "a gaps section that names the upgrade test while no workflow installs the image is refused" \
+  "$(quality_install_verdict "The job runs scripts/upgrade-test.sh." "")" \
+  "refused: the script is named, not absent"
 
 # "PR builds additionally skip the rechunk, push, sign, signature-verify and
 # move-`latest` steps, so a green PR check exercises less than a push to `main`
@@ -11595,9 +11612,10 @@ else
 
   # Each box is read by its own words, and must be present exactly once, so a
   # rewrite that deletes the criterion fails here instead of skipping the join.
+  # $2 is the section to read.
   status_box_state() {
     local needle="$1" lines
-    lines="$(grep -E -- "^- \[[ xX]\] ${needle}" <<<"${status_section}")"
+    lines="$(grep -E -- "^- \[[ xX]\] ${needle}" <<<"$2")"
     if [[ -z "${lines}" ]]; then
       printf 'missing'
     elif [[ "$(wc -l <<<"${lines}")" -ne 1 ]]; then
@@ -11609,8 +11627,26 @@ else
     fi
   }
 
-  status_boot_box="$(status_box_state 'CI boots the built image')"
-  status_upgrade_box="$(status_box_state 'CI upgrades a system deployed from the previous')"
+  status_boot_box="$(status_box_state 'CI boots the built image' "${status_section}")"
+
+  # The upgrade box in section $1, judged against the workflow lines in $2 that
+  # upgrade a deployment (empty when none does). A test that has never passed
+  # proves nothing, and no file here can show that it has. So the box may stay
+  # open beside the test only while the section says why, and that sentence goes
+  # when the box is ticked.
+  status_upgrade_verdict() {
+    local box want=ticked
+    box="$(status_box_state 'CI upgrades a system deployed from the previous' "$1")"
+    if [[ -z "$2" ]] ||
+      grep -qF 'no run of it has passed yet' <<<"$(tr '\n' ' ' <<<"$1" | tr -s ' ')"; then
+      want=open
+    fi
+    if [[ "${box}" == "${want}" ]]; then
+      printf 'accepted'
+    else
+      printf 'refused: the box is %s, not %s' "${box}" "${want}"
+    fi
+  }
 
   if [[ -z "${status_pr_boot_hits}" ]]; then
     assert_equal "${STATUS_DOC}'s 'CI boots the built image' criterion is open while no pull request workflow boots a VM" \
@@ -11629,21 +11665,35 @@ else
         "the section does not mention it, so a reader is not told CI boots the image"
     fi
   done
-  if [[ -z "${status_upgrade_hits}" ]]; then
-    assert_equal "${STATUS_DOC}'s upgrade criterion is open while no workflow runs bootc upgrade or switch" \
-      "${status_upgrade_box}" "open"
-  else
-    # A test that has never passed proves nothing, and no file here can show
-    # that it has. So the box may stay open beside the test only while the
-    # section says why, and that sentence goes when the box is ticked.
-    if grep -qF 'no run of it has passed yet' <<<"$(tr '\n' ' ' <<<"${status_section}" | tr -s ' ')"; then
-      status_upgrade_expected="open"
-    else
-      status_upgrade_expected="ticked"
-    fi
-    assert_equal "${STATUS_DOC}'s upgrade criterion is ticked once a workflow upgrades a deployment, or open while the section says no run of it has passed yet" \
-      "${status_upgrade_box}" "${status_upgrade_expected}"
-  fi
+  assert_equal "${STATUS_DOC}'s upgrade criterion is ticked once a workflow upgrades a deployment, or open while none does or the section says no run of it has passed yet" \
+    "$(status_upgrade_verdict "${status_section}" "${status_upgrade_hits}")" "accepted"
+
+  # The README is only ever in one of these states, so the others are fixtures.
+  # The sentence is the one way to keep the box open beside a workflow that
+  # upgrades; every other disagreement is refused.
+  status_fixture_check() {
+    assert_equal "the upgrade criterion rule reads $1" \
+      "$(status_upgrade_verdict "$2" "$3")" "$4"
+  }
+  status_fixture_hit="boot-test.yml:1:run: bootc upgrade "
+  status_fixture_open="- [ ] CI upgrades a system deployed from the previous image."
+  status_fixture_ticked="- [x] CI upgrades a system deployed from the previous image."
+  # Wrapped, as the README wraps it.
+  status_fixture_unproven=$'  It is new and no run of it\n  has passed yet.\n'
+  status_fixture_check "an open box beside an upgrade workflow, with no reason given, as refused" \
+    "${status_fixture_open}" "${status_fixture_hit}" "refused: the box is open, not ticked"
+  status_fixture_check "an open box beside an upgrade workflow no run of which has passed as accepted" \
+    "${status_fixture_unproven}${status_fixture_open}" "${status_fixture_hit}" "accepted"
+  status_fixture_check "a ticked box while the section says no run has passed as refused" \
+    "${status_fixture_unproven}${status_fixture_ticked}" "${status_fixture_hit}" "refused: the box is ticked, not open"
+  status_fixture_check "a ticked box beside an upgrade workflow as accepted" \
+    "${status_fixture_ticked}" "${status_fixture_hit}" "accepted"
+  status_fixture_check "a ticked box with no upgrade workflow as refused" \
+    "${status_fixture_ticked}" "" "refused: the box is ticked, not open"
+  status_fixture_check "an open box with no upgrade workflow as accepted" \
+    "${status_fixture_open}" "" "accepted"
+  status_fixture_check "a section that lost the box as refused, whatever it says about runs" \
+    "${status_fixture_unproven}" "${status_fixture_hit}" "refused: the box is missing, not open"
 
   # The prose statement the boxes back. Joined to both hit lists: it is true
   # only while both are empty.
@@ -11759,7 +11809,7 @@ else
   # metadata step applies outside pull requests is today either repointed
   # (DEFAULT_TAG) or dated and pruned, so the box must be open. A new rule fails
   # here so whoever adds it decides whether it is that release tag.
-  status_release_box="$(status_box_state 'Images are published under release tags that are never pruned')"
+  status_release_box="$(status_box_state 'Images are published under release tags that are never pruned' "${status_section}")"
   status_tag_rules="$(awk '
     /^[[:space:]]*- name: Image Metadata[[:space:]]*$/ { on = 1; next }
     on && /^[[:space:]]*- name: / { exit }
