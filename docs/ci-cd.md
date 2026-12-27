@@ -907,7 +907,7 @@ the script against stubs, one case being the install without
 `.github/workflows/auto-issues.yml` turns a red scheduled run into an issue.
 Without it, a daily build that fails with no commit behind it shows up only as
 a red row in the Actions tab and an email to whoever is subscribed, and the
-images quietly stop being refreshed. It runs daily at 13:17 UTC, after the
+images quietly stop being refreshed. It runs daily at 14:17 UTC, after the
 daily workflows have finished, and on `workflow_dispatch`.
 
 It reads every scheduled workflow except itself, each on its own: `build.yml`,

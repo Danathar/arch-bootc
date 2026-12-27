@@ -49,7 +49,7 @@ the daily scheduled build and a manual dispatch also build, publish and sign
 | `.github/workflows/ai-fix.yml` | `AI fix work order` | An issue or PR labelled, manual | [Work order](#githubworkflowsai-fixyml) |
 | `.github/workflows/agent-audit.yml` | `Agent audit trail` | Monthly on the 1st, 05:23 UTC, manual | [Agent audit](#githubworkflowsagent-audityml) |
 | `.github/workflows/agent-signature.yml` | `Agent PR signature` | Agent PRs opened, reopened, pushed to | [Agent signature](#githubworkflowsagent-signatureyml) |
-| `.github/workflows/auto-issues.yml` | `File issues for failed scheduled runs` | Daily 13:17 UTC, manual | [Auto issues](#githubworkflowsauto-issuesyml) |
+| `.github/workflows/auto-issues.yml` | `File issues for failed scheduled runs` | Daily 14:17 UTC, manual | [Auto issues](#githubworkflowsauto-issuesyml) |
 | `.github/workflows/boot-test.yml` | `Boot test` | Daily 12:07 UTC, manual, PRs editing the upgrade test | [Boot test](#githubworkflowsboot-testyml) |
 
 What each signal proves, and what it cannot see, is in
@@ -255,7 +255,7 @@ Actions write: ask the maintainer. Detail: [ci-cd.md](ci-cd.md#boot-test).
 ## A scheduled run is missing
 
 `build.yml` (daily 10:05 UTC), `nightly-compliance.yml` (daily 05:40 UTC),
-`boot-test.yml` (daily 12:07 UTC), `auto-issues.yml` (daily 13:17 UTC) and
+`boot-test.yml` (daily 12:07 UTC), `auto-issues.yml` (daily 14:17 UTC) and
 `agent-audit.yml` (monthly on the 1st, 05:23 UTC) are the only scheduled
 workflows. GitHub disables scheduled workflows in a public
 repository after 60 days with no repository activity, and a forked repository

@@ -31,8 +31,9 @@ on:
   # booted the next day, with that day's build.
   #
   # 12:07 UTC: build.yml starts at 10:05 and its scheduled runs have finished
-  # by about 11:50 (build_push alone may take 90 minutes). This run takes at
-  # most an hour, so auto-issues.yml at 13:17 reads it after it is done.
+  # by about 11:50 (build_push alone may take 90 minutes). Each of the two jobs
+  # is capped at an hour, so auto-issues.yml at 14:17 reads this run after it
+  # is done.
   schedule:
     - cron: "7 12 * * *"
   # A pull request that changes the upgrade test runs it, on the images already
@@ -170,7 +171,8 @@ jobs:
     name: Upgrade ${{ matrix.flavor }}
     runs-on: ubuntu-26.04
     # Two boots of ten to twenty minutes at worst, plus a pull, an install and
-    # the guest's own download. It still ends before auto-issues.yml at 13:17.
+    # the guest's own download. The two jobs' caps together still end before
+    # auto-issues.yml at 14:17.
     timeout-minutes: 60
     permissions:
       contents: read

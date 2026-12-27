@@ -10470,8 +10470,8 @@ RUNBOOK_QUOTES
     "${NIGHTLY_WORKFLOW}" 'cron: "40 5 \* \* \*"'
   assert_present "agent-audit.yml still runs monthly on the 1st at 05:23 UTC, as the runbook says" \
     ".github/workflows/agent-audit.yml" 'cron: "23 5 1 \* \*"'
-  assert_present "auto-issues.yml still runs daily at 13:17 UTC, as the runbook says" \
-    ".github/workflows/auto-issues.yml" 'cron: "17 13 \* \* \*"'
+  assert_present "auto-issues.yml still runs daily at 14:17 UTC, as the runbook says" \
+    ".github/workflows/auto-issues.yml" 'cron: "17 14 \* \* \*"'
   assert_present "boot-test.yml still runs daily at 12:07 UTC, as the runbook says" \
     ".github/workflows/boot-test.yml" 'cron: "7 12 \* \* \*"'
   runbook_scheduled="$(grep -lE '^  schedule:' .github/workflows/*.y*ml | LC_ALL=C sort | tr '\n' ' ')"
