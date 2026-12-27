@@ -78,6 +78,7 @@
         "risk-config.json",
         "scripts/pr-review-state.sh",
         "scripts/boot-test.sh",
+        "scripts/upgrade-test.sh",
         ".github/ISSUE_TEMPLATE/",
         ".memory/corrections.jsonl"
       ]

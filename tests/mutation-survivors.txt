@@ -179,3 +179,6 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # which gives no words for an array never set, so the empty declaration changes
 # nothing.
 .claude/hooks/gate-git-diff.sh	delete	assigned_calls=() # the name of each command an assignment stands in front of
+# Nothing else in the script is named try or id, so leaving them global changes
+# nothing.
+scripts/upgrade-test.sh	delete	local try id

@@ -4,6 +4,7 @@
   "scripts/pr-review-state.sh": 81,
   "scripts/prune-package-versions.sh": 123,
   "scripts/quickstart.sh": 282,
+  "scripts/upgrade-test.sh": 55,
   "system_files/usr/bin/ostree-pkg-diff": 132,
   "system_files/usr/libexec/arch-bootc-prune-esp": 82
 }

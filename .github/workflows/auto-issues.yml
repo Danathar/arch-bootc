@@ -4,9 +4,10 @@ on:
   schedule:
     # build.yml starts at 10:05 UTC and its scheduled runs have finished by
     # about 11:50 (build_push alone may take 90 minutes); boot-test.yml starts
-    # at 12:07 and takes at most an hour; nightly-compliance.yml starts at 05:40
-    # and takes minutes. 13:17 reads all three after they are done.
-    - cron: "17 13 * * *"
+    # at 12:07 and its two jobs are capped at an hour each; nightly-compliance.yml
+    # starts at 05:40 and takes minutes. 14:17 reads all three after they are
+    # done.
+    - cron: "17 14 * * *"
   workflow_dispatch:
 
 # Two runs at once could each find no open issue and each open one.
@@ -101,7 +102,7 @@ jobs:
                 ;;
               boot-test.yml)
                 what="the boot test"
-                impact="A published flavor did not boot in a VM, or booted with a check failing; that is the image users pull now. The run summary names the flavor and the check. See docs/ci-cd.md, section \"Boot test\"."
+                impact="A published flavor did not boot in a VM, or booted with a check failing, or an older build could not upgrade to it; that is the image users pull now. The run summary names the flavor and the check. See docs/ci-cd.md, section \"Boot test\"."
                 ;;
             esac
             marker="<!-- auto-issues:${workflow} -->"
