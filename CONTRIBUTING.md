@@ -151,8 +151,8 @@ What reviewers look for is written down in
 PR is usually faster than finding out in review.
 
 A green image build proves the image **builds and boots** once in a VM. PR
-builds deliberately skip the rechunk, push, and sign steps, and nothing in CI
-installs or upgrades a system, so a green check is not evidence that it installs
+builds deliberately skip the rechunk, push, and sign steps, and they do
+not install or upgrade a system, so a green check is not evidence that it installs
 or upgrades cleanly. Say which of
 those you actually verified.
 

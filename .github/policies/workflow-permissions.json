@@ -38,7 +38,8 @@
     "boot-test.yml": {
       "workflow": null,
       "jobs": {
-        "boot": {"contents": "read"}
+        "boot": {"contents": "read"},
+        "upgrade": {"contents": "read"}
       }
     },
     "build.yml": {

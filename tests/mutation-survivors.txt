@@ -175,3 +175,6 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 .claude/hooks/gate-git-diff.sh	&&	while [[ "${rest}" == *"$'"* && "${rest}" =~ ${word_piece_re} ]]; do
 # read -a and mapfile make both arrays anyway, and the loop's list is expanded before a recursive call can overwrite it.
 .claude/hooks/gate-git-diff.sh	delete	local -a segments inner
+# Nothing else in the script is named try or id, so leaving them global changes
+# nothing.
+scripts/upgrade-test.sh	delete	local try id

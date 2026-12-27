@@ -83,6 +83,7 @@ jobs:
             /mnt/scripts/pr-review-state.sh \
             /mnt/scripts/prune-package-versions.sh \
             /mnt/scripts/boot-test.sh \
+            /mnt/scripts/upgrade-test.sh \
             /mnt/tests/run-tests.sh \
             /mnt/tests/check-coverage.sh \
             /mnt/tests/check-invariants.sh \
@@ -105,6 +106,7 @@ jobs:
             /mnt/tests/test-pr-review-state.sh \
             /mnt/tests/test-prune-package-versions.sh \
             /mnt/tests/test-quickstart-baremetal.sh \
+            /mnt/tests/test-upgrade-test.sh \
             /mnt/tests/e2e/test-quickstart-dry-run.sh
           # homebrew.sh is sourced by /etc/profile.d, not executed directly, so
           # it has no shebang for shellcheck to read -- hence the separate
@@ -161,6 +163,7 @@ jobs:
             /mnt/scripts/pr-review-state.sh \
             /mnt/scripts/prune-package-versions.sh \
             /mnt/scripts/boot-test.sh \
+            /mnt/scripts/upgrade-test.sh \
             /mnt/tests/run-tests.sh \
             /mnt/tests/check-coverage.sh \
             /mnt/tests/check-invariants.sh \
@@ -183,6 +186,7 @@ jobs:
             /mnt/tests/test-pr-review-state.sh \
             /mnt/tests/test-prune-package-versions.sh \
             /mnt/tests/test-quickstart-baremetal.sh \
+            /mnt/tests/test-upgrade-test.sh \
             /mnt/tests/e2e/test-quickstart-dry-run.sh
           sudo docker run --rm -v "${PWD}:/mnt:ro" \
             "${SHELLCHECK_IMAGE}" --shell=bash \

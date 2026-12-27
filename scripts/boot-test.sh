@@ -40,7 +40,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: boot-test.sh --image REF --flavor FLAVOR [--local] [--work DIR]
+Usage: boot-test.sh --image REF --flavor FLAVOR [--local] [--print-checks] [--work DIR]
 
 Boot an arch-bootc image in a throwaway VM with bcvk and check it.
 
@@ -49,6 +49,7 @@ Boot an arch-bootc image in a throwaway VM with bcvk and check it.
   --flavor FLAVOR  base, kde or xfce: picks the checks. Required.
   --local          REF is already in local container storage, as a build leaves
                    it. Boot that image and contact no registry.
+  --print-checks   Print the script the guest would run and exit. Boot nothing.
   --work DIR       Where logs, the check script and result.json go.
                    Defaults to ./boot-test.
 
@@ -84,6 +85,7 @@ image=""
 flavor=""
 work="boot-test"
 local_image=false
+print_checks=false
 
 need_value() {
   if (($2 < 2)); then
@@ -108,6 +110,7 @@ while (($# > 0)); do
       local_image=true
       shift
       ;;
+    --print-checks) print_checks=true; shift ;;
     --work)
       need_value "$1" "$#"
       work="$2"
@@ -167,13 +170,6 @@ case "${flavor}" in
 esac
 checks+=("bootc:version|bootc --version")
 
-for tool in skopeo podman bcvk jq base64 timeout; do
-  if ! command -v "${tool}" >/dev/null 2>&1; then
-    printf 'error: %s is required\n' "${tool}" >&2
-    exit 2
-  fi
-done
-
 # The check script the guest runs once SSH is up.
 guest_script() {
   local entry name command
@@ -201,6 +197,20 @@ done
 echo "${MARKER}DONE"
 EOF
 }
+
+# Before the tool check: upgrade-test.sh runs these checks on an installed
+# system, and its runner needs no bcvk.
+if [[ "${print_checks}" == true ]]; then
+  guest_script
+  exit 0
+fi
+
+for tool in skopeo podman bcvk jq base64 timeout; do
+  if ! command -v "${tool}" >/dev/null 2>&1; then
+    printf 'error: %s is required\n' "${tool}" >&2
+    exit 2
+  fi
+done
 
 # Two units injected into the boot so bcvk can log in. They go into this boot
 # only: the image is unchanged, and nothing here reaches an installed system.

@@ -66,6 +66,7 @@ declare -A TESTS_FOR=(
   ["scripts/pr-review-state.sh"]="tests/test-pr-review-state.sh"
   ["scripts/prune-package-versions.sh"]="tests/test-prune-package-versions.sh"
   ["scripts/quickstart.sh"]="tests/e2e/test-quickstart-dry-run.sh tests/test-quickstart-baremetal.sh"
+  ["scripts/upgrade-test.sh"]="tests/test-upgrade-test.sh"
   ["system_files/usr/bin/ostree-pkg-diff"]="tests/test-ostree-pkg-diff.sh tests/test-ostree-pkg-diff-db.sh"
   ["system_files/etc/profile.d/homebrew.sh"]="tests/test-homebrew-profile.sh tests/test-homebrew-shell-integration.sh"
   ["system_files/usr/libexec/arch-bootc-prune-esp"]="tests/test-prune-esp.sh"

@@ -35,3 +35,4 @@ test-pr-review-state.sh
 test-prune-esp.sh
 test-prune-package-versions.sh
 test-quickstart-baremetal.sh
+test-upgrade-test.sh

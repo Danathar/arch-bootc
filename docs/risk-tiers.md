@@ -98,7 +98,9 @@ config" group in tests/check-invariants.sh fails when the two disagree),
 `scripts/pr-review-state.sh` (read-only; `ai-fix.yml` pastes
 its report of unresolved threads and failing checks into the work order),
 `scripts/boot-test.sh` (it boots a built or published image in a throwaway VM
-on a runner, for the build and the daily boot test, and changes nothing).
+on a runner, for the build and the daily boot test, and changes nothing),
+`scripts/upgrade-test.sh` (it installs a published image to a disk file on a
+runner and upgrades it in a VM, and changes nothing else).
 
 Plus `.github/ISSUE_TEMPLATE/`, per the note above.
 
@@ -160,8 +162,8 @@ Evidence:
   relaxed.
 
 A green build proves the image **builds and boots** once in a VM. Pull request
-builds skip the rechunk, push, and sign steps, and nothing in CI installs or
-upgrades a system.
+builds skip the rechunk, push, and sign steps, and they do not install or
+upgrade a system.
 
 ## T3 — Boot, security model, provenance, or published artifacts
 
