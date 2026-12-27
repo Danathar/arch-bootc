@@ -232,7 +232,7 @@ jobs:
           fi
           echo "WORK=${work}" >> "${GITHUB_ENV}"
 
-      # tests/check-invariants.sh and docs/strategy.md find the upgrade test by
+      # tests/check-invariants.sh and the strategy page find the upgrade test by
       # the command in this name.
       - name: Install an older build, run bootc upgrade, reboot and check it
         env:

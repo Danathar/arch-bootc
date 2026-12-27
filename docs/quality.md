@@ -431,7 +431,7 @@ Stated plainly so nobody mistakes silence for coverage:
   that with the variable set and with `--owner` given alongside it, so the guard
   cannot be satisfied by a script that stopped reading the environment and the
   flag's precedence over it stays pinned.
-- **Most workflow `run:` bodies are executed by tests; six are not.**
+- **Most workflow `run:` bodies are executed by tests; some are not.**
   Shell inside a workflow is shipped code that nothing else executes: the shell
   suite runs scripts, and CI runs the workflow only against real
   infrastructure, where a wrong argument shows up as a job that failed for a
@@ -481,7 +481,12 @@ Stated plainly so nobody mistakes silence for coverage:
   `Install the VM stack`, `Put container storage on the larger disk` and
   `Boot the image and check it` and `Boot the built image and check it`, which
   only call the boot test script that has its own test file, and `Edit changed lines and run their tests`, which
-  only calls the mutation check script that has its own test file.
+  only calls the mutation check script that has its own test file. The same
+  is true of the upgrade job's
+  `Install QEMU and the installer's tools`,
+  `Put the disk file on the larger disk` and `Show the disk space left`, and of
+  `Install an older build, run bootc upgrade, reboot and check it`, which only
+  calls the upgrade script that has its own test file.
   One more, `Run shell tests and enforce coverage floors`, is read for its
   `env:` block but never executed — it is the step that runs the suite, so
   running it here would run the suite inside itself.
