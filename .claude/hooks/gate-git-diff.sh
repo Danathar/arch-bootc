@@ -2454,6 +2454,7 @@ saw_gated=0   # some command of this string is one this gate covers
 gated_words=() # 1 at each word of git or a gated prefix, from its name on
 reader_words=() # 1 at each word of a command that reads standard input back: git, shellcheck, bash -n
 saw_export=0  # some command of this string exports into every later one
+assigned_calls=() # the name of each command an assignment stands in front of
 reset_command
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   case "${kinds[idx]}" in
@@ -2627,6 +2628,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   if ((cmd_named == 0)); then
     cmd_named=1
     cmd_name="${words[idx]}"
+    ((cmd_assign)) && assigned_calls+=("${cmd_name}")
   else
     [[ -z "${cmd_sub}" ]] && cmd_sub="${words[idx]}"
     if [[ "${cmd_name}" == eval ]]; then
@@ -3411,6 +3413,14 @@ refuse_if_refused_alone() {
   refuse "${UNLISTED_PROGRAM_MSG} Here ${program} runs \`${inner}\`, and on its own that command is refused: ${reason:-the reading exited ${status}}"
 }
 
+# Whether shell text is refused once something is exported in front of it:
+# it runs a command this gate covers, which would inherit the setting.
+refused_with_export() {
+  mentions_gated_command "$1" &&
+    ! jq -nc --arg c "export GATE_ASSIGNED=1"$'\n'"$1" '{tool_name: "Bash", tool_input: {command: $c}}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget >/dev/null 2>&1
+}
+
 # The text `open_heredocs` had read as plain text, read with its quotes. Text
 # with no quote mark reads the same both ways.
 for text in "${heredoc_rereads[@]}"; do
@@ -3881,9 +3891,7 @@ end_fed_command() {
   # covers and passes otherwise (`CI=1 bash -c 'bash check.sh'`). A shell that
   # the string starts in turn is held to the same rule by that reading, which
   # is why an export in this string counts here as well.
-  if ((assigned || saw_export)) && mentions_gated_command "${shell_string}" &&
-    ! jq -nc --arg c "export GATE_ASSIGNED=1"$'\n'"${shell_string}" '{tool_name: "Bash", tool_input: {command: $c}}' |
-    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget >/dev/null 2>&1; then
+  if ((assigned || saw_export)) && refused_with_export "${shell_string}"; then
     ((assigned)) && refuse "${GATED_ENV_MSG}"
     refuse "${GATED_EXPORT_MSG}"
   fi
@@ -5159,7 +5167,11 @@ text_exports_re='(^|[;&|(){}"'"'"$'\n''])[[:space:]]*'"${text_prefix_re}"'(expor
 shell_options_re='(^|[[:space:]/])(bash|sh|dash|ksh|zsh)(([[:space:]]+(-[A-Za-z]*[oO][[:space:]]+[^[:space:]]+|--(rcfile|init-file)[[:space:]]+[^[:space:]]+|[-+][^[:space:]]*))+)'
 shell_allexport_re='[[:space:]]-([A-Za-z]*a|[A-Za-z]*o[[:space:]]+allexport)'
 
+# A trap's action runs later, with whatever has been exported by then, so an
+# export on either side of the trap reaches it: `trap 'git diff HEAD' EXIT;
+# export GIT_EXTERNAL_DIFF=./x` ran ./x as the shell closed.
 if mentions_gated_command "${command_string}"; then
+  trap_action='' # what the trap of this command runs, its first operand
   export_name='' # eval, trap or shopt, when this command is one
   export_text='' # the words of this command
   shell_named=0  # a shell stands where this command names what it runs
@@ -5172,6 +5184,7 @@ if mentions_gated_command "${command_string}"; then
         # A backslash before a newline joins the two lines.
         export_text="${export_text//$'\\\n'/}"
         [[ "${export_text}" =~ ${text_exports_re} ]] && refuse "${GATED_EXPORT_MSG}"
+        ((saw_export)) && refused_with_export "${trap_action}" && refuse "${GATED_EXPORT_MSG}"
       elif [[ "${export_text}" =~ ${shell_options_re} ]]; then
         # The export stays in that shell, so with -c only its own text is read
         # for a gated command.
@@ -5193,13 +5206,16 @@ if mentions_gated_command "${command_string}"; then
           mentions_gated_command "${shell_text}" && refuse "${GATED_EXPORT_MSG}"
         fi
       fi
-      export_name='' export_text='' shell_named=0 shell_runner=0
+      trap_action='' export_name='' export_text='' shell_named=0 shell_runner=0
     elif [[ -z "${export_name}" ]] && ((${command_names[idx]:-0})) && [[ "${words[idx]}" =~ ^(eval|trap|shopt)$ ]]; then
       export_name="${words[idx]}"
       [[ "${export_name}" == shopt ]] && export_text+='shopt '
     elif [[ -n "${export_name}" ]]; then
       unquote_word "${raw_words[idx]}"
       export_text+="${unquoted} "
+      if [[ "${export_name}" == trap && -z "${trap_action}" && "${unquoted}" != -- ]]; then
+        trap_action="${unquoted}"
+      fi
     else
       # The name scan does not step over flock and its like, or `find -exec`,
       # so a shell anywhere after one of them is taken to be started.
@@ -5214,6 +5230,24 @@ if mentions_gated_command "${command_string}"; then
     fi
   done
 fi
+
+# An assignment in front of a function call is exported to every command in the
+# function's body: `f() { git diff HEAD; }; GIT_EXTERNAL_DIFF=./x f` ran ./x.
+# The string is read again as though that setting were exported, so a gated
+# command anywhere in it counts, in the body or not, as for a typed export.
+# A string that exports is not read again: the export rules above have decided
+# it, and the second reading is such a string, so it does not start a third.
+# Not seen: a function defined in an earlier Bash call, and a call written
+# inside a trap's action.
+calls_function=0
+for name in "${assigned_calls[@]}"; do
+  for ((idx = 0; idx < ${#words[@]}; idx++)); do
+    [[ "${words[idx]}" == "${name}" ]] || continue
+    ((idx > 0)) && [[ "${words[idx - 1]}" == function ]] && calls_function=1
+    [[ "${words[idx + 1]-}${words[idx + 2]-}" == '()' ]] && calls_function=1
+  done
+done
+((calls_function && !saw_export)) && refused_with_export "${command_string}" && refuse "${GATED_ENV_MSG}"
 
 # env -C in front of git or an allow-listed command (see `check_gated_command`).
 ((saw_env_chdir)) && refuse "${DIRCHANGE_MSG}"

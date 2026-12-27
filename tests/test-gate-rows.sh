@@ -1487,6 +1487,41 @@ cd tests'; git log -1" \
     assert_hook_permits "a command that exports nothing to git is unprompted: ${export_command}" \
       "${export_command}"
   done
+  # A trap's action runs after the whole string, with what was exported by
+  # then, on either side of the trap. The shared list has the plain rows.
+  for later_command in \
+    'trap '\''git diff HEAD'\'' EXIT; set -a; GIT_EXTERNAL_DIFF=/tmp/evil' \
+    'trap -- '\''git diff HEAD'\'' EXIT; export GIT_EXTERNAL_DIFF=/tmp/evil' \
+    'trap '\''true'\'' INT; trap '\''git diff HEAD'\'' EXIT; export GIT_EXTERNAL_DIFF=/tmp/evil' \
+    'export LD_PRELOAD=./x.so; trap '\''shellcheck a.sh'\'' EXIT'; do
+    assert_hook_refuses_naming "an export reaches a trap's action: ${later_command}" \
+      "${later_command}" 'an export in a string that also runs an allow-listed command'
+  done
+  # A setting in front of a function call reaches the function's body.
+  for later_command in \
+    'function f { git diff HEAD; }; GIT_EXTERNAL_DIFF=/tmp/evil f' \
+    'function f() { git diff HEAD; }; if GIT_EXTERNAL_DIFF=/tmp/evil f; then :; fi' \
+    'f () { git diff HEAD; }; { A=1 GIT_EXTERNAL_DIFF=/tmp/evil f; }' \
+    'f() { git diff HEAD; }; g() { f; }; GIT_EXTERNAL_DIFF=/tmp/evil g' \
+    'f() { bash -c '\''git diff HEAD'\''; }; GIT_EXTERNAL_DIFF=/tmp/evil f' \
+    'f() { shellcheck a.sh; }; LD_PRELOAD=./x.so f'; do
+    assert_hook_refuses_naming "a setting reaches the body of the function it is given to: ${later_command}" \
+      "${later_command}" 'an assignment before an allow-listed command'
+  done
+  # Nothing exported, nothing gated run, or no function called with a setting.
+  # The two that print the name git also hold the second reading to one round.
+  for later_command in \
+    'trap '\''git log -1'\'' EXIT; make' \
+    'trap '\''rm -f x'\'' EXIT; export FOO=git; make' \
+    'trap - EXIT; export FOO=git; make' \
+    'f() { echo hi; }; FOO=1 f' \
+    'f() { echo '\''see git diff'\''; }; FOO=1 f' \
+    'f() { echo '\''see git diff'\''; }; g() { f; }; FOO=1 g; BAR=2 f' \
+    'FOO=1 make; f() { git log -1; }; f' \
+    'FOO=1 f; echo f; git log -1'; do
+    assert_hook_permits "a trap or function that hands git no setting is unprompted: ${later_command}" \
+      "${later_command}"
+  done
   # An eval whose text is built when the string runs: by a substitution in
   # its command, or by a `$` outside single quotes in an operand. eval runs
   # that output as text no reading here sees, so each of these wrote the
@@ -1914,7 +1949,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="2567db9c8f3231750bde2ba9d372cad557960b2432754b7c7a718a4efb820dcb"
+CORPUS_SHA256="d1ecdb8485a088ba8aa649e0d27a79ffa585e03c54825eda199fb8d1667387eb"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
