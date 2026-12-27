@@ -28,6 +28,10 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 cd -- "${REPO_ROOT}" || exit 1
 
+# Several checks compare sorted lists with lists written here in byte order. In
+# a locale such as en_US.UTF-8, sort and globs order names differently.
+export LC_ALL=C.UTF-8
+
 CONTAINERFILE="Containerfile"
 POLICY="system_files/etc/containers/policy.json"
 REGISTRIES_D="system_files/etc/containers/registries.d/arch-bootc.yaml"
@@ -449,6 +453,145 @@ if [[ -z "${shipped_login_config}" ]]; then
 else
   fail "no sshd, PAM, sudoers or account-database file is shipped through system_files/" \
     "found: ${shipped_login_config//$'\n'/ | }"
+fi
+
+# ---------------------------------------------------------------------------
+group "A build step that reports a problem on stderr also stops the build"
+
+# Each check the Containerfile makes on the image it is building prints to
+# stderr and then runs `exit 1`. Without the `exit 1` the message scrolls past
+# and the image is published anyway, and nothing else notices: the assertions
+# that look for a check's error text are still satisfied. So every write to
+# stderr must be followed, in the same block, by a plain `exit 1;` before the
+# `fi` or `}` that closes it. A branch also ends at `elif` and `else`, a loop
+# body at `done`, and a write outside any block ends with its instruction, so
+# it fails too. An `exit 1` behind `||` or `&&`, or inside a nested block, does
+# not count: it may not run.
+#
+# This reads shell as text, not as a shell does: it knows quotes, comments,
+# line continuations and the words above. It does not read here-documents.
+
+# Containerfile text on stdin -> the number of each line that writes to stderr
+# and does not reach `exit 1`, one per line; "unclosed quote at line N" when it
+# lost track of the quoting, so that it cannot pass by skipping the rest.
+stderr_without_exit() {
+  awk '
+    function report(d,   n, i, at) {
+      n = split(pending[d], at, " ")
+      for (i = 1; i <= n; i++) print at[i]
+      pending[d] = ""
+    }
+    function close_block() { if (depth > 0) report(depth--) }
+    function open_block() { pending[++depth] = ""; command = 1; plain = 1 }
+    function end_word(   w, was_plain) {
+      if (word == "") return
+      w = word
+      word = ""
+      if (w ~ /(>&2|\/dev\/stderr)$/) pending[depth] = pending[depth] " " NR
+      if (exiting) { exiting = (exiting == 1 && w == "1") ? 2 : 0; return }
+      if (!command) return
+      was_plain = plain
+      plain = 0
+      if (w == "then" || w == "do" || w == "{") open_block()
+      else if (w == "else") { close_block(); open_block() }
+      else if (w == "elif") close_block()
+      else if (w == "fi" || w == "done" || w == "}") { close_block(); command = 0 }
+      else if (w == "RUN" || w ~ /^--/) plain = was_plain
+      else if (w != "if" && w != "!") {
+        command = 0
+        if (w == "exit" && was_plain) exiting = 1
+      }
+    }
+    function operator(op) {
+      end_word()
+      if (op == ";" && exiting == 2) pending[depth] = ""
+      exiting = 0
+      command = 1
+      plain = (op == ";")
+    }
+    function end_instruction() {
+      end_word()
+      while (depth > 0) report(depth--)
+      report(0)
+      if (quote != "") print "unclosed quote at line " NR
+      quote = ""
+      command = 1
+      plain = 0
+      exiting = 0
+    }
+    BEGIN { command = 1; depth = 0 }
+    /^[[:space:]]*#/ { next }
+    {
+      line = $0
+      continued = sub(/\\[[:space:]]*$/, "", line)
+      for (i = 1; i <= length(line); i++) {
+        c = substr(line, i, 1)
+        following = substr(line, i + 1, 1)
+        if (quote != "") {
+          if (c == "\\" && quote == "\"") i++
+          else if (c == quote) quote = ""
+        }
+        else if (c == "\"" || c == "\047") { quote = c; word = word "_" }
+        else if (c == "\\") { word = word "_" following; i++ }
+        else if (c == "#" && word == "") break
+        else if (c == " " || c == "\t") end_word()
+        else if (c == ">") {
+          word = word c
+          if (following == ">" || following == "&") { word = word following; i++ }
+        }
+        else if ((c == "&" || c == "|") && following == c) { operator(c c); i++ }
+        else if (index(";&|()", c)) operator(c)
+        else word = word c
+      }
+      if (quote == "") end_word()
+      if (!continued) end_instruction()
+    }
+    END { end_instruction() }
+  ' | sort -n -u
+}
+
+# description, expected output, then the Containerfile text.
+stderr_fixture_check() {
+  assert_equal "stderr reader: $1" "$(stderr_without_exit <<<"$3")" "$2"
+}
+stderr_fixture_check "a write followed by exit 1 before fi passes" "" \
+  $'RUN if x; then \\\n    echo bad >&2; \\\n    exit 1; \\\n  fi'
+stderr_fixture_check "exit 1 replaced by true fails before fi" "2" \
+  $'RUN if x; then \\\n    echo bad >&2; \\\n    true; \\\n  fi'
+stderr_fixture_check "exit 1 replaced by true fails before }" "2" \
+  $'RUN x || \\\n  { echo bad >&2; true; }\nRUN exit 1'
+stderr_fixture_check "several writes, a command allowed to fail, then exit 1 pass" "" \
+  $'RUN x || { echo a >&2; grep b c >&2 || true; echo d >/dev/stderr; exit 1; }'
+stderr_fixture_check "a write to /dev/stderr counts" "1" \
+  'RUN x || { echo bad >/dev/stderr; }'
+stderr_fixture_check "exit 1 in quotes or in a comment does not count" "1" \
+  $'RUN x || { echo "; exit 1; }" >&2; }\n# exit 1;'
+stderr_fixture_check "exit 1 in a nested if does not count" "1" \
+  'RUN x || { echo bad >&2; if y; then exit 1; fi; }'
+stderr_fixture_check "exit 1 only in the else branch does not count" "1" \
+  'RUN if x; then echo bad >&2; else exit 1; fi'
+stderr_fixture_check "exit 1 behind || does not count" "1" \
+  'RUN x || { echo bad >&2; y || exit 1; }'
+stderr_fixture_check "a write outside any block fails" "1" \
+  'RUN x || echo bad >&2'
+# shellcheck disable=SC2016 # ${y} is text in the fixture, not to be expanded
+stderr_fixture_check "\${name} and find's {} do not open or close a block" "" \
+  'RUN x || { echo ${y} >&2; find z -exec rm {} +; exit 1; }'
+stderr_fixture_check "a quote left open is reported" "unclosed quote at line 1" \
+  "RUN echo 'open"
+
+assert_equal "every ${CONTAINERFILE} block that writes to stderr reaches exit 1" \
+  "$(stderr_without_exit <"${CONTAINERFILE}")" ""
+
+# The reader has to see each of the real file's writes for the line above to
+# mean anything: with every `exit 1` gone, it must report all of them.
+stderr_writes="$(grep -nE '>&2|/dev/stderr' "${CONTAINERFILE}" |
+  grep -v '^[0-9]*:[[:space:]]*#' | cut -d: -f1)"
+if [[ -n "${stderr_writes}" ]]; then
+  assert_equal "with every exit 1 removed, each ${CONTAINERFILE} write to stderr is reported" \
+    "$(sed 's/exit 1;/true;/g' "${CONTAINERFILE}" | stderr_without_exit)" "${stderr_writes}"
+else
+  fail "the stderr rule reads ${CONTAINERFILE}" "no write to stderr was found, so it checked nothing"
 fi
 
 # ---------------------------------------------------------------------------
