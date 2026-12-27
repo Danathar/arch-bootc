@@ -429,6 +429,11 @@ must be described as such.
   name). It is every variable rather than a named list, because a list has to
   track git's environment surface and then ShellCheck's and then the loader's,
   and the name it forgets is the hole.
+  The same goes for a setting in front of a call to a function the string
+  defines, since every command in the body inherits it (`f() { git diff HEAD;
+  }; NAME=value f`). As with an `export`, a gated command anywhere in the
+  string counts. A function defined in an earlier Bash call, and a call
+  written inside a trap's action, are not seen.
 
   *An `export` in another command of the same string.* Bash applies it to
   every later command, so the gated command carries no assignment for a
@@ -440,7 +445,10 @@ must be described as such.
   `declare -x`, `typeset -x`, `local -x`, `readonly -x` and `set -a` are the
   spellings refused. So are the other ways to turn that last option on,
   `shopt -so allexport` and a shell started with it (`bash -a -c TEXT`, `-ac`,
-  `-o allexport`, whether its commands come from `-c` or from standard input), and any of these in the text an `eval` or a `trap` runs. A bare `declare NAME=x` or `readonly NAME=x` exports
+  `-o allexport`, whether its commands come from `-c` or from standard input), and any of these in the text an `eval` or a `trap` runs. A gated command in
+  a trap's action counts as well, whichever side of the trap the export is on,
+  since the action runs later (`trap 'git diff HEAD' EXIT; export
+  NAME=value`). A bare `declare NAME=x` or `readonly NAME=x` exports
   nothing — verified against bash 5.2 — and is not refused, and neither is an
   export in a string that runs nothing this gate covers, which matches no
   allow rule and prompts on its own.
