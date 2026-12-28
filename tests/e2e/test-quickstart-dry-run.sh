@@ -126,9 +126,11 @@ make_stubs() {
   done
   write_stub "${dir}" virsh 'exit 0'
   write_stub "${dir}" findmnt 'printf "%s\\n" ext4'
-  # Deliberately return a literal fixture hash from the generated stub.
+  # Deliberately return a literal fixture hash from the generated stub. It reads
+  # its input first, as openssl does: quickstart.sh pipes the password in under
+  # pipefail, so a stub that exits before the write would end the run.
   # shellcheck disable=SC2016
-  write_stub "${dir}" openssl 'printf "%s\\n" "\$6\$fixture-hash"'
+  write_stub "${dir}" openssl 'cat >/dev/null; printf "%s\\n" "\$6\$fixture-hash"'
 }
 
 # new_case <slug> -- print a fresh per-case directory holding bin/, home/ and
