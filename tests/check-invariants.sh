@@ -1260,11 +1260,21 @@ assert_absent "systemctl preset-all is not used" \
 # wins across all preset files.
 PRESET_FILE="system_files/usr/lib/systemd/system-preset/10-arch-bootc.preset"
 for preset_unit in systemd-networkd.service systemd-networkd-wait-online.service; do
-  if grep -qxF -- "disable ${preset_unit}" "${PRESET_FILE}" 2>/dev/null; then
+  # systemd takes the first line whose pattern matches the unit, so an earlier
+  # `enable` line, a glob included, would win over the `disable` line.
+  preset_first=""
+  while read -r preset_verb preset_pattern _; do
+    # shellcheck disable=SC2053 # the pattern is a glob, as systemd reads it
+    if [[ "${preset_verb}" != [\#\;]* && "${preset_unit}" == ${preset_pattern} ]]; then
+      preset_first="${preset_verb} ${preset_pattern}"
+      break
+    fi
+  done <"${PRESET_FILE}"
+  if [[ "${preset_first}" == "disable ${preset_unit}" ]]; then
     pass "the first-boot presets leave ${preset_unit} off"
   else
     fail "the first-boot presets leave ${preset_unit} off" \
-      "${PRESET_FILE} has no 'disable ${preset_unit}' line, so Arch's preset enables it next to NetworkManager"
+      "the first line of ${PRESET_FILE} that matches it is '${preset_first:-none}', not 'disable ${preset_unit}', so it is enabled next to NetworkManager"
   fi
 done
 
@@ -9459,6 +9469,13 @@ for cicd_setup_name in "Prepare the host" "Give the runner"; do
     "$(cicd_step "${cicd_upgrade_job}" "$(grep -oE "${cicd_setup_name}.*" <<<"${cicd_upgrade_job}" | head -n 1)")" \
     "${cicd_setup_daily:-no such step in the boot job}"
 done
+# The work directory also holds the VM's SSH key, the seed with its password
+# hash and the disk, and anyone can download the artifact of a public run.
+assert_equal "the upgrade job uploads its four logs and nothing else" \
+  "$(awk '/^          path:/ { on = 1; sub(/^ *path: *\|?/, ""); if (NF) print $NF; next }
+    on && !/^            / { on = 0 }
+    on { print $NF }' <<<"${cicd_upgrade_job}" | sed 's|.*/||' | tr '\n' ' ')" \
+  "checks.log console.log journal.log qemu.log "
 assert_equal "a pull request starts boot-test.yml only when the upgrade test's own files change" \
   "$(cicd_trigger_paths "${cicd_boot_workflow}" pull_request | tr '\n' ' ')" \
   ".github/workflows/boot-test.yml scripts/upgrade-test.sh "
