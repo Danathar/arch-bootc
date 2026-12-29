@@ -199,10 +199,24 @@ if ((settings_readable)); then
     $'cat <<\'E\' | source /dev/stdin\nf() { git diff -- a .env; }\nE\ncd /tmp; f' \
     $'exec 3<<\'E\'\nf() { git diff -- a .env; }\nE\nsource /dev/fd/3; cd /tmp; f' \
     $'cat <<A; source /dev/stdin <<\'E\'\nhi\nA\nf() { git diff -- a .env; }\nE\ncd /tmp; f' \
-    $'source /dev/stdin <<\'E\'\nf() { git diff -- a .env; }\ncd /tmp; f'; do
+    $'source /dev/stdin <<\'E\'\nf() { git diff -- a .env; }\ncd /tmp; f' \
+    'f() { git diff -- a .env; }; trap '\''cd /tmp; f'\'' EXIT' \
+    'f() { git diff -- a .env; }; trap '\''pushd /tmp; f'\'' EXIT' \
+    'f() { git diff -- a .env; }; trap '\''popd; f'\'' 0' \
+    'trap '\''cd /tmp'\'' DEBUG; git diff -- a .env' \
+    'trap -- '\''cd /tmp'\'' debug; git diff -- a .env' \
+    'trap '\''cd /tmp'\'' USR1; kill -USR1 $$; git diff -- a .env' \
+    'trap '\''cd /tmp'\'' EXIT ERR; false; git diff -- a .env' \
+    'builtin trap '\''pushd /tmp'\'' DEBUG; git diff -- a .env' \
+    'eval '\''trap "cd /tmp" DEBUG'\''; git diff -- a .env' \
+    'source /dev/stdin <<< '\''trap "cd /tmp" DEBUG'\''; git diff -- a .env' \
+    'eval '\''trap "cd scripts" EXIT; cd /tmp'\''; git diff -- a .env'; do
     assert_hook_refuses_naming "a command that runs later meets a change written below it: ${later_command}" \
       "${later_command}" 'blocked:'
   done
+  # A name built at run time does not end the reading of a trap's action.
+  assert_hook_refuses_naming "a trap's own change is read past a name built at run time" \
+    'trap '\''/bin/tru?; cd /tmp'\'' DEBUG; git diff -- a .env' 'a directory change in this string'
   # The change stays in the checkout, or no gated command runs after it.
   for later_command in \
     'trap '\''git status'\'' EXIT; cd scripts' \
@@ -228,6 +242,11 @@ if ((settings_readable)); then
     'while read -r x; do git status; cd scripts; done' \
     'function f { git status; }; cd scripts; f' \
     'trap '\''git status'\'' EXIT; echo hi' \
+    'trap '\''cd /tmp'\'' EXIT; git log -1' \
+    'trap '\''cd scripts'\'' DEBUG; git log -1' \
+    'trap '\''rm -f x'\'' INT TERM; git log -1' \
+    'trap - DEBUG; git log -1' \
+    'trap '\''cd /tmp'\'' DEBUG; echo hi' \
     'source /dev/stdin <<< '\''f() { git status; }'\''; git log -1' \
     'source /dev/stdin <<< '\''f() { echo hi; }'\''; FOO=1 f' \
     'trap '\''git log -1'\'' EXIT; FOO=1 source /dev/null' \

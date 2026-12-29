@@ -2112,6 +2112,36 @@ eval_directory_change() {
   cmd_dir_built=0
 }
 
+# A directory change made by a trap's own action. A DEBUG, ERR, RETURN or
+# signal trap runs ahead of commands written below it (`trap 'cd /tmp' DEBUG;
+# git diff -- a .env` printed /tmp/.env), so the action is read as eval's text
+# is. An action for EXIT alone runs after every command of the string and is
+# left to the reading that has it at the end. The arguments are the words after
+# `trap`, as typed. Only a `cd`, `pushd` or `popd` written out counts here: a
+# name built at run time is left to the rule for built trap text.
+literal_names=0 # the text being read is a trap's action
+trap_text_leaves() {
+  local signal later=0 literal_names=1
+  unquote_word "${1-}"
+  [[ "${unquoted}" == -- ]] && shift
+  # One operand, or none, only resets or lists: no signal makes `later` set.
+  for signal in "${@:2}"; do
+    unquote_word "${signal}"
+    [[ "${unquoted^^}" == @(EXIT|0) ]] || later=1
+  done
+  ((later)) || return 1
+  unquote_word "$1"
+  eval_text_leaves "${unquoted}"
+}
+
+# The typed `trap`, its operands kept in `cmd_eval_text`, a \x1e after each.
+trap_directory_change() {
+  local -a trap_words=()
+  mapfile -d $'\x1e' -t trap_words < <(printf '%s' "${cmd_eval_text}")
+  # It sets `cmd_dir` only for a change that may leave.
+  trap_text_leaves "${trap_words[@]}"
+}
+
 # The text an `eval` runs, read as commands: succeeds, with `cmd_dir` and its
 # operands set, at the first one that may leave the checkout. A nested `eval`
 # hands its own operands to this again. `eval_parts` is local, so the nested
@@ -2120,7 +2150,7 @@ eval_text_leaves() {
   local text="$1"$'\n\n' i ch quote='' word='' have=0 escaped=0 redir=0 was=0
   local -a eval_parts=()
   # shellcheck disable=SC2016 # the literal `$'` is what marks an ANSI-C quote
-  if [[ "${text}" == *"\$'"* ]]; then
+  if ((!literal_names)) && [[ "${text}" == *"\$'"* ]]; then
     cmd_dir='cd'
     cmd_dir_words=('$')
     cmd_dir_raws=('$')
@@ -2220,6 +2250,9 @@ eval_command_leaves() {
       done
       eval_text_leaves "${rest}"
       return
+    elif [[ "${value}" == trap ]]; then
+      trap_text_leaves "${parts[@]:1}"
+      return
     elif [[ "${parts[0]}" =~ ${redirect_re} ]]; then
       # A redirection may come before the name (`eval '>/dev/null cd
       # /tmp'` runs the cd), so it is stepped over, and so is its target
@@ -2245,6 +2278,7 @@ eval_command_leaves() {
   case "${parts[0]}" in
   '[' | '[[') ;;
   *'$'* | *'`'* | *'{'* | *'}'* | *'*'* | *'?'* | *'['*)
+    ((literal_names)) && return 1
     # An eval whose whole text is one word built when the string runs
     # (`eval "$x"`, `eval ${x}`) holds no command to read: a later git is
     # refused for that (`EVAL_SUBST_MSG`), not as a plain directory change.
@@ -2293,6 +2327,7 @@ check_gated_command() {
   # too, for the reason given above.
   ((cmd_env_chdir && (cmd_gated || cmd_git))) && saw_env_chdir=1
   [[ "${cmd_name}" == eval ]] && eval_directory_change
+  [[ "${cmd_name}" == trap ]] && trap_directory_change
   if [[ -n "${cmd_dir}" && -z "${dir_left}" ]] && dirchange_leaves; then
     dir_left="${cmd_dir} ${cmd_dir_words[*]-}"
     dir_left_at=${idx}
@@ -2673,6 +2708,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       # shellcheck disable=SC2016 # the literal `$'` is what marks an ANSI-C quote
       [[ "${raw_words[idx]}" == *"\$'"* || "${raw_words[idx]}" == *'$' ]] && cmd_eval_text+="\$' "
     fi
+    [[ "${cmd_name}" == trap ]] && cmd_eval_text+="${raw_words[idx]}"$'\x1e'
     case "${cmd_name}" in
     declare | typeset | local | readonly)
       [[ "${words[idx]}" == -*x* ]] && saw_export=1
@@ -3901,6 +3937,9 @@ end_fed_command() {
     for idx in "${!words[@]}"; do
       ((body_flags[idx])) && script+="${raw_words[idx]} "
     done
+    # One here-string or here-document with nothing else to read is already
+    # the whole of `out`; reading it twice doubles the time a long body takes.
+    ((${#heres[@]} == 1)) && [[ "${out}" == $'\n'"${heres[0]}" ]] && heres=()
     # What the shell is handed, then each here-string, here-document body and
     # text an exec opened by itself: joined, an unmatched quote in one hides the next.
     for text in "${out}" "${heres[@]}" "${fed_exec[@]}"; do
@@ -5250,7 +5289,10 @@ shell_allexport_re='[[:space:]]-([A-Za-z]*a|[A-Za-z]*o[[:space:]]+allexport)'
 # export GIT_EXTERNAL_DIFF=./x` ran ./x as the shell closed.
 # An action that sets a variable may call a function with it (see below).
 trap_assigns_re='(^|[^A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*\+?='
-trap_actions='' # each trap's action that runs something this gate covers, a line each
+# One that changes directory may call a function defined above it
+# (`trap 'cd /tmp; f' EXIT`), so it is kept too.
+trap_moves_re='(^|[^A-Za-z0-9_])(cd|pushd|popd)([^A-Za-z0-9_]|$)'
+trap_actions='' # each trap's action that is read again, a line each
 if mentions_gated_command "${command_string}"; then
   trap_action='' # what the trap of this command runs, its first operand
   export_name='' # eval, trap or shopt, when this command is one
@@ -5266,7 +5308,8 @@ if mentions_gated_command "${command_string}"; then
         export_text="${export_text//$'\\\n'/}"
         [[ "${export_text}" =~ ${text_exports_re} ]] && refuse "${GATED_EXPORT_MSG}"
         ((saw_export)) && refused_with_export "${trap_action}" && refuse "${GATED_EXPORT_MSG}"
-        if mentions_gated_command "${trap_action}" || [[ "${trap_action}" =~ ${trap_assigns_re} ]]; then
+        if mentions_gated_command "${trap_action}" || [[ "${trap_action}" =~ ${trap_assigns_re} ||
+          "${trap_action}" =~ ${trap_moves_re} ]]; then
           trap_actions+="${trap_action}"$'\n'
         fi
       elif [[ "${export_text}" =~ ${shell_options_re} ]]; then

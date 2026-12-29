@@ -188,3 +188,9 @@ scripts/upgrade-test.sh	delete	local try id
 # heredoc_bodies is only read as ${heredoc_bodies[idx]-}, which reads empty for
 # an index never set, so the empty declaration changes nothing.
 .claude/hooks/gate-git-diff.sh	delete	heredoc_bodies=()  # each body, lines kept, at that index
+# mapfile makes the array anyway, and every call fills it afresh, so without
+# the declaration it is only global and reads the same.
+.claude/hooks/gate-git-diff.sh	delete	local -a trap_words=()
+# Without it a lone body is read twice with the same verdict; only the time
+# differs, and a timing assertion would fail on a loaded runner.
+.claude/hooks/gate-git-diff.sh	delete	((${#heres[@]} == 1)) && [[ "${out}" == $'\n'"${heres[0]}" ]] && heres=()

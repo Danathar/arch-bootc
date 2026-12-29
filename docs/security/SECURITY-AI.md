@@ -551,7 +551,12 @@ must be described as such.
   runs again or later: in the same loop (`for i in 1 2; do git diff -- x .env;
   cd /tmp; done`), in a function's body (`f() { git diff -- x .env; }; cd /tmp;
   f`, whether or not `f` is called after it), or in a trap's action (`trap 'git
-  diff -- x .env' EXIT; cd /tmp`).
+  diff -- x .env' EXIT; cd /tmp`), including a function that action calls after
+  changing directory itself (`trap 'cd /tmp; f' EXIT`).
+  A `cd`, `pushd` or `popd` written out in a trap's own action counts as a
+  change for the commands below the `trap` (`trap 'cd /tmp' DEBUG; git diff
+  -- x .env`), unless the trap is for `EXIT` alone, which runs after all of
+  them.
   A `cd`, `pushd` or `popd` inside the string an `eval` runs counts as well,
   since eval runs it in the same shell (`eval 'cd /tmp'; git diff -- x .env`):
   the string is read as commands of its own, split at each unquoted separator
