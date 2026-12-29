@@ -4800,7 +4800,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         group_command=0
         if [[ "${closed_kind}" == '$' ]]; then
           closed_kind=''
-        elif [[ "${closed_kind}" == '(' && "${#group_kinds[@]}" -gt 0 && "${group_kinds[-1]}" == for ]]; then
+        elif [[ "${closed_kind}" == '(' && "${#group_kinds[@]}" -gt 0 && "${group_kinds[-1]}" == for ]] &&
+          ((top_start == group_starts[-1] + 1)); then
           # The `))` that ends a `for ((...))` header: the body, a `do` or a
           # `{` (optionally after a `;`), follows where a command name stands.
           closed_kind=''

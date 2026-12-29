@@ -138,6 +138,11 @@ if ((settings_readable)); then
     'for i in 1 2; { git diff -- a .env; cd /tmp; }' \
     'for ((i=0;i<2;i++)); do git diff -- a .env; cd /tmp; done' \
     'for ((i=0;i<2;i++)); { git diff -- a .env; cd /tmp; }' \
+    'for i in 1 2; do f() { git diff -- a .env; }; done; cd /tmp; f' \
+    'for i in 1 2; do say() { echo hi; }; git diff -- a .env; cd /tmp; done' \
+    'for i in 1 2; do (true); git diff -- a .env; cd /tmp; done' \
+    'for i in 1 2; { f() { git diff -- a .env; }; }; cd /tmp; f' \
+    'for ((i=0;i<2;i++)); do f() { git diff -- a .env; }; done; cd /tmp; f' \
     'while ! git diff -- a .env; do cd /tmp; done' \
     'until git diff -- a .env; do pushd /tmp; done' \
     'function f { git diff -- a .env; }; pushd /tmp; f' \
