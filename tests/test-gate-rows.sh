@@ -151,6 +151,10 @@ if ((settings_readable)); then
     'for i in 1 2; do source /dev/stdin <<< '\''git diff -- a .env'\''; cd /tmp; done' \
     'for i in 1 2; do . /dev/stdin <<< '\''git diff -- a .env'\''; cd /tmp; done' \
     'f() { source /dev/stdin <<< '\''git diff -- a .env'\''; }; cd /tmp; f' \
+    'f() { echo '\''git diff -- a .env'\'' | source /dev/stdin; }; cd /tmp; f' \
+    'for i in 1 2; do echo '\''git diff -- a .env'\'' | . /dev/stdin; cd /tmp; done' \
+    'f() { <<< '\''git diff -- a .env'\'' source /dev/stdin; }; cd /tmp; f' \
+    'for i in 1 2; do <<< '\''git diff -- a .env'\'' . /dev/stdin; cd /tmp; done' \
     'f() { . <(echo '\''git diff -- a .env'\''); }; cd /tmp; f' \
     'bash -c '\''f() { git diff -- a .env; }; cd /tmp; f'\''' \
     'trap '\''git diff HEAD'\'' EXIT; GIT_EXTERNAL_DIFF=./m exit' \

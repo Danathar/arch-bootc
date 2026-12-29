@@ -4644,14 +4644,17 @@ push_group() {
 # change was refused where it stands, so the first change is enough. Whether
 # the function is called again is not weighed.
 check_rerun_group() {
-  local k shell=0 runs=${group_writes[$1]}
+  local k shell=0 text=0 runs=${group_writes[$1]}
   ((rerun_left_at > group_starts[$1])) || return
   # Git in the text of a shell the group starts (`bash -c 'git diff'`), or that
   # `source` or `.` is fed (`source /dev/stdin <<< 'git diff'`), is one quoted
-  # word, which marks no group.
+  # word, which marks no group. The text can be written before the name that
+  # reads it (`echo 'git diff' | source /dev/stdin`), so each is looked for on
+  # its own.
   for ((k = group_starts[$1]; k < idx && !runs; k++)); do
     [[ "${words[k]##*/}" == @(bash|sh|dash|ksh|zsh) || "${words[k]}" == @(source|.) ]] && shell=1
-    ((shell)) && mentions_gated_command "${words[k]}" && runs=1
+    mentions_gated_command "${words[k]}" && text=1
+    ((shell && text)) && runs=1
   done
   ((runs)) || return
   if [[ "${group_kinds[$1]}" == @(for|select|while|until) ]] && ((rerun_left_at <= idx)); then
