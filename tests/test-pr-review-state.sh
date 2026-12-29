@@ -1719,8 +1719,9 @@ matches_any_ignore_glob() { # path
 }
 
 # A push that changes the image has to publish it. The inputs are what the
-# Containerfile copies or mounts, the workflow, and the scripts its build and
-# publish jobs run, each read from the file that uses it.
+# Containerfile copies or bind-mounts from the build context and the scripts the
+# build and publish jobs run, each read from the file that uses it, plus the
+# Containerfile and the workflow themselves.
 push_ignored() { # path
   local glob
   while IFS= read -r glob; do
@@ -1728,14 +1729,42 @@ push_ignored() { # path
   done <<<"${BUILD_PUSH_IGNORE_GLOBS}"
   return 1
 }
+# The build-context sources of every COPY, ADD and bind mount. `--from=` and
+# `from=` read another stage, so they are not inputs from this repository. A bind
+# mount that names no source mounts the whole context.
+containerfile_sources() { # containerfile
+  local logical word mount source
+  local -a words
+  # `read` without -r joins the backslash-continued lines of one instruction.
+  # shellcheck disable=SC2162
+  while read logical; do
+    read -ra words <<<"${logical}"
+    [[ "${words[0]:-}" =~ ^(COPY|ADD)$ && "${logical}" != *--from=* ]] || continue
+    for word in "${words[@]:1:${#words[@]}-2}"; do
+      [[ "${word}" == --* ]] || printf '%s\n' "${word}"
+    done
+  done <"$1"
+  while IFS= read -r mount; do
+    [[ ",${mount}," == *,from=* ]] && continue
+    source="$(tr ',' '\n' <<<"${mount}" | sed -nE 's/^(source|src)=//p')"
+    printf '%s\n' "${source:-.}"
+  done < <(grep -v '^[[:space:]]*#' "$1" | grep -oE -- '--mount=type=bind[^[:space:]]*')
+}
+context_sources="$(containerfile_sources "${REPO_ROOT}/Containerfile" | sort -u)"
+assert_extracted "the Containerfile's build-context sources are readable" "${context_sources}"
 build_push_inputs="$(
-  printf '%s\n' Containerfile "${BUILD_WORKFLOW}" cosign.pub brew-payload.manifest
-  git ls-files -- 'packages-*.txt' system_files | grep -v '\.md$'
+  printf '%s\n' Containerfile .github/workflows/build.yml
+  # A directory expands to its tracked files. A source that matches none is
+  # kept as written, so it is reported as missing instead of dropped.
+  while IFS= read -r context_source; do
+    tracked="$(git -C "${REPO_ROOT}" ls-files -- "${context_source#/}")"
+    printf '%s\n' "${tracked:-${context_source}}" | grep -v '\.md$'
+  done <<<"${context_sources}"
   sed -n '/^  build_push:/,$p' "${BUILD_WORKFLOW}" | grep -oE 'scripts/[a-z-]+\.sh' | sort -u
 )"
 push_skipped=""
 while IFS= read -r build_push_input; do
-  [[ -f "${build_push_input}" ]] || push_skipped+="missing:${build_push_input} "
+  [[ -f "${REPO_ROOT}/${build_push_input}" ]] || push_skipped+="missing:${build_push_input} "
   push_ignored "${build_push_input}" && push_skipped+="${build_push_input} "
 done <<<"${build_push_inputs}"
 assert_equal "a push that changes any image input still builds and publishes" "" "${push_skipped}"

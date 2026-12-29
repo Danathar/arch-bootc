@@ -42,9 +42,10 @@ instead.
 Every other gate in this repository sits behind a pull request: the shell suite,
 the invariants, ShellCheck, the three-flavor build, zizmor, and the
 [review rubric](review-rubric.md). Nothing made anyone open one. A push to
-`main` that touches anything besides documentation starts `build.yml`, which
-builds all three flavors, signs them with `SIGNING_SECRET` and publishes them,
-and every installed machine takes that image on its next `bootc upgrade`.
+`main` that touches anything outside `build.yml`'s `push` ignore list starts
+that workflow, which builds all three flavors, signs them with `SIGNING_SECRET`
+and publishes them, and every installed machine takes that image on its next
+`bootc upgrade`.
 
 Anything that can push a branch here could push to `main` instead. Renovate
 and the Hive App both push their pull request branches to this repository, and
