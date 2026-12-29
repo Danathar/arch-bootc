@@ -9479,6 +9479,8 @@ assert_equal "the upgrade job uploads its four logs and nothing else" \
 assert_equal "a pull request starts boot-test.yml only when the upgrade test's own files change" \
   "$(cicd_trigger_paths "${cicd_boot_workflow}" pull_request | tr '\n' ' ')" \
   ".github/workflows/boot-test.yml scripts/upgrade-test.sh "
+assert_present "a newer push to a pull request cancels the older boot-test.yml run, and no other event cancels one" \
+  ".github/workflows/boot-test.yml" "^  cancel-in-progress: [$][{][{] github\.event_name == 'pull_request' [}][}]\$"
 
 fi
 
