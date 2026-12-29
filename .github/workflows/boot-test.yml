@@ -57,9 +57,11 @@ on:
         default: all
 
 concurrency:
-  # By ref, so a pull request never holds up or replaces the daily run.
+  # By ref, so a pull request never holds up or replaces the daily run. A new
+  # push to a pull request cancels the run for the commit it replaces. A
+  # scheduled or dispatched run is never cancelled once it has started.
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   boot:
