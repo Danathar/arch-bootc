@@ -1665,18 +1665,17 @@ doc_section() { # heading_regex
 
 sorted() { printf '%s\n' "$1" | LC_ALL=C sort; }
 
-# The two workflows, first. Both events must carry the same filter: a filter
-# added to `pull_request` and forgotten on `push` would skip the build on main
-# for a change the pull request built, which is the drift the doc cannot see.
+# The two workflows, first. build.yml's push filter is longer than its
+# pull_request one: a push publishes an image, so it skips more.
 BUILD_IGNORE_GLOBS="$(workflow_event_filter "${BUILD_WORKFLOW}" pull_request paths-ignore)"
 assert_extracted "build.yml's pull_request paths-ignore is still readable" \
   "${BUILD_IGNORE_GLOBS}"
 assert_equal "build.yml ignores exactly the two documentation globs" \
   "$(printf '%s\n' '**/*.md' 'docs/**')" \
   "$(sorted "${BUILD_IGNORE_GLOBS}")"
-assert_equal "build.yml's push and pull_request filters agree" \
-  "${BUILD_IGNORE_GLOBS}" \
-  "$(workflow_event_filter "${BUILD_WORKFLOW}" push paths-ignore)"
+BUILD_PUSH_IGNORE_GLOBS="$(workflow_event_filter "${BUILD_WORKFLOW}" push paths-ignore)"
+assert_equal "build.yml's push filter has every glob its pull_request filter has" \
+  "" "$(grep -vxF -f <(printf '%s\n' "${BUILD_PUSH_IGNORE_GLOBS}") <<<"${BUILD_IGNORE_GLOBS}")"
 
 ZIZMOR_GLOBS="$(workflow_event_filter "${ZIZMOR_WORKFLOW}" pull_request paths)"
 assert_extracted "zizmor.yaml's pull_request paths is still readable" "${ZIZMOR_GLOBS}"
@@ -1718,6 +1717,65 @@ matches_any_ignore_glob() { # path
   done <<<"${BUILD_IGNORE_GLOBS}"
   return 1
 }
+
+# A push that changes the image has to publish it. The inputs are what the
+# Containerfile copies or bind-mounts from the build context and the scripts the
+# build and publish jobs run, each read from the file that uses it, plus the
+# Containerfile and the workflow themselves.
+push_ignored() { # path
+  local glob
+  while IFS= read -r glob; do
+    glob_matches "${glob}" "$1" && return 0
+  done <<<"${BUILD_PUSH_IGNORE_GLOBS}"
+  return 1
+}
+# The build-context sources of every COPY, ADD and bind mount. `--from=` and
+# `from=` read another stage, so they are not inputs from this repository. A bind
+# mount that names no source mounts the whole context.
+containerfile_sources() { # containerfile
+  local logical word mount source
+  local -a words
+  # `read` without -r joins the backslash-continued lines of one instruction.
+  # shellcheck disable=SC2162
+  while read logical; do
+    read -ra words <<<"${logical}"
+    [[ "${words[0]:-}" =~ ^(COPY|ADD)$ && "${logical}" != *--from=* ]] || continue
+    for word in "${words[@]:1:${#words[@]}-2}"; do
+      [[ "${word}" == --* ]] || printf '%s\n' "${word}"
+    done
+  done <"$1"
+  while IFS= read -r mount; do
+    [[ ",${mount}," == *,from=* ]] && continue
+    source="$(tr ',' '\n' <<<"${mount}" | sed -nE 's/^(source|src)=//p')"
+    printf '%s\n' "${source:-.}"
+  done < <(grep -v '^[[:space:]]*#' "$1" | grep -oE -- '--mount=type=bind[^[:space:]]*')
+}
+context_sources="$(containerfile_sources "${REPO_ROOT}/Containerfile" | sort -u)"
+assert_extracted "the Containerfile's build-context sources are readable" "${context_sources}"
+build_push_inputs="$(
+  printf '%s\n' Containerfile .github/workflows/build.yml
+  # A directory expands to its tracked files. A source that matches none is
+  # kept as written, so it is reported as missing instead of dropped.
+  while IFS= read -r context_source; do
+    tracked="$(git -C "${REPO_ROOT}" ls-files -- "${context_source#/}")"
+    printf '%s\n' "${tracked:-${context_source}}" | grep -v '\.md$'
+  done <<<"${context_sources}"
+  sed -n '/^  build_push:/,$p' "${BUILD_WORKFLOW}" | grep -oE 'scripts/[a-z-]+\.sh' | sort -u
+)"
+push_skipped=""
+while IFS= read -r build_push_input; do
+  [[ -f "${REPO_ROOT}/${build_push_input}" ]] || push_skipped+="missing:${build_push_input} "
+  push_ignored "${build_push_input}" && push_skipped+="${build_push_input} "
+done <<<"${build_push_inputs}"
+assert_equal "a push that changes any image input still builds and publishes" "" "${push_skipped}"
+assert_equal "the image inputs read include the boot test and the clean-up script" "2" \
+  "$(grep -cxE 'scripts/(boot-test|prune-package-versions)\.sh' <<<"${build_push_inputs}")"
+push_built=""
+for push_path in tests/run-tests.sh tests/fixtures/gate-refusal-corpus.json .claude/settings.json \
+  .coverage-thresholds.json renovate.json risk-config.json docs/section-map.txt; do
+  [[ -f "${push_path}" ]] && push_ignored "${push_path}" || push_built+="${push_path} "
+done
+assert_equal "a push that changes only tests or settings publishes nothing" "" "${push_built}"
 
 # "What runs: the shell tests, and nothing else." Every file the T0 section
 # claims as documentation has to match an ignore glob, or a T0 pull request

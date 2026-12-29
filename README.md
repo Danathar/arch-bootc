@@ -102,7 +102,8 @@ What beta means here:
   installed first boot and upgrades still count as checked by hand only.
   [Quality signals](docs/quality.md#where-the-gaps-are) lists every gap.
 - **No release tag is kept for good.** Installs follow `:latest`, so every
-  merge to `main` reaches every system on its next upgrade. Each publish also
+  merge to `main` that can change the image reaches every system on its next
+  upgrade. Each publish also
   pushes a dated tag, `YYYYMMDD`, but old images are pruned, so a date stays
   available only for a limited time. [Pruning old package versions](docs/ci-cd.md#pruning-old-package-versions)
   says how many are kept. There are two ways back to a known-good system:

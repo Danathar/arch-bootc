@@ -42,6 +42,10 @@ documentation PR therefore shows one check. A PR showing none has not been
 validated, and cannot merge. Only the daily schedule and the next code change
 will build those paths again.
 
+A push to `main` skips more, because a push publishes: a merge that changes only
+tests, agent settings or repository settings starts no build. Its pull request
+was already tested on current `main`, and the daily run tests `main` again.
+
 The README badge tracks the build workflow on `main`.
 
 ## What each signal proves

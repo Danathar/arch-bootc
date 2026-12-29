@@ -36,7 +36,8 @@ tier boundary:
   skipped entirely, and `docs-tests.yml` runs the shell tests instead.
 - Otherwise the build workflow runs in full — shell tests, coverage floors,
   ShellCheck, and the three-flavor image build — whether the diff touched
-  `renovate.json`, `tests/`, `packages-kde.txt`, or the signing step.
+  `renovate.json`, `tests/`, `packages-kde.txt`, or the signing step. After the
+  merge, `build.yml`'s longer push list decides whether an image is published.
 - zizmor runs on top of that only when `.github/workflows/**` changes.
 
 So a T1 change to `renovate.json` gets a complete three-flavor build it did not
