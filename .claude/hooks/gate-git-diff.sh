@@ -3702,9 +3702,7 @@ done
 # Not seen: text this string does not hold (a file, another program's output,
 # a variable's value), a redirection after a group (`{ bash; } <<< '...'`),
 # what a function or a `case` prints into a shell, text redirected into a
-# process substitution (`echo '...' > >(bash)`), what text read by `source` or
-# `.` leaves behind for a later command (`source <(echo 'cd /tmp'); git diff
-# -- x .env`), text xargs turns into the operand of a shell (`echo '...' |
+# process substitution (`echo '...' > >(bash)`), text xargs turns into the operand of a shell (`echo '...' |
 # xargs -0 bash -c`), a shell named only inside another program's `-c` string
 # (`flock FILE -c 'exec sh'`), and a shell that a `-c` string starts with
 # quotes, a redirection or an assignment around it (`bash -c 'bash
@@ -4648,10 +4646,11 @@ push_group() {
 check_rerun_group() {
   local k shell=0 runs=${group_writes[$1]}
   ((rerun_left_at > group_starts[$1])) || return
-  # Git in the text of a shell the group starts (`bash -c 'git diff'`) is one
-  # quoted word, which marks no group.
+  # Git in the text of a shell the group starts (`bash -c 'git diff'`), or that
+  # `source` or `.` is fed (`source /dev/stdin <<< 'git diff'`), is one quoted
+  # word, which marks no group.
   for ((k = group_starts[$1]; k < idx && !runs; k++)); do
-    [[ "${words[k]##*/}" == @(bash|sh|dash|ksh|zsh) ]] && shell=1
+    [[ "${words[k]##*/}" == @(bash|sh|dash|ksh|zsh) || "${words[k]}" == @(source|.) ]] && shell=1
     ((shell)) && mentions_gated_command "${words[k]}" && runs=1
   done
   ((runs)) || return

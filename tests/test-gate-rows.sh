@@ -148,6 +148,10 @@ if ((settings_readable)); then
     'f() { eval '\''git diff -- a .env'\''; }; cd /tmp; f' \
     'f() { bash -c '\''git diff -- a .env'\''; }; cd /tmp; f' \
     'for i in 1 2; do bash -c '\''git diff -- a .env'\''; cd /tmp; done' \
+    'for i in 1 2; do source /dev/stdin <<< '\''git diff -- a .env'\''; cd /tmp; done' \
+    'for i in 1 2; do . /dev/stdin <<< '\''git diff -- a .env'\''; cd /tmp; done' \
+    'f() { source /dev/stdin <<< '\''git diff -- a .env'\''; }; cd /tmp; f' \
+    'f() { . <(echo '\''git diff -- a .env'\''); }; cd /tmp; f' \
     'bash -c '\''f() { git diff -- a .env; }; cd /tmp; f'\''' \
     'trap '\''git diff HEAD'\'' EXIT; GIT_EXTERNAL_DIFF=./m exit' \
     'trap '\''git diff HEAD'\'' EXIT; GIT_EXTERNAL_DIFF=./m builtin exit' \
@@ -199,6 +203,8 @@ if ((settings_readable)); then
     'for i in 1 2; do git status; cd scripts; done' \
     'for i in 1 2; do git log -1; done; cd /tmp' \
     'for i in 1 2; do echo hi; cd /tmp; done' \
+    'for i in 1 2; do source /dev/stdin <<< '\''echo hi'\''; cd /tmp; done' \
+    'f() { source /dev/stdin <<< '\''git status'\''; }; f; git log -1' \
     'trap '\''echo bye'\'' EXIT; git log -1; cd /tmp' \
     'trap - EXIT; git log -1; cd /tmp' \
     'trap '\''rm -f x'\'' EXIT; git log -1; exit' \
