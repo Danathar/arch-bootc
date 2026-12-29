@@ -1189,6 +1189,24 @@ else
     "the BOOTC_COMMIT mismatch branch does not exit non-zero"
 fi
 
+# What the bootc build leaves in the image, and so what every daily update
+# downloads (issue #909): no debug data, no test program, and binaries whose
+# mtime moves only with the pin. The build is one RUN, so its text is compared
+# in order: the touch has to follow the install that would reset the mtimes.
+bootc_build="$(stage_instructions base-core | grep -F 'make -C /tmp/bootc ')"
+assert_equal "base-core has exactly one bootc build step" "$(grep -c . <<<"${bootc_build}")" "1"
+assert_equal "bootc is built without debug data, and only what a system uses is installed" \
+  "$(grep -oE '[^&]*make -C /tmp/bootc [^&]*' <<<"${bootc_build}" | sed -E 's/^ +| +$//g')" \
+  "CARGO_PROFILE_RELEASE_DEBUG=false make -C /tmp/bootc bin install install-ostree-hooks"
+# shellcheck disable=SC2016 # literal: the build's shell expands it
+bootc_touch='touch -d "@$(git -C /tmp/bootc show -s --format=%ct "${BOOTC_COMMIT}")" /usr/bin/bootc /usr/bin/system-reinstall-bootc /usr/lib/bootc/initramfs-setup &&'
+if [[ "${bootc_build}" == *"make -C /tmp/bootc "*" && ${bootc_touch}"* ]]; then
+  pass "the installed bootc binaries get the time of the pinned commit"
+else
+  fail "the installed bootc binaries get the time of the pinned commit" \
+    "no '${bootc_touch}' follows the install, so identical binaries are downloaded again every day"
+fi
+
 # ---------------------------------------------------------------------------
 group "Package freshness and sources (AGENTS.md: 'Package freshness and the build cache')"
 
@@ -1403,9 +1421,8 @@ rm -rf -- "${bashrc_work}"
 # dangling-symlink check, `systemd-analyze verify`, and `bootc container lint`.
 # A build target only runs its own stage chain, so those checks are hand copies
 # of one RUN -- base-core's, and one in every `FROM base-core AS <flavor>`
-# stage -- and the rechunk tagging RUN is a hand copy in each flavor too. The
-# assertion above is satisfied by any one copy, so a copy edited on its own, or
-# dropped from one flavor, passed. These read each stage separately.
+# stage. The assertion above is satisfied by any one copy, so a copy edited on
+# its own, or dropped from one flavor, passed. These read each stage separately.
 
 # Every lint call is this one line. --fatal-warnings is what lets the lint fail
 # the build: without it each warning is a line in a log nobody reads, and
@@ -1419,25 +1436,18 @@ assert_equal "every bootc container lint call carries --fatal-warnings and skips
   "$(grep -vxF "${LINT_RUN}" <<<"${lint_lines}")" ""
 
 flavor_verify="$(stage_instructions base-core | grep -F 'systemd-analyze verify')"
-flavor_chunk_tag="$(stage_instructions base | grep -F 'CHUNK_TAG')"
 assert_equal "base-core has exactly one unit-verify RUN to compare the flavors against" \
   "$(grep -c . <<<"${flavor_verify}")" "1"
-assert_equal "the base flavor has exactly one rechunk tagging step to compare the others against" \
-  "$(grep -c . <<<"${flavor_chunk_tag}")" "2"
 
 while IFS= read -r flavor; do
   [[ -n "${flavor}" ]] || continue
   mapfile -t flavor_steps < <(stage_instructions "${flavor}")
   last_link=-1
-  last_install=-1
   verify_at=-1
-  chunk_tag_at=-1
   for i in "${!flavor_steps[@]}"; do
     step="${flavor_steps[i]}"
     [[ "${step}" == *"ln -s"* ]] && last_link="${i}"
-    [[ "${step}" =~ pacman\ -S[a-z]*\ .*--noconfirm\ [^-] ]] && last_install="${i}"
     [[ "${step}" == "${flavor_verify}" ]] && verify_at="${i}"
-    [[ "${step}" == "RUN if [ \"\${CHUNK_TAG}\" = \"1\" ]"* ]] && chunk_tag_at="${i}"
   done
 
   if ((verify_at >= 0)); then
@@ -1456,17 +1466,6 @@ while IFS= read -r flavor; do
   fi
   assert_equal "the ${flavor} stage ends with bootc container lint" \
     "${flavor_steps[-1]:-}" "${LINT_RUN}"
-
-  assert_equal "the ${flavor} stage tags files for rechunking the same way the base flavor does" \
-    "$(grep -F 'CHUNK_TAG' < <(printf '%s\n' "${flavor_steps[@]}"))" "${flavor_chunk_tag}"
-  if ((chunk_tag_at < 0)); then
-    : # reported just above; there is no step to place
-  elif ((chunk_tag_at > last_install)); then
-    pass "the ${flavor} stage tags files for rechunking after its last package install"
-  else
-    fail "the ${flavor} stage tags files for rechunking after its last package install" \
-      "instruction $((last_install + 1)) installs packages the tagging at instruction $((chunk_tag_at + 1)) never sees"
-  fi
 done < <(grep -oE '^FROM base-core AS [a-z][a-z0-9-]*' "${CONTAINERFILE}" | awk '{print $NF}')
 
 # A flavor stage's `pacman -Syu` upgrades the kernel whenever Arch shipped one
@@ -11571,91 +11570,49 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-group "Per-package rechunking (docs/ci-cd.md: build.yml's CHUNK_TAG build-arg, the publish gate, and the stages that read it)"
-# The Containerfile half of this is checked above: every `FROM base-core AS`
-# stage carries base's tagging RUN, after its last package install. The half
-# in build.yml was checked by nothing. The build-arg could be set to '0' and
-# the published images would lose every `user.component` xattr. chunkah still
-# succeeds on such an image, and it would be pushed and signed as one layer,
-# so every `bootc upgrade` would download the whole image again. Set to '1',
-# every PR build would pay for the tagging pass. Dropped from `Populate build
-# cache` alone, that step builds with a different ARG than `Build Image` did,
-# misses the local layer cache, and pushes a cache the next run cannot use.
-# That is the failure PACMAN_CACHE_BUST's "both buildah steps" check exists for.
+group "Per-package rechunking (docs/ci-cd.md: chunkah reads the pacman database, and no stage tags files for it)"
+# chunkah learns which package owns a file from the pacman database, which it
+# finds through DBPath in /etc/pacman.conf. A user.component xattr overrides
+# that, and on a directory it covers everything untagged below it. The tagging
+# pass this repository used to run tagged /usr/bin and /usr/lib through the
+# /bin and /lib symlinks, so bootc and the initramfs shared one layer that
+# changed every day (issue #909).
 CHUNK_DOC="docs/ci-cd.md"
 CHUNK_GATED_STEPS=("Rechunk image with chunkah" "Push To GHCR" "Sign container image"
   "Verify the signature as hosts read it" "Move latest to the signed image")
 
-# One CHUNK_TAG line per buildah step, reported as "<step><TAB><line or none>".
-# Not `|`: the expression itself contains `||`.
-chunk_step_args="$(awk '
-  function flush() { if (buildah) print step "\t" (arg == "" ? "<none>" : arg) }
-  /^      - name: / { flush(); step = substr($0, 15); buildah = 0; arg = ""; next }
-  /^        uses: redhat-actions\/buildah-build@/ { buildah = 1 }
-  /^[[:space:]]+CHUNK_TAG=/ { line = $0; sub(/^[[:space:]]+/, "", line); arg = line }
-  END { flush() }
-' "${BUILD_WORKFLOW}")"
-assert_equal "every buildah build in ${BUILD_WORKFLOW} is a step this group reads" \
-  "$(grep -c . <<<"${chunk_step_args}")" "$(grep -c '^        uses: redhat-actions/buildah-build@' "${BUILD_WORKFLOW}")"
-while IFS=$'\t' read -r chunk_step chunk_arg; do
-  [[ -n "${chunk_step}" ]] || continue
-  if [[ "${chunk_arg}" != "<none>" ]]; then
-    pass "the ${chunk_step} step passes CHUNK_TAG"
-  else
-    fail "the ${chunk_step} step passes CHUNK_TAG" \
-      "without it this build runs with ARG CHUNK_TAG=0, unlike the other buildah step"
-  fi
-done <<<"${chunk_step_args}"
-assert_equal "every buildah step passes CHUNK_TAG spelled the same way" \
-  "$(cut -f2 <<<"${chunk_step_args}" | sort -u | grep -c .)" "1"
+assert_absent "no Containerfile stage tags files for chunkah" \
+  "${CONTAINERFILE}" 'setfattr|user\.component|CHUNK_TAG' \
+  "an xattr tag overrides the pacman database chunkah reads"
 
-# "`build.yml` sets `CHUNK_TAG=1` only for the same non-PR, default-branch
-# builds that get rechunked, signed and published". The build-arg's condition
-# and each publishing step's `if:` are compared exactly. Checking only that both
-# mention `pull_request` would pass a condition with one branch dropped.
-# shellcheck disable=SC2016 # a literal GitHub expression
-chunk_prefix='CHUNK_TAG=${{ ('
-chunk_suffix=") && '1' || '0' }}"
-chunk_arg="$(cut -f2 <<<"${chunk_step_args}" | head -n 1)"
-if [[ "${chunk_arg}" == "${chunk_prefix}"*"${chunk_suffix}" ]]; then
-  chunk_cond="${chunk_arg#"${chunk_prefix}"}"
-  chunk_cond="${chunk_cond%"${chunk_suffix}"}"
-  pass "CHUNK_TAG is '1' under one condition and '0' otherwise"
+# The rewrite that moves the database out of /var, run on the lines the Arch
+# image ships. A DBPath left commented out sends chunkah to /var/lib/pacman,
+# which the image does not have, and no file would belong to a package.
+chunk_conf_sed="$(stage_instructions base-core | grep -oE 'sed -i -e "/= \*[^&|]*/etc/pacman\.conf' | sed -E 's/^sed -i /sed /; s# /etc/pacman\.conf$##')"
+assert_equal "the pacman.conf rewrite sets the DBPath chunkah reads to the database's new place" \
+  "$(printf '[options]\n#DBPath      = /var/lib/pacman/\n' | bash -c "${chunk_conf_sed:-false}" | grep '^DBPath')" \
+  "DBPath      = /usr/lib/sysimage/lib/pacman/"
+
+# An image is rechunked exactly when it is published. The steps' conditions are
+# compared whole: checking only that each mentions `pull_request` would pass a
+# condition with one branch dropped.
+chunk_step_if() {
+  awk -v want="$1" '
+    /^      - name: / { step = substr($0, 15); next }
+    step == want && /^        if: / { print substr($0, 13); exit }
+  ' "${BUILD_WORKFLOW}"
+}
+chunk_cond="$(chunk_step_if "${CHUNK_GATED_STEPS[0]}")"
+if [[ -n "${chunk_cond}" ]]; then
+  pass "the ${CHUNK_GATED_STEPS[0]} step has a condition to compare the publishing steps against"
 else
-  chunk_cond="<unparsed>"
-  fail "CHUNK_TAG is '1' under one condition and '0' otherwise" \
-    "found '${chunk_arg}'; the shape is \${{ (<condition>) && '1' || '0' }}"
+  fail "the ${CHUNK_GATED_STEPS[0]} step has a condition to compare the publishing steps against" \
+    "no 'if:' was read from ${BUILD_WORKFLOW}"
 fi
-for chunk_gated in "${CHUNK_GATED_STEPS[@]}"; do
-  assert_equal "CHUNK_TAG is 1 exactly when the ${chunk_gated} step runs" \
-    "${chunk_cond}" "$(awk -v want="${chunk_gated}" '
-      /^      - name: / { step = substr($0, 15); next }
-      step == want && /^        if: / { print substr($0, 13); exit }
-    ' "${BUILD_WORKFLOW}")"
+for chunk_gated in "${CHUNK_GATED_STEPS[@]:1}"; do
+  assert_equal "the image is rechunked exactly when the ${chunk_gated} step runs" \
+    "${chunk_cond}" "$(chunk_step_if "${chunk_gated}")"
 done
-
-# "every other build -- including every local `just build-*` -- leaves it at
-# its `0` default". That holds only while the default is 0 and nothing local
-# overrides it.
-chunk_stages=""
-while IFS= read -r chunk_stage; do
-  [[ -n "${chunk_stage}" ]] || continue
-  chunk_stage_steps="$(stage_instructions "${chunk_stage}")"
-  if grep -qF 'CHUNK_TAG' <<<"${chunk_stage_steps}"; then
-    chunk_stages+="${chunk_stage} "
-    assert_equal "the ${chunk_stage} stage defaults CHUNK_TAG to 0" \
-      "$(grep -E '^ARG CHUNK_TAG(=|$)' <<<"${chunk_stage_steps}")" "ARG CHUNK_TAG=0"
-  fi
-done < <(grep -oE '^FROM [^ ]+ AS [a-z][a-z0-9-]*' "${CONTAINERFILE}" | awk '{print $NF}')
-chunk_stages="${chunk_stages% }"
-assert_absent_in "no Justfile recipe or script overrides CHUNK_TAG, so local builds keep the default" \
-  'CHUNK_TAG' "${JUSTFILE}" scripts/*
-
-# The stages that tag are the stages CI builds, both ways: a published flavor
-# without the pass ships one layer, and a stage nobody publishes gains nothing.
-chunk_matrix="$(sed -n 's/^[[:space:]]*flavor: \[\(.*\)\]$/\1/p' "${BUILD_WORKFLOW}" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')"
-assert_equal "the stages that tag files for rechunking are the flavors build.yml builds" \
-  "$(tr ' ' '\n' <<<"${chunk_stages}" | sort -u | tr '\n' ' ')" "${chunk_matrix}"
 
 # The page, read as a subject rather than cited.
 if [[ ! -f "${CHUNK_DOC}" ]]; then
@@ -11670,51 +11627,19 @@ else
   else
     fail "${CHUNK_DOC} has the per-package rechunking section" "no '## Per-package rechunking' heading"
   fi
-  # "Each published target stage (`base`, `kde` and `xfce`: ...)". The #394
-  # wording said every stage that installs packages, which base-core does
-  # without a tagging RUN of its own.
-  # shellcheck disable=SC2016 # literal backticks
-  chunk_doc_stages="$(grep -oE 'Each published target stage \([^)]*\)' <<<"${chunk_section}" | grep -oE '`[a-z][a-z0-9-]*`' | tr -d '`' | sort -u | tr '\n' ' ')"
-  assert_equal "the stages ${CHUNK_DOC} says tag files are the stages that do" \
-    "${chunk_doc_stages}" "$(tr ' ' '\n' <<<"${chunk_stages}" | sort -u | tr '\n' ' ')"
-  # shellcheck disable=SC2016 # literal backticks
-  if ! grep -qF 'CHUNK_TAG' <<<"$(stage_instructions base-core)" && [[ "${chunk_section}" == *'`base-core` has none of its own'* ]]; then
-    pass "${CHUNK_DOC} says base-core has no tagging pass of its own, and it has none"
-  else
-    fail "${CHUNK_DOC} says base-core has no tagging pass of its own, and it has none" \
-      "either base-core gained a CHUNK_TAG step or the page stopped saying where the tagging lives"
-  fi
-  # shellcheck disable=SC2016 # literal backticks
-  chunk_doc_arg="$(grep -oE '`ARG CHUNK_TAG=[^`]*`' <<<"${chunk_section}" | head -n 1 | tr -d '`')"
-  assert_equal "the ARG default ${CHUNK_DOC} quotes is the Containerfile's" \
-    "${chunk_doc_arg}" "$(stage_instructions base | grep -E '^ARG CHUNK_TAG')"
-  # shellcheck disable=SC2016 # literal backticks
-  chunk_doc_setfattr="$(grep -oE '`setfattr [^`]*`' <<<"${chunk_section}" | head -n 1 | tr -d '`')"
-  chunk_base_tag="$(grep -F 'CHUNK_TAG' <<<"$(stage_instructions base)")"
-  if [[ -n "${chunk_doc_setfattr}" ]] && grep -qF -- "${chunk_doc_setfattr}" <<<"${chunk_base_tag}"; then
-    pass "the setfattr call ${CHUNK_DOC} quotes is the one the tagging RUN makes"
-  else
-    fail "the setfattr call ${CHUNK_DOC} quotes is the one the tagging RUN makes" \
-      "'${chunk_doc_setfattr:-<none>}' is not in base's CHUNK_TAG RUN"
-  fi
   # shellcheck disable=SC2016 # literal backticks
   chunk_doc_step="$(grep -oE '`[^`]+` step' <<<"${chunk_section}" | head -n 1 | sed -E 's/^`([^`]+)` step$/\1/')"
-  if [[ -n "${chunk_doc_step}" ]] && grep -qxF "      - name: ${chunk_doc_step}" "${BUILD_WORKFLOW}" &&
-    [[ " ${CHUNK_GATED_STEPS[*]} " == *" ${chunk_doc_step} "* ]]; then
-    pass "the rechunk step ${CHUNK_DOC} names is a gated step in ${BUILD_WORKFLOW}"
-  else
-    fail "the rechunk step ${CHUNK_DOC} names is a gated step in ${BUILD_WORKFLOW}" \
-      "'${chunk_doc_step:-<none>}' is not a step name in ${BUILD_WORKFLOW}"
-  fi
-  # The gate the page describes, in the page's words, so a rewrite that drops
-  # "only" or the default-branch half has to come past this check.
+  assert_equal "the rechunk step ${CHUNK_DOC} names is the one ${BUILD_WORKFLOW} runs" \
+    "${chunk_doc_step}" "${CHUNK_GATED_STEPS[0]}"
   # shellcheck disable=SC2016 # literal backticks
-  if [[ "${chunk_section}" == *'`build.yml` sets `CHUNK_TAG=1` only for the same non-PR, default-branch builds that get rechunked, signed and published'* ]]; then
-    pass "${CHUNK_DOC} states the publish gate this group checks"
-  else
-    fail "${CHUNK_DOC} states the publish gate this group checks" \
-      "the sentence changed; re-check it against the CHUNK_TAG condition above"
-  fi
+  for chunk_claim in 'It finds the database through `DBPath` in `/etc/pacman.conf`.' \
+    'No stage of the `Containerfile` tags files for it.'; do
+    if [[ "${chunk_section}" == *"${chunk_claim}"* ]]; then
+      pass "${CHUNK_DOC} says: ${chunk_claim}"
+    else
+      fail "${CHUNK_DOC} says: ${chunk_claim}" "the sentence changed; re-check it against the checks above"
+    fi
+  done
 fi
 
 # ---------------------------------------------------------------------------
