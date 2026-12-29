@@ -1,6 +1,6 @@
 # Branch protection
 
-`main` is what `build.yml` signs and publishes, on every push and again every
+`main` is what `build.yml` signs and publishes, on pushes and again every
 day on its schedule. This page says what protects it, why each rule is there,
 and how to check that GitHub is really enforcing it.
 

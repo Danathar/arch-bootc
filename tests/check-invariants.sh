@@ -7405,9 +7405,11 @@ assert_present "the work order the dashboard names still runs that script" \
 # The paragraph under the table quotes build.yml's paths-ignore list and draws
 # the conclusion a reader acts on: a pull request showing no checks was skipped,
 # not validated. Three copies of that list exist -- the document's, the
-# workflow's two triggers, and the labeler rule that puts a `documentation`
-# label on exactly the pull requests the workflow skips. All three must agree,
-# or the label asserts that no build ran on a pull request that built.
+# workflow's pull_request trigger, and the labeler rule that puts a
+# `documentation` label on exactly the pull requests the workflow skips. All
+# three must agree, or the label asserts that no build ran on a pull request
+# that built. The push trigger ignores these and more;
+# tests/test-pr-review-state.sh reads that list.
 
 quality_doc_ignores="$(grep -oE 'paths-ignore: \[[^]]*\]' "${QUALITY_DOC}" | head -n 1 |
   grep -oE '"[^"]+"' | tr -d '"' | sort | tr '\n' ' ')"
@@ -7421,9 +7423,13 @@ else
   while IFS= read -r quality_ignore_block; do
     [[ -n "${quality_ignore_block}" ]] || continue
     quality_ignore_blocks=$((quality_ignore_blocks + 1))
-    assert_equal "build.yml's paths-ignore filter #${quality_ignore_blocks} is the list ${QUALITY_DOC} quotes" \
-      "$(tr ' ' '\n' <<<"${quality_ignore_block}" | grep -v '^$' | sort | tr '\n' ' ')" \
-      "${quality_doc_ignores}"
+    # The pull_request trigger comes first; the push list may only add to it.
+    quality_ignore_items="$(tr ' ' '\n' <<<"${quality_ignore_block}" | grep -v '^$' | sort)"
+    if ((quality_ignore_blocks > 1)); then
+      quality_ignore_items="$(grep -Fx -f <(tr ' ' '\n' <<<"${quality_doc_ignores}" | grep -v '^$') <<<"${quality_ignore_items}")"
+    fi
+    assert_equal "build.yml's paths-ignore filter #${quality_ignore_blocks} has the list ${QUALITY_DOC} quotes" \
+      "$(tr '\n' ' ' <<<"${quality_ignore_items}")" "${quality_doc_ignores}"
   done < <(quality_yaml_seq paths-ignore "${BUILD_WORKFLOW}")
 
   # Both triggers, not one. `pull_request` alone would still skip the build on

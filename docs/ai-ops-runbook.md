@@ -41,7 +41,7 @@ the daily scheduled build and a manual dispatch also build, publish and sign
 
 | File | Workflow name | Starts on | Section |
 | --- | --- | --- | --- |
-| `.github/workflows/build.yml` | `Build container image` | Code PRs, pushes to `main`, daily 10:05 UTC, manual | [Build](#githubworkflowsbuildyml) |
+| `.github/workflows/build.yml` | `Build container image` | Code PRs, pushes to `main` that can change the image, daily 10:05 UTC, manual | [Build](#githubworkflowsbuildyml) |
 | `.github/workflows/docs-tests.yml` | `Shell tests for documentation changes` | PRs touching `**/*.md` or `docs/**` | [Docs tests](#githubworkflowsdocs-testsyml) |
 | `.github/workflows/nightly-compliance.yml` | `Nightly compliance` | Daily 05:40 UTC, manual, PRs editing the file | [Nightly](#githubworkflowsnightly-complianceyml) |
 | `.github/workflows/zizmor.yaml` | `Lint workflows` | Changes under `.github/workflows/**`, manual | [zizmor](#githubworkflowszizmoryaml) |

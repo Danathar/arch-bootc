@@ -9,12 +9,38 @@ on:
       - "docs/**"
   schedule:
     - cron: "05 10 * * *"
+  # A push publishes: it builds, signs and moves `latest`, and every system
+  # downloads the result. So a push also ignores files that are neither copied
+  # into the image nor read by the jobs that build it. Nothing goes untested:
+  # the ruleset requires each pull request to be tested on current `main`, and
+  # the pull_request list above stays short so that it is. A new file builds
+  # until it is listed. tests/test-pr-review-state.sh fails if a pattern covers
+  # an image input.
   push:
     branches:
       - main
     paths-ignore:
       - "**/*.md"
       - "docs/**"
+      - "tests/**"
+      - ".claude/**"
+      - ".cursor/**"
+      - ".memory/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/policies/**"
+      - ".github/prompts/**"
+      - ".github/rulesets/**"
+      - ".github/auto-qa-tuning.json"
+      - ".github/labeler.yml"
+      - ".coverage-thresholds.json"
+      - ".editorconfig"
+      - ".gitignore"
+      - ".prettierrc.json"
+      - ".shellcheckrc"
+      - "LICENSE"
+      - "LICENSE.APACHE-2.0"
+      - "renovate.json"
+      - "risk-config.json"
   workflow_dispatch:
 
 env:
@@ -853,7 +879,7 @@ jobs:
 
       # This workflow pushes `latest`, `latest.YYYYMMDD` and `YYYYMMDD` for
       # every one of the 3 flavors on every publish (daily via the schedule
-      # trigger, plus every push to main), forever, with nothing removing
+      # trigger, plus pushes to main), forever, with nothing removing
       # old versions. The script removes untagged versions, keeps the N
       # most-recently-created tagged images (signatures and untagged versions
       # do not count), prunes the rest, then removes each signature whose
