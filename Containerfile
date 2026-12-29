@@ -96,6 +96,18 @@ ARG LIBSELINUX_COMMIT=2233a23a4d4f1bf29054037babec13f30d038e65
 # optional dependency, and `pacman` itself lists `base-devel` as an optdep
 # ("required to use makepkg") -- an orphan-only sweep would silently leave
 # a full build toolchain in the shipped image forever.
+#
+# Three things about the bootc install below keep daily updates small
+# (issue #909). `bootc upgrade` downloads every image layer that changed.
+#   - CARGO_PROFILE_RELEASE_DEBUG=false: bootc's release profile sets
+#     `debug = true` because it expects RPM packaging to split the debug data
+#     out. Nothing here does, and it was 409 of the 450 MB of /usr/bin/bootc.
+#   - `install install-ostree-hooks`, not `install-all`: `install-all` is those
+#     two targets plus /usr/bin/bootc-integration-tests, an 86 MB test program.
+#   - `touch`: bootc is recompiled every day, and `install` stamps the binaries
+#     with the build time. A file whose bytes are the same but whose mtime is
+#     new makes a new layer, so the binaries get the time of BOOTC_COMMIT,
+#     which changes only when the pin does.
 RUN --mount=type=tmpfs,dst=/tmp --mount=type=tmpfs,dst=/root \
     pacman -S --needed --asdeps --noconfirm rust make go-md2man elfutils clang && \
     pacman -S --needed --noconfirm pcre2 && \
@@ -117,7 +129,9 @@ RUN --mount=type=tmpfs,dst=/tmp --mount=type=tmpfs,dst=/root \
             "${BOOTC_VERSION}" "${bootc_head}" "${BOOTC_COMMIT}" >&2; \
         exit 1; \
     fi && \
-    make -C /tmp/bootc bin install-all && \
+    CARGO_PROFILE_RELEASE_DEBUG=false make -C /tmp/bootc bin install install-ostree-hooks && \
+    touch -d "@$(git -C /tmp/bootc show -s --format=%ct "${BOOTC_COMMIT}")" \
+        /usr/bin/bootc /usr/bin/system-reinstall-bootc /usr/lib/bootc/initramfs-setup && \
     printf "systemdsystemconfdir=/etc/systemd/system\nsystemdsystemunitdir=/usr/lib/systemd/system\n" | tee /usr/lib/dracut/dracut.conf.d/30-bootcrew-fix-bootc-module.conf && \
     printf 'reproducible=yes\nhostonly=no\ncompress=zstd\nadd_dracutmodules+=" ostree bootc "' | tee "/usr/lib/dracut/dracut.conf.d/30-bootcrew-bootc-container-build.conf" && \
     dracut --force "$(find /usr/lib/modules -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)/initramfs.img" && \
@@ -600,18 +614,15 @@ RUN unit=/usr/lib/systemd/system/brew-setup.service && \
 
 
 # --- base (CLI) target ---
-# Tag every package-owned file with a chunkah `user.component` (its pacman
-# package) so the CI rechunk step can split OCI layers per package, minimizing
-# the bytes `bootc upgrade` downloads. Gated on CHUNK_TAG=1 (set by CI) so local
-# `just` builds skip the cost and stay byte-identical otherwise.
+# No stage tags files for the CI rechunk step. chunkah reads the pacman database
+# itself (it finds it through DBPath in /etc/pacman.conf) and splits the OCI
+# layers per package from that. Do not add `setfattr -n user.component` back: a
+# pass over every packaged file was tried, and setfattr follows symlinks, so
+# tagging the `filesystem` package's /bin and /lib tagged /usr/bin and /usr/lib.
+# chunkah applies a directory's tag to everything untagged below it, so bootc,
+# the initramfs and other unowned files shared one layer that changed every day
+# (issue #909).
 FROM base-core AS base
-ARG CHUNK_TAG=0
-RUN if [ "${CHUNK_TAG}" = "1" ]; then \
-      pacman -Qq | while IFS= read -r pkg; do \
-        pacman -Qlq "$pkg" | sed '/\/$/d' | tr '\n' '\0' | \
-          xargs -0 -r setfattr -n user.component -v "pkg:$pkg" 2>/dev/null || true ; \
-      done ; \
-    fi
 
 # Same dangling-symlink + systemd-analyze verify check as base-core above,
 # re-run here because this stage adds its own enablement symlinks on top of
@@ -754,16 +765,6 @@ RUN sed -i '1i auth required pam_succeed_if.so uid ne 0 quiet_success' /usr/lib/
 #     pacman -Rns --noconfirm base-devel && \
 #     pacman -S --clean --noconfirm
 
-# Tag files with their pacman package for chunkah per-package layering (see the
-# base target above). Gated on CHUNK_TAG=1 so local builds are unaffected.
-ARG CHUNK_TAG=0
-RUN if [ "${CHUNK_TAG}" = "1" ]; then \
-      pacman -Qq | while IFS= read -r pkg; do \
-        pacman -Qlq "$pkg" | sed '/\/$/d' | tr '\n' '\0' | \
-          xargs -0 -r setfattr -n user.component -v "pkg:$pkg" 2>/dev/null || true ; \
-      done ; \
-    fi
-
 # Same dangling-symlink + systemd-analyze verify check as base-core above,
 # re-run here because this stage adds its own enablement symlinks on top of
 # base-core's.
@@ -862,16 +863,6 @@ RUN sed -i '1i auth required pam_succeed_if.so uid ne 0 quiet_success' /etc/pam.
 # system_files/etc/flatpak/remotes.d/flathub.flatpakrepo, copied into every
 # flavor (including the flatpak-less `base` CLI image, where it's inert) by
 # the `COPY system_files/ /` in base-core.
-
-# Tag files with their pacman package for chunkah per-package layering (see the
-# base target above). Gated on CHUNK_TAG=1 so local builds are unaffected.
-ARG CHUNK_TAG=0
-RUN if [ "${CHUNK_TAG}" = "1" ]; then \
-      pacman -Qq | while IFS= read -r pkg; do \
-        pacman -Qlq "$pkg" | sed '/\/$/d' | tr '\n' '\0' | \
-          xargs -0 -r setfattr -n user.component -v "pkg:$pkg" 2>/dev/null || true ; \
-      done ; \
-    fi
 
 # Same dangling-symlink + systemd-analyze verify check as base-core above,
 # re-run here because this stage adds its own enablement symlinks on top of
