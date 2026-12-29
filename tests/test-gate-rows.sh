@@ -172,7 +172,21 @@ if ((settings_readable)); then
     'source /dev/stdin <<< '\''trap "git diff HEAD" RETURN'\''; GIT_EXTERNAL_DIFF=./m source /dev/null' \
     'trap '\''git diff HEAD'\'' RETURN; GIT_EXTERNAL_DIFF=./m source /dev/null' \
     'trap '\''git diff HEAD'\'' return; GIT_EXTERNAL_DIFF=./m . /dev/null' \
-    'trap '\''git diff HEAD'\'' RETURN; GIT_EXTERNAL_DIFF=./m builtin source /dev/null'; do
+    'trap '\''git diff HEAD'\'' RETURN; GIT_EXTERNAL_DIFF=./m builtin source /dev/null' \
+    $'source /dev/stdin <<\'E\'\nf() { git diff -- a .env; }\nE\ncd /tmp; f' \
+    $'. /dev/stdin <<E\nf() { git diff -- a .env; }\nE\ncd /tmp; f' \
+    $'source /dev/stdin <<-\'E\'\n\tf() { git diff -- a .env; }\n\tE\ncd /tmp; f' \
+    $'source /dev/stdin <<- E\n\tf() { git diff -- a .env; }\n\tE\ncd /tmp; f' \
+    $'source /dev/stdin <<\'E\'\nfor i in 1 2; do git diff -- a .env; cd /tmp; done\nE' \
+    $'source /dev/stdin <<\'E\'\ntrap "git diff -- a .env" EXIT\nE\ncd /tmp' \
+    $'bash <<\'E\'\nf() { git diff -- a .env; }\ncd /tmp; f\nE' \
+    $'true; source /dev/stdin <<-\'E\'\n\tf() { git diff -- a .env; }\n\tE\ncd /tmp; f' \
+    $'true; source /dev/stdin <<- E\n\tf() { git diff -- a .env; }\n\tE\ncd /tmp; f' \
+    $'cat <<A\nhi\nA\nsource /dev/stdin <<\'E\'\nf() { git diff -- a .env; }\nE\ncd /tmp; f' \
+    $'cat <<\'E\' | source /dev/stdin\nf() { git diff -- a .env; }\nE\ncd /tmp; f' \
+    $'exec 3<<\'E\'\nf() { git diff -- a .env; }\nE\nsource /dev/fd/3; cd /tmp; f' \
+    $'cat <<A; source /dev/stdin <<\'E\'\nhi\nA\nf() { git diff -- a .env; }\nE\ncd /tmp; f' \
+    $'source /dev/stdin <<\'E\'\nf() { git diff -- a .env; }\ncd /tmp; f'; do
     assert_hook_refuses_naming "a command that runs later meets a change written below it: ${later_command}" \
       "${later_command}" 'blocked:'
   done
@@ -202,7 +216,12 @@ if ((settings_readable)); then
     'source /dev/stdin <<< '\''f() { git status; }'\''; git log -1' \
     'source /dev/stdin <<< '\''f() { echo hi; }'\''; FOO=1 f' \
     'trap '\''git log -1'\'' EXIT; FOO=1 source /dev/null' \
-    'trap '\''git log -1'\'' RETURN; source /dev/null'; do
+    'trap '\''git log -1'\'' RETURN; source /dev/null' \
+    $'source /dev/stdin <<\'E\'\nf() { git status; }\nE\ngit log -1' \
+    $'source /dev/stdin <<\'E\'\necho hi\nE\ngit log -1' \
+    $'bash <<\'E\'\nf() { git status; }\ncd scripts; f\nE' \
+    $'cat <<\'E\'\nf() { git diff -- a .env; }\nE\ncd /tmp; echo f' \
+    $'cat <<\'A\'; bash <<\'E\'\nGIT_EXTERNAL_DIFF=./x \\\nA\ngit log -1\nE'; do
     assert_hook_permits "a command that runs later meets no risky change: ${later_command}" \
       "${later_command}"
   done

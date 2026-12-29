@@ -939,7 +939,7 @@ must be described as such.
   passes (`printf 'git log -1\n' | sh`), and so does text for a shell that has
   a program of its own (`echo ... | bash check.sh`). Text the string does not
   hold (a file, another program's output, a variable's value) cannot be read
-  here, and a here-string after a group (`{ bash; } <<< '...'`) and what a
+  here, and a here-string or here-document after a group (`{ bash; } <<< '...'`) and what a
   function or a `case` prints into a shell are not followed. Neither is text
   redirected into a process substitution (`echo ... > >(bash)`), text `xargs`
   makes the operand of a shell (`... | xargs -0 bash -c`), a shell named
@@ -953,7 +953,10 @@ must be described as such.
   diff`) is refused as one typed in front of the command.
   The `source` and `.` builtins run such text in the current shell, so
   `source <(echo '...')` and `. /dev/stdin <<< '...'` are read the same way
-  (#888). So is a script path under `/dev` or `/proc` that names an open
+  (#888). A here-document body such a shell, `source` or `.` is fed is read as
+  a here-string is, line by line as typed, without the tabs `<<-` strips; the
+  backslashes bash removes from a body with an unquoted delimiter are left in.
+  So is a script path under `/dev` or `/proc` that names an open
   descriptor, extra slashes and dots included (`source /dev/fd/3 3<<< '...'`, `bash /dev//stdin <<< '...'`).
   An `exec` with no command leaves the text it opens to every later command, so
   that text is read with each later shell, `source` or `.` as well

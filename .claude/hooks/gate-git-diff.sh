@@ -576,6 +576,8 @@ subst_depth=0      # open `$(` substitutions, whose `)` is not a subshell's
 extglob_depth=0    # open parentheses of an extended glob in the word being read
 heredoc_delims=()  # delimiter words of the here-documents opened on this line
 heredoc_strips=()  # 1 beside a delimiter that `<<-` opened
+heredoc_at=()      # beside each, the index in `words` of the word that opened it
+heredoc_bodies=()  # each body, lines kept, at that index
 heredoc_await=0    # `<<- WORD`: the next word is the delimiter
 heredoc_strip=0    # the operator being read is `<<-`
 heredoc_end=-1     # index just past the bodies being read, or -1
@@ -661,17 +663,20 @@ end_word() {
     heredoc_await=0
     heredoc_delims+=("${raw_word}")
     heredoc_strips+=(1)
+    heredoc_at+=($((${#words[@]} - 1))) # the `-` before it
   elif ((redirect_pending && !arith_depth)) && [[ "${redirect_op}" == '<<' ]]; then
     # Inside `(( ))` the same two characters are a left shift, so no
     # here-document opens and no line is read as its body.
     if ((!heredoc_strip)); then
       heredoc_delims+=("${raw_word}")
       heredoc_strips+=(0)
+      heredoc_at+=("${#words[@]}")
     elif [[ "${raw_word}" == '-' ]]; then
       heredoc_await=1
     else
       heredoc_delims+=("${raw_word#-}")
       heredoc_strips+=(1)
+      heredoc_at+=("${#words[@]}")
     fi
   fi
   if ((redirect_pending)); then
@@ -841,7 +846,7 @@ note_quoted_rest() {
 # body when its end is certain, and otherwise all that follows the line, and
 # all that follows each delimiter a substitution may have closed.
 open_heredocs() {
-  local n=0 k delim line found joined quoted body_start
+  local n=0 k delim line found joined quoted body_start body
   local -a lines
   mapfile -t lines <<<"${command_string:i+1}"
   heredoc_end="${i}"
@@ -854,6 +859,7 @@ open_heredocs() {
     found=0
     joined=0
     body_start=$((heredoc_end + 1))
+    body=''
     while ((!found && n < ${#lines[@]})); do
       line="${lines[n]}"
       n=$((n + 1))
@@ -869,6 +875,7 @@ open_heredocs() {
         heredoc_literal=1
         heredoc_rereads+=("${line#"${delim}"}${command_string:heredoc_end}")
       fi
+      ((found)) || body+="${line}"$'\n'
       # Bash removes a backslash-newline from a body it expands, so the next
       # line is not a line of its own there and cannot be the delimiter.
       joined=0
@@ -876,6 +883,7 @@ open_heredocs() {
         joined=1
       fi
     done
+    heredoc_bodies[heredoc_at[k]]="${body}"
     if ((!found)); then
       heredoc_literal=1
       heredoc_rereads+=("${command_string:body_start}")
@@ -896,6 +904,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
     heredoc_end=-1
     heredoc_delims=() # a `<<` in a body is text of it
     heredoc_strips=()
+    heredoc_at=()
   fi
   prev_redirect="${after_redirect}"
   after_redirect=0
@@ -3844,6 +3853,11 @@ end_fed_command() {
     if ((first < 0)) && [[ "${kinds[idx]}" == word && "${words[idx]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then
       assigned=1
     fi
+    # A here-document body is standard input as a here-string is.
+    if [[ -n "${heredoc_bodies[idx]-}" ]]; then
+      out+=$'\n'"${heredoc_bodies[idx]}"
+      heres+=("${heredoc_bodies[idx]}")
+    fi
     if [[ "${redirects[idx]}" == '<<<' ]]; then
       word_as_run "${raw_words[idx]}"
       out+=$'\n'"${unquoted}"
@@ -3884,13 +3898,13 @@ end_fed_command() {
   fi
   if stdin_shell "${args[@]-}"; then
     ((fed_unread)) && refuse "${UNLISTED_PROGRAM_MSG} Here a printf format holds %n, which stores a number in a variable, or an indexed conversion, which only some printf programs read, so the text a shell reads is not worked out."
-    # A here-document body was read above as commands run here, so only a
-    # shell started somewhere else needs it again.
+    # A here-document body was also read above as commands run here, whichever
+    # command it fed, so a shell started somewhere else is held to all of them.
     for idx in "${!words[@]}"; do
       ((body_flags[idx])) && script+="${raw_words[idx]} "
     done
-    # What the shell is handed, then each here-string and each text an exec
-    # opened by itself: joined, an unmatched quote in one hides the next.
+    # What the shell is handed, then each here-string, here-document body and
+    # text an exec opened by itself: joined, an unmatched quote in one hides the next.
     for text in "${out}" "${heres[@]}" "${fed_exec[@]}"; do
       if command_moves_directory "${indices[@]}" && mentions_gated_command "${text} ${script}"; then
         refuse "${DIRCHANGE_MSG}"
