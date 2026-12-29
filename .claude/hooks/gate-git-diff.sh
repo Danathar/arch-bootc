@@ -2008,6 +2008,15 @@ dirchange_leaves() {
   return 0
 }
 
+# `dirchange_leaves` for a command that runs again (see `check_rerun_group`).
+# A loop's `for`, a function's header and a builtin that makes no directory
+# stand in front of nearly every such change, so here they do not make a
+# relative target leave: `for i in 1 2; do git status; cd tests; done` stays.
+leaves_for_rerun() {
+  local dirs_changed=${dirs_made}
+  dirchange_leaves
+}
+
 # The word as bash hands it to the program, into `unquoted`: quotes removed,
 # and a backslash dropped where it escapes the next character -- anywhere
 # outside quotes, and inside double quotes only before $, a backtick, " or \
@@ -2280,6 +2289,7 @@ check_gated_command() {
     dir_left_at=${idx}
     dir_left_built=${cmd_dir_built}
   fi
+  ((rerun_left_at < 0)) && [[ -n "${cmd_dir}" ]] && leaves_for_rerun && rerun_left_at=${idx}
   # A command that is no directory change and no git read of the tree may
   # make or replace a directory a later `cd` follows (see `dirchange_leaves`).
   # `git status`, `diff`, `log` and `show` as git's first word make none; a
@@ -2290,10 +2300,16 @@ check_gated_command() {
     if [[ "${cmd_name}" == git ]] && ((cmd_subst == 0)); then
       case "${cmd_sub}" in
       status | diff | log | show) ;;
-      *) dirs_changed=1 ;;
+      *) dirs_changed=1 dirs_made=1 ;;
       esac
     else
       dirs_changed=1
+      case "${cmd_subst}${cmd_name}" in
+      0for | 0select | 0true | 0: | 0read | 0'[' | 0test | 0echo | 0printf) ;;
+      # In the reading `trap_actions` starts, the trap has been read once.
+      0trap) [[ "${traps_read}" == --traps-read ]] && dirs_changed=${dirs_made} ;;
+      *) [[ "${words[idx]-}${words[idx + 1]-}" == '()' ]] || dirs_made=1 ;;
+      esac
     fi
   fi
   # `xargs` in front of a command this gate covers. Every test here reads the
@@ -2448,6 +2464,9 @@ dir_left=''   # the first directory change of this string that may leave the che
 dir_left_at=-1 # the index of the separator that ended it, so later commands can be told apart
 dir_left_built=0 # whether that change was an eval name built when the string runs
 cmd_dir_built=0
+rerun_left_at=-1 # `dir_left_at` as `leaves_for_rerun` reads the changes
+dirs_made=0 # `dirs_changed`, less the commands `leaves_for_rerun` names
+traps_read="${2-}" # --traps-read in the reading that has each trap's action at its end
 dirs_changed=0 # an earlier command of this string ran something that may make or replace a directory
 cmd_sub=''    # the first word after the name of this command, for the git reads that make no directory
 saw_gated=0   # some command of this string is one this gate covers
@@ -2494,6 +2513,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         dir_left="${cmd_dir} (a substitution)"
         dir_left_at=${idx}
       fi
+      [[ -n "${cmd_dir}" ]] && ((rerun_left_at < 0)) && rerun_left_at=${idx}
       cmd_stack+=("${cmd_writes} ${cmd_read} ${cmd_subst} ${cmd_heredoc} ${cmd_assign} ${cmd_bash} ${cmd_named} ${cmd_gated} ${cmd_git} ${cmd_git_name} ${cmd_xargs} ${cmd_export_no_add} ${cmd_name} ${cmd_prefix}")
       # The words eval has been given so far hold spaces, so they are kept
       # beside the stack rather than in it: `eval 'cd /tmp' "$(true)"` still
@@ -3882,6 +3902,12 @@ end_fed_command() {
         ((saw_export)) && refuse "${GATED_EXPORT_MSG}"
         refuse_if_refused_alone "${args[0]}" "${text}"
       fi
+      # source runs the text in this shell, so what it exports, sets or
+      # changes directory to reaches the rest of the string: the text is read
+      # with a harmless git command after it.
+      if [[ "${args[0]}" == source || "${args[0]}" == . ]] && mentions_gated_command "${command_string}"; then
+        refuse_if_refused_alone "${args[0]}" "${text}"$'\n''git status'
+      fi
     done
   fi
   # A shell hands its environment to the commands of its `-c` string, so
@@ -4592,6 +4618,29 @@ push_group() {
   fn_def_name=''
 }
 
+# Refuses when the group at $1 runs git or a gated prefix again after a
+# directory change written later: a loop's next pass follows a change inside
+# the loop (`for i in 1 2; do git diff -- a .env; cd /tmp; done`), and a
+# function's body follows any change after its start, since a later call runs
+# it (`f() { git diff -- a .env; }; cd /tmp; f`). A gated command after the
+# change was refused where it stands, so the first change is enough. Whether
+# the function is called again is not weighed.
+check_rerun_group() {
+  local k shell=0 runs=${group_writes[$1]}
+  ((rerun_left_at > group_starts[$1])) || return
+  # Git in the text of a shell the group starts (`bash -c 'git diff'`) is one
+  # quoted word, which marks no group.
+  for ((k = group_starts[$1]; k < idx && !runs; k++)); do
+    [[ "${words[k]##*/}" == @(bash|sh|dash|ksh|zsh) ]] && shell=1
+    ((shell)) && mentions_gated_command "${words[k]}" && runs=1
+  done
+  ((runs)) || return
+  if [[ "${group_kinds[$1]}" == @(for|select|while|until) ]] && ((rerun_left_at <= idx)); then
+    refuse "${DIRCHANGE_MSG}"
+  fi
+  [[ -z "${fn_body_names[group_starts[$1]]}" ]] || refuse "${DIRCHANGE_MSG}"
+}
+
 # Ends the innermost open group whose kind is one of the space-separated
 # kinds in $1, and every group opened inside it, and keeps what it was in
 # `closed_kind`, `closed_writes` and `closed_reads`. A closer with no such
@@ -4610,6 +4659,7 @@ pop_group() {
       ((closed_reads)) && fn_reads+="${fn_body_names[group_starts[p]]} "
     fi
     while ((${#group_kinds[@]} > p)); do
+      check_rerun_group $((${#group_kinds[@]} - 1))
       unset 'group_kinds[-1]' 'group_starts[-1]' 'group_writes[-1]' 'group_reads[-1]' 'case_states[-1]'
     done
     return
@@ -4851,6 +4901,11 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   if [[ -n "${closed_kind}" ]] && ((closed_writes || closed_reads)); then
     check_group_redirections $((idx + 1)) 1
   fi
+done
+# A group still open here: `for i in 1 2; { ...; }` ends with its brace, and
+# the pass above closes only that.
+for ((g = 0; g < ${#group_kinds[@]}; g++)); do
+  check_rerun_group "${g}"
 done
 
 # An `exec` that opens a file for the shell itself. `exec <.env` makes the
@@ -5170,6 +5225,9 @@ shell_allexport_re='[[:space:]]-([A-Za-z]*a|[A-Za-z]*o[[:space:]]+allexport)'
 # A trap's action runs later, with whatever has been exported by then, so an
 # export on either side of the trap reaches it: `trap 'git diff HEAD' EXIT;
 # export GIT_EXTERNAL_DIFF=./x` ran ./x as the shell closed.
+# An action that sets a variable may call a function with it (see below).
+trap_assigns_re='(^|[^A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*\+?='
+trap_actions='' # each trap's action that runs something this gate covers, a line each
 if mentions_gated_command "${command_string}"; then
   trap_action='' # what the trap of this command runs, its first operand
   export_name='' # eval, trap or shopt, when this command is one
@@ -5185,6 +5243,9 @@ if mentions_gated_command "${command_string}"; then
         export_text="${export_text//$'\\\n'/}"
         [[ "${export_text}" =~ ${text_exports_re} ]] && refuse "${GATED_EXPORT_MSG}"
         ((saw_export)) && refused_with_export "${trap_action}" && refuse "${GATED_EXPORT_MSG}"
+        if mentions_gated_command "${trap_action}" || [[ "${trap_action}" =~ ${trap_assigns_re} ]]; then
+          trap_actions+="${trap_action}"$'\n'
+        fi
       elif [[ "${export_text}" =~ ${shell_options_re} ]]; then
         # The export stays in that shell, so with -c only its own text is read
         # for a gated command.
@@ -5237,10 +5298,11 @@ fi
 # command anywhere in it counts, in the body or not, as for a typed export.
 # A string that exports is not read again: the export rules above have decided
 # it, and the second reading is such a string, so it does not start a third.
-# Not seen: a function defined in an earlier Bash call, and a call written
-# inside a trap's action.
+# `NAME=value exit` hands the setting to an EXIT trap's action the same way.
+# Not seen: a function defined in an earlier Bash call.
 calls_function=0
 for name in "${assigned_calls[@]}"; do
+  [[ "${name}" == exit && -n "${trap_actions}" ]] && calls_function=1
   for ((idx = 0; idx < ${#words[@]}; idx++)); do
     [[ "${words[idx]}" == "${name}" ]] || continue
     ((idx > 0)) && [[ "${words[idx - 1]}" == function ]] && calls_function=1
@@ -5248,6 +5310,17 @@ for name in "${assigned_calls[@]}"; do
   done
 done
 ((calls_function && !saw_export)) && refused_with_export "${command_string}" && refuse "${GATED_ENV_MSG}"
+
+# A trap's action runs after commands written below it, in the directory they
+# left the shell in: `trap 'git diff -- a .env' EXIT; cd /tmp` printed
+# /tmp/.env. So the string is read again with each action at its end, which
+# also shows a call there of a function the string defines (`trap 'NAME=value
+# f' EXIT`). The argument keeps that reading from starting another.
+if [[ -n "${trap_actions}" && "${traps_read}" != --traps-read ]]; then
+  reason="$(jq -nc --arg c "${command_string}"$'\n'"${trap_actions}" '{tool_name: "Bash", tool_input: {command: $c}}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget --traps-read 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: reading the action of a trap failed}"
+fi
 
 # env -C in front of git or an allow-listed command (see `check_gated_command`).
 ((saw_env_chdir)) && refuse "${DIRCHANGE_MSG}"

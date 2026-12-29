@@ -432,8 +432,9 @@ must be described as such.
   The same goes for a setting in front of a call to a function the string
   defines, since every command in the body inherits it (`f() { git diff HEAD;
   }; NAME=value f`). As with an `export`, a gated command anywhere in the
-  string counts. A function defined in an earlier Bash call, and a call
-  written inside a trap's action, are not seen.
+  string counts, a call written inside a trap's action included, and so does
+  `NAME=value exit` beside a trap, whose action inherits the setting. A function
+  defined in an earlier Bash call is not seen.
 
   *An `export` in another command of the same string.* Bash applies it to
   every later command, so the gated command carries no assignment for a
@@ -542,7 +543,12 @@ must be described as such.
   `cd` left it: `cd /tmp && sh -c 'git diff -- x .env'`, `pushd /tmp; bash -c
   '...'`, `cd /tmp && eval 'git diff -- x .env'`. The cost is that a command
   after such a `cd` that names git only as data (`cd /tmp && ls 'git log'`) is
-  refused too. A `cd`, `pushd` or `popd` inside the string an `eval` runs counts as well,
+  refused too. A change written after the git command counts when that command
+  runs again or later: in the same loop (`for i in 1 2; do git diff -- x .env;
+  cd /tmp; done`), in a function's body (`f() { git diff -- x .env; }; cd /tmp;
+  f`, whether or not `f` is called after it), or in a trap's action (`trap 'git
+  diff -- x .env' EXIT; cd /tmp`).
+  A `cd`, `pushd` or `popd` inside the string an `eval` runs counts as well,
   since eval runs it in the same shell (`eval 'cd /tmp'; git diff -- x .env`):
   the string is read as commands of its own, split at each unquoted separator
   or newline and into words at unquoted blanks, and a reserved word, prefix
@@ -950,8 +956,10 @@ must be described as such.
   (`exec 3<<< '...'; bash <&3`, `exec {fd}<<< '...'; source /dev/fd/$fd`,
   #894). Each text opened that way is read on its own. Harmless text still
   passes.
-  What that text leaves behind for a later command, such as a
-  directory change or an export, is not followed. An assignment in front of a
+  What `source` text leaves behind for the rest of the string, such as a
+  directory change or an export, is followed: the text is read again with a
+  harmless git command after it, wherever in the string git stands
+  (`source /dev/stdin <<< 'cd /tmp'; git diff -- x .env`). An assignment in front of a
   shell, or an export in the string, reaches the commands of the shell's `-c`
   string too, so `NAME=value bash -c 'git diff HEAD'` is refused, while
   `NAME=value bash -c 'bash check.sh'` still passes. The hook reads every

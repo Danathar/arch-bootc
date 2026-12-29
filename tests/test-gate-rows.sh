@@ -130,6 +130,69 @@ if ((settings_readable)); then
     fi
   }
 
+  # A loop's next pass, a function's body and a trap's action run after what is
+  # written below them, `NAME=value exit` hands its setting to an EXIT trap,
+  # and source runs its text in this shell. The shared list has the plain rows.
+  # shellcheck disable=SC2016 # literal shell text, not run here
+  for later_command in \
+    'for i in 1 2; { git diff -- a .env; cd /tmp; }' \
+    'for ((i=0;i<2;i++)); do git diff -- a .env; cd /tmp; done' \
+    'for ((i=0;i<2;i++)); { git diff -- a .env; cd /tmp; }' \
+    'while ! git diff -- a .env; do cd /tmp; done' \
+    'until git diff -- a .env; do pushd /tmp; done' \
+    'function f { git diff -- a .env; }; pushd /tmp; f' \
+    'f() { git diff -- a .env; cd /tmp; }; f; f' \
+    'g() { git diff -- a .env; }; f() { g; }; cd /tmp; f' \
+    'f() { git diff -- a .env; }; trap f EXIT; cd /tmp' \
+    'f() { git diff -- a .env; }; eval '\''cd /tmp'\''; f' \
+    'f() { eval '\''git diff -- a .env'\''; }; cd /tmp; f' \
+    'f() { bash -c '\''git diff -- a .env'\''; }; cd /tmp; f' \
+    'for i in 1 2; do bash -c '\''git diff -- a .env'\''; cd /tmp; done' \
+    'bash -c '\''f() { git diff -- a .env; }; cd /tmp; f'\''' \
+    'trap '\''git diff HEAD'\'' EXIT; GIT_EXTERNAL_DIFF=./m exit' \
+    'trap '\''git diff HEAD'\'' EXIT; GIT_EXTERNAL_DIFF=./m builtin exit' \
+    'trap '\''git diff HEAD'\'' EXIT; GIT_EXTERNAL_DIFF=./m command exit' \
+    'f() { git diff HEAD; }; trap '\''GIT_EXTERNAL_DIFF=./m f'\'' EXIT' \
+    'source /dev/stdin <<< '\''export GIT_EXTERNAL_DIFF=./m'\''; git diff' \
+    '. /dev/stdin <<< '\''cd /tmp'\''; git diff -- a .env' \
+    'trap '\''true'\'' INT; trap '\''git diff -- a .env'\'' EXIT; cd /tmp' \
+    'f() ( git diff -- a .env ); cd /tmp; f' \
+    'for i in 1 2; do if true; then git diff -- a .env; fi; cd /tmp; done' \
+    'f() { git diff -- a .env; }; cd scripts; cd /tmp; f' \
+    'for i in 1 2; do git diff -- a .env; ln -s / t; cd t; done' \
+    'f() { git diff -- a .env; }; ln -s / t; cd t; f' \
+    'f() { git diff -- a .env; }; cd $(echo /tmp); f' \
+    'trap '\''git diff -- a .env'\'' EXIT; ln -s / t; cd t' \
+    'f() { git diff -- a .env; }; cd ..; f'; do
+    assert_hook_refuses_naming "a command that runs later meets a change written below it: ${later_command}" \
+      "${later_command}" 'blocked:'
+  done
+  # The change stays in the checkout, or no gated command runs after it.
+  for later_command in \
+    'trap '\''git status'\'' EXIT; cd scripts' \
+    'f() { git status; }; cd scripts; f' \
+    'f() { echo hi; }; git log -1; cd /tmp; f' \
+    'f() { echo '\''see git diff'\''; }; cd /tmp; f' \
+    'for i in 1 2; do git status; cd scripts; done' \
+    'for i in 1 2; do git log -1; done; cd /tmp' \
+    'for i in 1 2; do echo hi; cd /tmp; done' \
+    'trap '\''echo bye'\'' EXIT; git log -1; cd /tmp' \
+    'trap - EXIT; git log -1; cd /tmp' \
+    'trap '\''rm -f x'\'' EXIT; git log -1; exit' \
+    'trap '\''git log -1'\'' EXIT; exit 1' \
+    'trap '\''git log -1'\'' EXIT; make' \
+    'trap '\''n=1'\'' EXIT; git log -1' \
+    'source /dev/stdin <<< '\''echo hi'\''; git log -1' \
+    'source /dev/stdin <<< '\''export A=1'\''; make' \
+    'if git diff --quiet; then cd /tmp; fi' \
+    '{ git log -1; cd /tmp; }' \
+    'FOO=1 exit; git log -1' \
+    'while read -r x; do git status; cd scripts; done' \
+    'function f { git status; }; cd scripts; f' \
+    'trap '\''git status'\'' EXIT; echo hi'; do
+    assert_hook_permits "a command that runs later meets no risky change: ${later_command}" \
+      "${later_command}"
+  done
   # Text piped or redirected into a shell that has no script of its own runs
   # as though it were typed (#885), so it is refused for what it holds. These
   # rows stand first because tests/mutation-check.sh stops at the first
@@ -1949,7 +2012,7 @@ group "The fleet's shared refusal corpus (tests/fixtures/gate-refusal-corpus.jso
 # change made in another call.
 
 CORPUS="tests/fixtures/gate-refusal-corpus.json"
-CORPUS_SHA256="d1ecdb8485a088ba8aa649e0d27a79ffa585e03c54825eda199fb8d1667387eb"
+CORPUS_SHA256="7d1c8166e410822f033a42510f575868e54c67262b13ec2acb40d2323982ceab"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this gate is stricter and refuses them anyway. Each id here is
