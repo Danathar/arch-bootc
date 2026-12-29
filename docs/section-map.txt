@@ -240,7 +240,7 @@
   joined: tests/check-invariants.sh
 ## Pruning old build-cache versions
   joined: tests/check-invariants.sh
-## Per-package rechunking (`CHUNK_TAG`)
+## Per-package rechunking
   joined: tests/check-invariants.sh
 ## Keeping pinned versions up to date
   prose: narrative: points at docs/renovate.md

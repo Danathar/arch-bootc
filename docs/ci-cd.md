@@ -1085,25 +1085,25 @@ its first page (the stub returns only the first page to a call without
 package it lists is the last path segment of the `CACHE_IMAGE` that `build_push`
 writes.
 
-## Per-package rechunking (`CHUNK_TAG`)
+## Per-package rechunking
 
-Each published target stage (`base`, `kde` and `xfce`: every `FROM base-core AS`
-stage) has a `RUN` guarded by `ARG CHUNK_TAG=0`, placed after the stage's last
-package install. `base-core` has none of its own; the targets' pass is what
-tags the packages `base-core` installed. When `CHUNK_TAG` is `1`, that `RUN`
-tags every package-owned file with a `user.component` xattr naming the pacman
-package that owns it (`setfattr -n user.component -v "pkg:$pkg"`). That tagging
-is what lets the `Rechunk image with chunkah` step (see [Renovate](renovate.md))
-split the published OCI image into per-package layers instead of one monolithic
+On `main`, the `Rechunk image with chunkah` step (see [Renovate](renovate.md))
+splits the published OCI image into per-package layers instead of one monolithic
 layer, which is what lets `bootc upgrade` on an installed system re-download
-only the layers that actually changed.
+only the layers that actually changed. Pull request builds and local
+`just build-*` builds are not rechunked.
 
-`build.yml` sets `CHUNK_TAG=1` only for the same non-PR, default-branch builds
-that get rechunked, signed and published; every other build — including every
-local `just build-*` — leaves it at its `0` default and skips the tagging pass
-entirely. That is deliberate: the xattrs cost build time for no benefit on an
-image nobody re-downloads incrementally, so a locally built image is expected
-to differ from the published one in this one respect.
+chunkah reads the pacman database in the image to learn which package owns each
+file. It finds the database through `DBPath` in `/etc/pacman.conf`. No stage of
+the `Containerfile` tags files for it. An earlier version set a `user.component`
+xattr on every packaged file. That pass followed symlinks and tagged `/usr/bin`
+and `/usr/lib` themselves, which put `bootc`, the initramfs and other unowned
+files into one layer that changed every day.
+
+chunkah gives each file of 1 MB or more that no package owns a component of its
+own. The `bootc` binaries are recompiled every day, so the `Containerfile` sets
+their modification time to that of the pinned `bootc` commit. Without that,
+identical binaries would count as changed.
 
 ## Keeping pinned versions up to date
 
