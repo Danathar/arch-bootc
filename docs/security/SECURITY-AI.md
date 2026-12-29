@@ -433,8 +433,12 @@ must be described as such.
   defines, since every command in the body inherits it (`f() { git diff HEAD;
   }; NAME=value f`). As with an `export`, a gated command anywhere in the
   string counts, a call written inside a trap's action included, and so does
-  `NAME=value exit` beside a trap, whose action inherits the setting. A function
-  defined in an earlier Bash call is not seen.
+  `NAME=value exit` beside a trap, whose action inherits the setting, and
+  `NAME=value source FILE` (or `.`) beside a `RETURN` trap. A function or trap
+  that `source` text defines counts the same way. Not seen: a function defined
+  in an earlier Bash call, an assigned call or `exit` written inside `source`
+  text or an `eval`'s `exit`, and a `DEBUG` trap, which also inherits the
+  setting in front of an `eval`.
 
   *An `export` in another command of the same string.* Bash applies it to
   every later command, so the gated command carries no assignment for a
@@ -959,7 +963,10 @@ must be described as such.
   What `source` text leaves behind for the rest of the string, such as a
   directory change or an export, is followed: the text is read again with a
   harmless git command after it, wherever in the string git stands
-  (`source /dev/stdin <<< 'cd /tmp'; git diff -- x .env`). An assignment in front of a
+  (`source /dev/stdin <<< 'cd /tmp'; git diff -- x .env`). When the string has a
+  directory change that may leave the checkout, the text is also read with one
+  after it, since a function or trap it defines can run after that change
+  (`source /dev/stdin <<< 'f() { git diff -- x .env; }'; cd /tmp; f`). An assignment in front of a
   shell, or an export in the string, reaches the commands of the shell's `-c`
   string too, so `NAME=value bash -c 'git diff HEAD'` is refused, while
   `NAME=value bash -c 'bash check.sh'` still passes. The hook reads every

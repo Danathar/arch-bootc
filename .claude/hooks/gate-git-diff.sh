@@ -2474,6 +2474,7 @@ gated_words=() # 1 at each word of git or a gated prefix, from its name on
 reader_words=() # 1 at each word of a command that reads standard input back: git, shellcheck, bash -n
 saw_export=0  # some command of this string exports into every later one
 assigned_calls=() # the name of each command an assignment stands in front of
+source_texts=''   # each text `source` or `.` is handed, a line each
 reset_command
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   case "${kinds[idx]}" in
@@ -3831,7 +3832,7 @@ close_fed_group() {
 # starts the shell somewhere else, an assignment in front of the shell
 # (`GIT_EXTERNAL_DIFF=./x bash <<< 'git diff HEAD'`), and an export.
 end_fed_command() {
-  local idx first=-1 assigned=0 sets_env=0 execs=0 k out="${fed_in[fed_depth]}" printed script='' shell_string='' text
+  local idx first=-1 assigned=0 sets_env=0 execs=0 k out="${fed_in[fed_depth]}" printed script='' shell_string='' text later
   local -a indices args=() heres=() parts=()
   [[ -n "${fed_stage[fed_depth]}${fed_extra[fed_depth]}" ]] || return
   read -r -a indices <<<"${fed_stage[fed_depth]}"
@@ -3904,9 +3905,14 @@ end_fed_command() {
       fi
       # source runs the text in this shell, so what it exports, sets or
       # changes directory to reaches the rest of the string: the text is read
-      # with a harmless git command after it.
+      # with a harmless git command after it. A function or trap it defines
+      # also runs after a change written below the `source`, so when the
+      # string has one that leaves, the text is read with `cd /` after it too.
       if [[ "${args[0]}" == source || "${args[0]}" == . ]] && mentions_gated_command "${command_string}"; then
-        refuse_if_refused_alone "${args[0]}" "${text}"$'\n''git status'
+        source_texts+="${text}"$'\n'
+        later=$'\n''git status'
+        [[ -n "${dir_left}" ]] && later+=$'\n''cd /'
+        refuse_if_refused_alone "${args[0]}" "${text}${later}"
       fi
     done
   fi
@@ -5298,11 +5304,20 @@ fi
 # command anywhere in it counts, in the body or not, as for a typed export.
 # A string that exports is not read again: the export rules above have decided
 # it, and the second reading is such a string, so it does not start a third.
-# `NAME=value exit` hands the setting to an EXIT trap's action the same way.
-# Not seen: a function defined in an earlier Bash call.
+# `NAME=value exit` hands the setting to an EXIT trap's action the same way,
+# and `NAME=value source FILE` to a RETURN trap's. A function or trap that
+# `source` text defines counts like one typed in the string.
+# Not seen: a function defined in an earlier Bash call, and an assigned call
+# written inside `source` text.
 calls_function=0
+has_trap=0
+[[ -n "${trap_actions}" || "${source_texts}" =~ (^|[^A-Za-z0-9_])trap[[:space:]] ]] && has_trap=1
+spelled_string="${command_string//[\"\'\\]/}"
 for name in "${assigned_calls[@]}"; do
-  [[ "${name}" == exit && -n "${trap_actions}" ]] && calls_function=1
+  [[ "${name}" == exit ]] && ((has_trap)) && calls_function=1
+  [[ "${name}" == @(source|.) && "${spelled_string,,}" == *return* ]] && ((has_trap)) && calls_function=1
+  [[ "${source_texts}" =~ (^|[^A-Za-z0-9_])"${name}"[[:space:]]*\([[:space:]]*\) ]] && calls_function=1
+  [[ "${source_texts}" =~ (^|[^A-Za-z0-9_])function[[:space:]]+"${name}"([^A-Za-z0-9_]|$) ]] && calls_function=1
   for ((idx = 0; idx < ${#words[@]}; idx++)); do
     [[ "${words[idx]}" == "${name}" ]] || continue
     ((idx > 0)) && [[ "${words[idx - 1]}" == function ]] && calls_function=1

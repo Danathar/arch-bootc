@@ -163,7 +163,16 @@ if ((settings_readable)); then
     'f() { git diff -- a .env; }; ln -s / t; cd t; f' \
     'f() { git diff -- a .env; }; cd $(echo /tmp); f' \
     'trap '\''git diff -- a .env'\'' EXIT; ln -s / t; cd t' \
-    'f() { git diff -- a .env; }; cd ..; f'; do
+    'f() { git diff -- a .env; }; cd ..; f' \
+    'source /dev/stdin <<< '\''f() { git diff -- a .env; }'\''; cd /tmp; f' \
+    'source /dev/stdin <<< '\''trap "git diff -- a .env" EXIT'\''; cd /tmp' \
+    'source /dev/stdin <<< '\''f() { git diff HEAD; }'\''; GIT_EXTERNAL_DIFF=./m f' \
+    '. /dev/stdin <<< '\''function g { git diff HEAD; }'\''; GIT_EXTERNAL_DIFF=./m g' \
+    'source /dev/stdin <<< '\''trap "git diff HEAD" EXIT'\''; GIT_EXTERNAL_DIFF=./m exit' \
+    'source /dev/stdin <<< '\''trap "git diff HEAD" RETURN'\''; GIT_EXTERNAL_DIFF=./m source /dev/null' \
+    'trap '\''git diff HEAD'\'' RETURN; GIT_EXTERNAL_DIFF=./m source /dev/null' \
+    'trap '\''git diff HEAD'\'' return; GIT_EXTERNAL_DIFF=./m . /dev/null' \
+    'trap '\''git diff HEAD'\'' RETURN; GIT_EXTERNAL_DIFF=./m builtin source /dev/null'; do
     assert_hook_refuses_naming "a command that runs later meets a change written below it: ${later_command}" \
       "${later_command}" 'blocked:'
   done
@@ -189,7 +198,11 @@ if ((settings_readable)); then
     'FOO=1 exit; git log -1' \
     'while read -r x; do git status; cd scripts; done' \
     'function f { git status; }; cd scripts; f' \
-    'trap '\''git status'\'' EXIT; echo hi'; do
+    'trap '\''git status'\'' EXIT; echo hi' \
+    'source /dev/stdin <<< '\''f() { git status; }'\''; git log -1' \
+    'source /dev/stdin <<< '\''f() { echo hi; }'\''; FOO=1 f' \
+    'trap '\''git log -1'\'' EXIT; FOO=1 source /dev/null' \
+    'trap '\''git log -1'\'' RETURN; source /dev/null'; do
     assert_hook_permits "a command that runs later meets no risky change: ${later_command}" \
       "${later_command}"
   done
