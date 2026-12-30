@@ -166,6 +166,11 @@ if ((settings_readable)); then
     'trap '\''git diff HEAD'\'' EXIT; GIT_EXTERNAL_DIFF=./m builtin exit' \
     'trap '\''git diff HEAD'\'' EXIT; GIT_EXTERNAL_DIFF=./m command exit' \
     'f() { git diff HEAD; }; trap '\''GIT_EXTERNAL_DIFF=./m f'\'' EXIT' \
+    'f() { git diff HEAD; }; trap f EXIT; GIT_EXTERNAL_DIFF=./m exit' \
+    'f() { git diff HEAD; }; trap '\''true; f'\'' EXIT; GIT_EXTERNAL_DIFF=./m exit' \
+    'function g { git diff HEAD; }; trap g RETURN; GIT_EXTERNAL_DIFF=./m source /dev/null' \
+    'f() { git diff -- a .env; }; trap '\''ln -s /tmp d'\'' DEBUG; cd d; f' \
+    'trap '\''ln -s /tmp d'\'' DEBUG; trap '\''git diff -- a .env'\'' EXIT; cd d' \
     'source /dev/stdin <<< '\''export GIT_EXTERNAL_DIFF=./m'\''; git diff' \
     '. /dev/stdin <<< '\''cd /tmp'\''; git diff -- a .env' \
     'trap '\''true'\'' INT; trap '\''git diff -- a .env'\'' EXIT; cd /tmp' \
@@ -210,6 +215,7 @@ if ((settings_readable)); then
     'trap '\''cd /tmp'\'' EXIT ERR; false; git diff -- a .env' \
     'builtin trap '\''pushd /tmp'\'' DEBUG; git diff -- a .env' \
     'eval '\''trap "cd /tmp" DEBUG'\''; git diff -- a .env' \
+    'eval '\''trap -- "cd /tmp" DEBUG'\''; git diff -- a .env' \
     'source /dev/stdin <<< '\''trap "cd /tmp" DEBUG'\''; git diff -- a .env' \
     'eval '\''trap "cd scripts" EXIT; cd /tmp'\''; git diff -- a .env' \
     'trap '\''ln -s /tmp scripts/d; cd scripts'\'' DEBUG; cd d; git diff -- a .env' \
@@ -235,6 +241,9 @@ if ((settings_readable)); then
     'trap - EXIT; git log -1; cd /tmp' \
     'trap '\''rm -f x'\'' EXIT; git log -1; exit' \
     'trap '\''git log -1'\'' EXIT; exit 1' \
+    'f() { git status; }; trap '\''rm -f x'\'' EXIT; FOO=1 exit' \
+    'f() { git status; }; trap '\''ln -s /tmp d'\'' EXIT; cd scripts; f' \
+    'f() { git status; }; trap -- '\''rm -f x'\'' EXIT; cd scripts; f' \
     'trap '\''git log -1'\'' EXIT; make' \
     'trap '\''n=1'\'' EXIT; git log -1' \
     'source /dev/stdin <<< '\''echo hi'\''; git log -1' \

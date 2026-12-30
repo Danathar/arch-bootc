@@ -430,15 +430,16 @@ must be described as such.
   track git's environment surface and then ShellCheck's and then the loader's,
   and the name it forgets is the hole.
   The same goes for a setting in front of a call to a function the string
-  defines, since every command in the body inherits it (`f() { git diff HEAD;
-  }; NAME=value f`). As with an `export`, a gated command anywhere in the
-  string counts, a call written inside a trap's action included, and so does
-  `NAME=value exit` beside a trap, whose action inherits the setting, and
-  `NAME=value source FILE` (or `.`) beside a `RETURN` trap. A function or trap
-  that `source` text defines counts the same way. Not seen: a function defined
-  in an earlier Bash call, an assigned call or `exit` written inside `source`
-  text or an `eval`'s `exit`, and a `DEBUG` trap, which also inherits the
-  setting in front of an `eval`.
+  defines, since every command in the body inherits it (`f() { git diff
+  HEAD; }; NAME=value f`). As with an `export`, a gated command anywhere in
+  the string counts, a call written inside a trap's action included, and so
+  does `NAME=value exit` beside a trap, whose action inherits the setting,
+  and `NAME=value source FILE` (or `.`) beside a `RETURN` trap. A trap whose
+  action is only a call of a function the string defines counts too. A
+  function or trap that `source` text defines counts the same way. Not seen:
+  a function defined in an earlier Bash call, an assigned call or `exit`
+  written inside `source` text or an `eval`'s `exit`, and a `DEBUG` trap,
+  which also inherits the setting in front of an `eval`.
 
   *An `export` in another command of the same string.* Bash applies it to
   every later command, so the gated command carries no assignment for a
@@ -556,7 +557,9 @@ must be described as such.
   A `cd`, `pushd` or `popd` written out in a trap's own action counts as a
   change for the commands below the `trap` (`trap 'cd /tmp' DEBUG; git diff
   -- x .env`), unless the trap is for `EXIT` alone, which runs after all of
-  them.
+  them. Such a trap may also make a link, so for a command that runs again a
+  relative `cd` after it counts as leaving (`trap 'ln -s /tmp d' DEBUG; cd
+  d; f`).
   A `cd`, `pushd` or `popd` inside the string an `eval` runs counts as well,
   since eval runs it in the same shell (`eval 'cd /tmp'; git diff -- x .env`):
   the string is read as commands of its own, split at each unquoted separator

@@ -194,3 +194,10 @@ scripts/upgrade-test.sh	delete	local try id
 # Without it a lone body is read twice with the same verdict; only the time
 # differs, and a timing assertion would fail on a loaded runner.
 .claude/hooks/gate-git-diff.sh	delete	((${#heres[@]} == 1)) && [[ "${out}" == $'\n'"${heres[0]}" ]] && heres=()
+# Neither local's name is read outside its function, so a global one changes
+# nothing.
+.claude/hooks/gate-git-diff.sh	delete	local signal
+.claude/hooks/gate-git-diff.sh	delete	local at
+# The test only saves work: has_trap already 1 stays 1, and it is read only for
+# an assigned exit or source.
+.claude/hooks/gate-git-diff.sh	&&	if ((!has_trap)) && [[ " ${assigned_calls[*]} " == *' '@(exit|source|.)' '* ]]; then

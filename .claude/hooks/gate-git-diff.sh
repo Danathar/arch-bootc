@@ -2121,23 +2121,33 @@ eval_directory_change() {
 # name built at run time is left to the rule for built trap text.
 literal_names=0 # the text being read is a trap's action
 trap_text_leaves() {
-  local signal later=0 literal_names=1
-  unquote_word "${1-}"
-  [[ "${unquoted}" == -- ]] && shift
-  # One operand, or none, only resets or lists: no signal makes `later` set.
-  for signal in "${@:2}"; do
-    unquote_word "${signal}"
-    [[ "${unquoted^^}" == @(EXIT|0) ]] || later=1
-  done
-  ((later)) || return 1
+  local literal_names=1
+  [[ "${1-}" == -- ]] && shift
+  trap_runs_later "$@" || return 1
   unquote_word "$1"
   eval_text_leaves "${unquoted}"
+}
+
+# Whether a trap with these operands, its action first, may run its action
+# before later commands: it names a signal other than EXIT. One operand, or
+# none, only resets or lists.
+trap_runs_later() {
+  local signal
+  [[ "${1-}" == -- ]] && shift
+  for signal in "${@:2}"; do
+    unquote_word "${signal}"
+    [[ "${unquoted^^}" == @(EXIT|0) ]] || return 0
+  done
+  return 1
 }
 
 # The typed `trap`, its operands kept in `cmd_eval_text`, a \x1e after each.
 trap_directory_change() {
   local -a trap_words=()
   mapfile -d $'\x1e' -t trap_words < <(printf '%s' "${cmd_eval_text}")
+  # Such an action may make a link a later relative `cd` follows, so for a
+  # command that runs again it counts as one that may make a directory.
+  trap_runs_later "${trap_words[@]}" && dirs_made=1
   trap_text_leaves "${trap_words[@]}" && return
   # A change that stays inside still set `cmd_dir`. Clear it, as
   # eval_directory_change does, or `trap` is not counted as a command that
@@ -5297,6 +5307,7 @@ trap_assigns_re='(^|[^A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*\+?='
 # (`trap 'cd /tmp; f' EXIT`), so it is kept too.
 trap_moves_re='(^|[^A-Za-z0-9_])(cd|pushd|popd)([^A-Za-z0-9_]|$)'
 trap_actions='' # each trap's action that is read again, a line each
+trap_texts=''   # every trap's action, a line each
 if mentions_gated_command "${command_string}"; then
   trap_action='' # what the trap of this command runs, its first operand
   export_name='' # eval, trap or shopt, when this command is one
@@ -5312,6 +5323,7 @@ if mentions_gated_command "${command_string}"; then
         export_text="${export_text//$'\\\n'/}"
         [[ "${export_text}" =~ ${text_exports_re} ]] && refuse "${GATED_EXPORT_MSG}"
         ((saw_export)) && refused_with_export "${trap_action}" && refuse "${GATED_EXPORT_MSG}"
+        trap_texts+="${trap_action}"$'\n'
         if mentions_gated_command "${trap_action}" || [[ "${trap_action}" =~ ${trap_assigns_re} ||
           "${trap_action}" =~ ${trap_moves_re} ]]; then
           trap_actions+="${trap_action}"$'\n'
@@ -5370,23 +5382,39 @@ fi
 # it, and the second reading is such a string, so it does not start a third.
 # `NAME=value exit` hands the setting to an EXIT trap's action the same way,
 # and `NAME=value source FILE` to a RETURN trap's. A function or trap that
-# `source` text defines counts like one typed in the string.
+# `source` text defines counts like one typed in the string. A trap whose
+# action names a function the string defines counts too: the function may run
+# a gated command (`trap f EXIT`).
 # Not seen: a function defined in an earlier Bash call, and an assigned call
 # written inside `source` text.
 calls_function=0
 has_trap=0
 [[ -n "${trap_actions}" || "${source_texts}" =~ (^|[^A-Za-z0-9_])trap[[:space:]] ]] && has_trap=1
 spelled_string="${command_string//[\"\'\\]/}"
+# Whether the string, or `source` text in it, defines a function of this name.
+string_defines() {
+  local at
+  [[ "${source_texts}" =~ (^|[^A-Za-z0-9_])"$1"[[:space:]]*\([[:space:]]*\) ]] && return 0
+  [[ "${source_texts}" =~ (^|[^A-Za-z0-9_])function[[:space:]]+"$1"([^A-Za-z0-9_]|$) ]] && return 0
+  for ((at = 0; at < ${#words[@]}; at++)); do
+    [[ "${words[at]}" == "$1" ]] || continue
+    ((at > 0)) && [[ "${words[at - 1]}" == function ]] && return 0
+    [[ "${words[at + 1]-}${words[at + 2]-}" == '()' ]] && return 0
+  done
+  return 1
+}
+# Only an assigned `exit` or `source` asks whether there is a trap.
+if ((!has_trap)) && [[ " ${assigned_calls[*]} " == *' '@(exit|source|.)' '* ]]; then
+  # The words of each action, split where the shell ends a word.
+  IFS=$' \t\n;&|(){}<>"\'' read -r -d '' -a trap_words <<<"${trap_texts}"
+  for name in "${trap_words[@]}"; do
+    string_defines "${name}" && has_trap=1
+  done
+fi
 for name in "${assigned_calls[@]}"; do
   [[ "${name}" == exit ]] && ((has_trap)) && calls_function=1
   [[ "${name}" == @(source|.) && "${spelled_string,,}" == *return* ]] && ((has_trap)) && calls_function=1
-  [[ "${source_texts}" =~ (^|[^A-Za-z0-9_])"${name}"[[:space:]]*\([[:space:]]*\) ]] && calls_function=1
-  [[ "${source_texts}" =~ (^|[^A-Za-z0-9_])function[[:space:]]+"${name}"([^A-Za-z0-9_]|$) ]] && calls_function=1
-  for ((idx = 0; idx < ${#words[@]}; idx++)); do
-    [[ "${words[idx]}" == "${name}" ]] || continue
-    ((idx > 0)) && [[ "${words[idx - 1]}" == function ]] && calls_function=1
-    [[ "${words[idx + 1]-}${words[idx + 2]-}" == '()' ]] && calls_function=1
-  done
+  string_defines "${name}" && calls_function=1
 done
 ((calls_function && !saw_export)) && refused_with_export "${command_string}" && refuse "${GATED_ENV_MSG}"
 
