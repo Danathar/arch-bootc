@@ -5407,8 +5407,9 @@ string_defines() {
 }
 # Only an assigned `exit` or `source` asks whether there is a trap.
 if ((!has_trap)) && [[ " ${assigned_calls[*]} " == *' '@(exit|source|.)' '* ]]; then
-  # The words of each action, split where the shell ends a word.
-  IFS=$' \t\n;&|(){}<>"\'' read -r -d '' -a trap_words <<<"${trap_texts}"
+  # The words of each action, split where the shell ends a word, then again
+  # with quote marks and backslashes removed: `\f` and `f""oo` call f and foo.
+  IFS=$' \t\n;&|(){}<>"\'' read -r -d '' -a trap_words <<<"${trap_texts}"$'\n'"${trap_texts//[\"\'\\]/}"
   for name in "${trap_words[@]}"; do
     string_defines "${name}" && has_trap=1
   done

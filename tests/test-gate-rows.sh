@@ -169,6 +169,9 @@ if ((settings_readable)); then
     'f() { git diff HEAD; }; trap f EXIT; GIT_EXTERNAL_DIFF=./m exit' \
     'f() { git diff HEAD; }; trap '\''true; f'\'' EXIT; GIT_EXTERNAL_DIFF=./m exit' \
     'function g { git diff HEAD; }; trap g RETURN; GIT_EXTERNAL_DIFF=./m source /dev/null' \
+    'f() { git diff HEAD; }; trap '\''\f'\'' EXIT; GIT_EXTERNAL_DIFF=./m exit' \
+    'f() { git diff HEAD; }; trap '\''\f'\'' RETURN; GIT_EXTERNAL_DIFF=./m source /dev/null' \
+    'foo() { git diff HEAD; }; trap '\''f""oo'\'' EXIT; GIT_EXTERNAL_DIFF=./m exit' \
     'f() { git diff -- a .env; }; trap '\''ln -s /tmp d'\'' DEBUG; cd d; f' \
     'trap '\''ln -s /tmp d'\'' DEBUG; trap '\''git diff -- a .env'\'' EXIT; cd d' \
     'source /dev/stdin <<< '\''export GIT_EXTERNAL_DIFF=./m'\''; git diff' \
