@@ -47,8 +47,8 @@ git grep -nE 'qemu-system|virt-install|virsh[[:space:]]|systemd-vmspawn|bcvk' --
 
 **CI upgrades a system** deployed from the previous image: an active workflow
 line that runs `bootc upgrade` or `bootc switch`. No output means none does. A
-hit has to be read: `boot-test.yml`'s `upgrade` job is one, and the box stays
-open until a run of it has passed.
+hit has to be read: `boot-test.yml`'s `upgrade` job is one, and its daily runs
+have passed for all three flavors.
 
 ```bash
 git grep -nE 'bootc[[:space:]]+(upgrade|switch)' -- .github/workflows

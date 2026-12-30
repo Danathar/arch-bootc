@@ -90,16 +90,17 @@ and leave to update unattended. Try it in a VM or on hardware you can wipe.
 
 What beta means here:
 
-- **CI proves the image builds and boots, not that it installs or upgrades.**
+- **CI checks installs and upgrades only after an image is published.**
   Every pull request that changes more than documentation builds the image, and
   every pull request runs the shell suite and a quickstart dry run. Each build
   (`build.yml`) also boots each flavor in a VM and checks it over SSH. On `main`
   that happens before publishing, so an image that does not boot is not
   published. A pull request can still merge while its image build is red. Once
   a day the boot test (`boot-test.yml`) does the same to the published
-  `:latest`. A second job there installs an older build to a disk, starts it
-  and upgrades it to `:latest`. It is new and no run of it has passed yet, so
-  installed first boot and upgrades still count as checked by hand only.
+  `:latest`. A second job there installs an older build to a disk file, starts
+  it, upgrades it to `:latest` and checks that it boots again. Both daily jobs
+  test images that users can already pull, so they report a broken upgrade but
+  do not stop it from being published.
   [Quality signals](docs/quality.md#where-the-gaps-are) lists every gap.
 - **No release tag is kept for good.** Installs follow `:latest`, so every
   merge to `main` that can change the image reaches every system on its next
@@ -119,7 +120,7 @@ It moves to stable when all of these hold:
 
 - [x] CI boots the built image in a VM on every pull request and fails when it
       does not reach a login prompt.
-- [ ] CI upgrades a system deployed from the previous `:latest` to the new
+- [x] CI upgrades a system deployed from the previous `:latest` to the new
       image with `bootc upgrade` or `bootc switch`, and checks it boots again.
 - [ ] Images are published under release tags that are never pruned, so an
       install can pin one and move on purpose.

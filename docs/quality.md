@@ -170,8 +170,8 @@ rather than from an installed disk, and neither exercises first-boot setup or
 older published build of each flavor to a disk file, boots it, logs in as a
 user its cloud-init seed created, runs `bootc upgrade`, reboots, and checks
 that the system runs the `:latest` it resolved at the start
-([ci-cd.md](ci-cd.md#boot-test)). See the gap below: no run of it has passed
-yet.
+([ci-cd.md](ci-cd.md#boot-test)). Its daily runs have passed for all three
+flavors. It gates nothing; see the gap below.
 
 **The bare-metal guard tests.** `tests/test-quickstart-baremetal.sh` covers the
 four functions in `scripts/quickstart.sh` whose only job is to refuse an install
@@ -356,13 +356,13 @@ rather than a default worth imposing: `permissions.defaultMode`, and
 
 Stated plainly so nobody mistakes silence for coverage:
 
-- **The install and upgrade test is unproven.** The largest gap. The `upgrade`
-  job in `boot-test.yml` runs `scripts/upgrade-test.sh`, but no run of it has
-  passed yet, and it tests published images, not the one a pull request
-  builds. Until it has passed, installed first boot and `bootc upgrade` from a
-  deployed system are verified only by the manual VM procedure in
-  [CLAUDE.md](../CLAUDE.md). Console and login screen logins are verified only
-  there in any case.
+- **Installs and upgrades are tested only after the image is published.** The
+  largest gap. The `upgrade` job in `boot-test.yml` runs
+  `scripts/upgrade-test.sh` once a day on published images, not on the one a
+  pull request builds. A change that breaks installed first boot or
+  `bootc upgrade` is found by the next daily run, not stopped. Before a merge,
+  only the manual VM procedure in [CLAUDE.md](../CLAUDE.md) covers them.
+  Console and login screen logins are verified only there in any case.
 - **The rechunked image is booted only after it is published.** The build boots
   the image before rechunking. A fault the rechunk step introduces is found by
   the daily boot test, within a day, not stopped.
