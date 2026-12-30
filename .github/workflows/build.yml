@@ -526,10 +526,7 @@ jobs:
             --cache-from ${{ env.CACHE_IMAGE }}
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
-          # Tag files with their pacman package (CHUNK_TAG=1) only when we will
-          # publish, so PR builds skip the cost. Consumed by the rechunk step.
           build-args: |
-            CHUNK_TAG=${{ (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && '1' || '0' }}
             PACMAN_CACHE_BUST=${{ steps.date.outputs.ymd }}
           oci: true
 
@@ -568,7 +565,6 @@ jobs:
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
           build-args: |
-            CHUNK_TAG=${{ (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && '1' || '0' }}
             PACMAN_CACHE_BUST=${{ steps.date.outputs.ymd }}
           oci: true
 
@@ -643,11 +639,10 @@ jobs:
           podman image prune -f || true
           df -h
 
-          # chunkah reads the source rootfs (and the user.component xattrs set in
-          # the Containerfile) and writes a compressed OCI layout directly to
-          # disk. Avoiding `podman load` keeps the large rechunked KDE image out
-          # of containers-storage and prevents GitHub-hosted runners from
-          # running out of space while copying blobs.
+          # chunkah reads the source rootfs and its pacman database, and writes a
+          # compressed OCI layout directly to disk. Avoiding `podman load` keeps
+          # the large rechunked KDE image out of containers-storage and prevents
+          # GitHub-hosted runners from running out of space while copying blobs.
           CHUNKAH_CONFIG_STR="$(podman inspect "${SRC}")"
           export CHUNKAH_CONFIG_STR
           podman pull -q "${CHUNKAH_IMAGE}"

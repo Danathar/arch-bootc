@@ -11596,6 +11596,9 @@ CHUNK_GATED_STEPS=("Rechunk image with chunkah" "Push To GHCR" "Sign container i
 assert_absent "no Containerfile stage tags files for chunkah" \
   "${CONTAINERFILE}" 'setfattr|user\.component|CHUNK_TAG' \
   "an xattr tag overrides the pacman database chunkah reads"
+assert_absent "the build workflow passes no file-tagging build argument" \
+  "${BUILD_WORKFLOW}" 'CHUNK_TAG' \
+  "no Containerfile stage declares CHUNK_TAG, so nothing reads it"
 
 # The rewrite that moves the database out of /var, run on the lines the Arch
 # image ships. A DBPath left commented out sends chunkah to /var/lib/pacman,
