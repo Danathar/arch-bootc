@@ -104,7 +104,6 @@ sudo podman run --rm --privileged --pid=host --pull=never \
   "${repository}@${old}" \
   bootc install to-disk --composefs-backend --via-loopback /data/disk.img \
   --filesystem ext4 --wipe --bootloader systemd \
-  --target-imgref "${image}" \
   || die 1 "bootc install failed"
 # The disk holds its own copy now, and the upgrade needs the room.
 sudo podman rmi --force "${repository}@${old}"
