@@ -485,7 +485,7 @@ collect_image() {
         "Published image (no local build needed)" \
         "Locally built image (requires 'just build-*' first)"
 
-    choose flavor "Which flavor?" "kde" "xfce" "gnome" "base"
+    choose flavor "Which flavor?" "kde" "xfce" "base" "gnome"
     FLAVOR="${flavor}"
 
     if [[ "${source}" == Published* ]]; then
