@@ -170,8 +170,8 @@ rather than from an installed disk, and neither exercises first-boot setup or
 older published build of each flavor to a disk file, boots it, logs in as a
 user its cloud-init seed created, runs `bootc upgrade`, reboots, and checks
 that the system runs the `:latest` it resolved at the start
-([ci-cd.md](ci-cd.md#boot-test)). Its daily runs have passed for all three
-flavors. It gates nothing; see the gap below.
+([ci-cd.md](ci-cd.md#boot-test)). Its daily runs have passed for
+base, kde and xfce; gnome has had none yet. It gates nothing; see the gap below.
 
 **The bare-metal guard tests.** `tests/test-quickstart-baremetal.sh` covers the
 four functions in `scripts/quickstart.sh` whose only job is to refuse an install
