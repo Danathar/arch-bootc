@@ -201,6 +201,7 @@ if ((settings_readable)); then
     $'cat <<A; source /dev/stdin <<\'E\'\nhi\nA\nf() { git diff -- a .env; }\nE\ncd /tmp; f' \
     $'source /dev/stdin <<\'E\'\nf() { git diff -- a .env; }\ncd /tmp; f' \
     'f() { git diff -- a .env; }; trap '\''cd /tmp; f'\'' EXIT' \
+    'f() { git diff -- a .env; }; trap '\''cd /tmp && f'\'' EXIT; make' \
     'f() { git diff -- a .env; }; trap '\''pushd /tmp; f'\'' EXIT' \
     'f() { git diff -- a .env; }; trap '\''popd; f'\'' 0' \
     'trap '\''cd /tmp'\'' DEBUG; git diff -- a .env' \
@@ -241,6 +242,8 @@ if ((settings_readable)); then
     'FOO=1 exit; git log -1' \
     'while read -r x; do git status; cd scripts; done' \
     'function f { git status; }; cd scripts; f' \
+    'trap '\''cd /tmp; rm -rf x'\'' EXIT; git log -1' \
+    'f() { git status; }; trap '\''cd scripts; f'\'' EXIT' \
     'trap '\''git status'\'' EXIT; echo hi' \
     'trap '\''cd /tmp'\'' EXIT; git log -1' \
     'trap '\''cd scripts'\'' DEBUG; git log -1' \
