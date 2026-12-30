@@ -25,6 +25,13 @@
                     "keyPath": "/etc/pki/containers/arch-bootc.pub",
                     "signedIdentity": {"type": "matchRepository"}
                 }
+            ],
+            "ghcr.io/danathar/arch-bootc-gnome": [
+                {
+                    "type": "sigstoreSigned",
+                    "keyPath": "/etc/pki/containers/arch-bootc.pub",
+                    "signedIdentity": {"type": "matchRepository"}
+                }
             ]
         }
     }

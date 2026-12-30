@@ -9,6 +9,7 @@
 Containerfile	/tmp/packages-base.txt	target of a read-only RUN --mount=type=bind inside the build container
 Containerfile	/tmp/packages-kde.txt	target of a read-only RUN --mount=type=bind inside the build container
 Containerfile	/tmp/packages-xfce.txt	target of a read-only RUN --mount=type=bind inside the build container
+Containerfile	/tmp/packages-gnome.txt	target of a read-only RUN --mount=type=bind inside the build container
 Containerfile	/tmp/shipped-units	target of a read-only RUN --mount=type=bind inside the build container
 Containerfile	/tmp/brew-payload	target of a read-only RUN --mount=type=bind inside the build container
 Containerfile	/tmp/brew-payload.manifest	target of a read-only RUN --mount=type=bind inside the build container

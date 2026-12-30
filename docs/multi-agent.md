@@ -130,7 +130,7 @@ requires one check, `Shell tests and coverage`. It sets
 that is behind `main` therefore has to be updated from `main` before it can
 merge, and the check runs again on the updated branch, so two green pull
 requests are tested together rather than assumed to be. The cost is an extra
-three-flavor build for each update. Renovate pull requests pay it too, although
+four-flavor build for each update. Renovate pull requests pay it too, although
 it rebases a branch only when it conflicts, to keep rebuild churn low
 ([Renovate, Gotchas](renovate.md#gotchas)): GitHub, not Renovate, decides when
 a branch behind `main` may merge. When two open pull requests touch

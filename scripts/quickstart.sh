@@ -485,7 +485,7 @@ collect_image() {
         "Published image (no local build needed)" \
         "Locally built image (requires 'just build-*' first)"
 
-    choose flavor "Which flavor?" "kde" "xfce" "base"
+    choose flavor "Which flavor?" "kde" "xfce" "gnome" "base"
     FLAVOR="${flavor}"
 
     if [[ "${source}" == Published* ]]; then
@@ -494,7 +494,7 @@ collect_image() {
         IMAGE="${registry}/arch-bootc-${FLAVOR}:latest"
         IMAGE_NEEDS_PULL=1
     else
-        # build-containerfile leaves kde unsuffixed; base/xfce get a suffix.
+        # build-containerfile leaves kde unsuffixed; the others get a suffix.
         if [ "${FLAVOR}" = "kde" ]; then
             IMAGE="localhost/arch-bootc:latest"
         else

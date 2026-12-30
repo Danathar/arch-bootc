@@ -13,7 +13,7 @@ produced:
 | --- | --- | --- |
 | Shell tests + coverage floors | `test` job, build workflow; `test` job, `Shell tests for documentation changes` workflow | PRs and pushes to `main` that touch code, plus a daily schedule; PRs that touch Markdown or `docs/` |
 | ShellCheck | `lint` job, build workflow; `test` job, build workflow; `test` job, `Shell tests for documentation changes` workflow | PRs and pushes to `main` that touch code, plus a daily schedule; PRs that touch Markdown or `docs/` |
-| Three-flavor image build | `build_push` job, build workflow | Same |
+| Four-flavor image build | `build_push` job, build workflow | Same |
 | `bootc container lint`, `systemd-analyze verify`, dangling-symlink check | Inside the build, per flavor | Same |
 | Workflow static analysis (zizmor) | `Lint workflows` workflow | Any change under `.github/workflows/**` |
 | Image signature (cosign) | `Sign container image` step | Pushes to `main` only |
@@ -139,7 +139,7 @@ what an allow-listed command runs is now an edit to a committed list, visible in
 reads. The manifest is only ever compared as text; the glob's own results are
 what execute, so a line in it cannot become a command.
 
-**The three-flavor build.** `base`, `kde`, and `xfce` each build from the
+**The four-flavor build.** `base`, `kde`, `xfce`, and `gnome` each build from the
 `Containerfile`, and each re-runs `bootc container lint`, `systemd-analyze
 verify` on the shipped units, and a dangling-symlink check. A successful build
 therefore carries real signal beyond "the syntax parsed."
@@ -160,7 +160,7 @@ green PR check exercises less than a push to `main` does.
 **The daily boot test.** `.github/workflows/boot-test.yml` boots each flavor's
 published `:latest` in a VM once a day, after it is published, and checks over
 SSH that boot finished, NetworkManager and firewalld are active, the display
-manager is active on kde and xfce, and `bootc` runs
+manager is active on kde, xfce and gnome, and `bootc` runs
 ([ci-cd.md](ci-cd.md#boot-test)). It covers what the boot in the build cannot:
 the rechunked image, as users pull it. It gates nothing. Both boot ephemerally
 rather than from an installed disk, and neither exercises first-boot setup or
@@ -257,8 +257,8 @@ Two design points are worth knowing, because both were mistakes first:
 
 It reads the `Containerfile` as text, so a step with the right shape and the
 wrong effect passes it; only a VM boot test settles that. It checks that the
-`kde` and `xfce` stages add the PAM rule that refuses root at the login screen,
-but not that the login screen obeys it. And a failure means an invariant
+`kde`, `xfce` and `gnome` stages add the PAM rule that refuses root at the login
+screen, but not that the login screen obeys it. And a failure means an invariant
 is no longer *visible* where it was — a deliberate security change updates the
 script in the same commit and says so.
 

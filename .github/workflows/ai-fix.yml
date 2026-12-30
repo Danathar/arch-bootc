@@ -158,7 +158,7 @@ jobs:
             echo "  both ways proves nothing."
             echo "- State exact commands and what they printed. Distinguish static checks from builds from VM boots."
             echo "  List what was skipped — a stated gap is fine, an implied pass is not."
-            echo "- Say which flavors were validated. \`base\`, \`kde\` and \`xfce\` share a base stage, so evidence"
+            echo "- Say which flavors were validated. \`base\`, \`kde\`, \`xfce\` and \`gnome\` share a base stage, so evidence"
             echo "  from one is not evidence for another."
             echo "- List external state created — images, tags, VMs, storage pools, loop devices, work directories —"
             echo "  or write \"None\"."

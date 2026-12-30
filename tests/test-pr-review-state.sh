@@ -1333,8 +1333,8 @@ checkbox_options() { # dump item-index
 matrix_flavors="$(sed -nE 's/^[[:space:]]*flavor: \[(.*)\][[:space:]]*$/\1/p' "${BUILD_WORKFLOW}" |
   tr -d ' ' | tr ',' '\n')"
 assert_extracted "build.yml still declares a flavor matrix" "${matrix_flavors}"
-assert_equal "both jobs run the same three flavors" \
-  $'base\nkde\nxfce\nbase\nkde\nxfce' "${matrix_flavors}"
+assert_equal "both jobs run the same four flavors" \
+  $'base\nkde\nxfce\ngnome\nbase\nkde\nxfce\ngnome' "${matrix_flavors}"
 FLAVORS="$(printf '%s\n' "${matrix_flavors}" | LC_ALL=C sort -u)"
 assert_equal "the matrix flavors are the Containerfile's build stages" \
   "${FLAVORS}" \
@@ -1779,7 +1779,7 @@ assert_equal "a push that changes only tests or settings publishes nothing" "" "
 
 # "What runs: the shell tests, and nothing else." Every file the T0 section
 # claims as documentation has to match an ignore glob, or a T0 pull request
-# touching it gets the full three-flavor build the page promises it will not.
+# touching it gets the full four-flavor build the page promises it will not.
 t0_unmatched=""
 t0_checked=0
 while IFS= read -r tracked_path; do
@@ -2294,14 +2294,14 @@ assert_contains "the template still asks about the Containerfile rationale comme
 # the flavors are a fixed, discoverable set. They are defined in three places
 # that nothing joined: the per-flavor package lists, build.yml's matrices, and
 # the AGENTS.md section that says a flavor's evidence does not transfer. A
-# fourth flavor added to the matrix and not to the package lists -- or the
+# flavor added to the matrix and not to the package lists -- or the
 # reverse -- makes the attestation ambiguous rather than false, which is worse.
 assert_contains "the template still asks for per-flavor evidence" \
   "${PR_TEMPLATE_TEXT}" "Every affected flavor was validated"
 package_list_flavors="$(git -C "${REPO_ROOT}" ls-files 'packages-*.txt' |
   sed -E 's#^packages-(.*)\.txt$#\1#' | LC_ALL=C sort | tr '\n' ' ')"
-assert_equal "the per-flavor package lists still define three flavors" \
-  "base kde xfce " "${package_list_flavors}"
+assert_equal "the per-flavor package lists define four flavors" \
+  "base gnome kde xfce " "${package_list_flavors}"
 # Every `flavor:` matrix in build.yml, normalised and deduplicated. Collecting
 # all of them rather than one job's is deliberate: the publish job and the
 # package-retention job each declare their own, and a flavor added to one and

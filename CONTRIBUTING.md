@@ -22,7 +22,7 @@ Nothing in the test suite needs any of that. See "Checks you can run" below.
 
 | Path | What lives there |
 | --- | --- |
-| `Containerfile` | The image itself, as three targets: `base`, `kde`, `xfce` |
+| `Containerfile` | The image itself, as four targets: `base`, `kde`, `xfce`, `gnome` |
 | `packages-*.txt` | Per-flavor package lists |
 | `system_files/` | Files copied verbatim into the image at `/` |
 | `scripts/quickstart.sh` | The guided install driven by `just quickstart` |
@@ -30,8 +30,8 @@ Nothing in the test suite needs any of that. See "Checks you can run" below.
 | `docs/` | User- and maintainer-facing documentation |
 | `.github/workflows/` | Build, lint, test, and workflow-scanning CI |
 
-`base`, `kde`, and `xfce` are separate build targets over a shared base stage.
-A change to the shared stage reaches all three, so evidence from one flavor is
+`base`, `kde`, `xfce`, and `gnome` are separate build targets over a shared base
+stage. A change to the shared stage reaches all four, so evidence from one flavor is
 not evidence for another — say which flavors you actually built.
 
 ## Checks you can run

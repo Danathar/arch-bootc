@@ -141,7 +141,8 @@ sudo podman run --rm -it --privileged --pid=host --pull=never \
 ```
 *(Note: Replace `danathar/arch-bootc-kde` with `<your-user>/arch-bootc-kde` if
 you are using your own fork's image, and verify it with your fork's
-`cosign.pub`. Use `arch-bootc-xfce` for the Xfce flavor.)*
+`cosign.pub`. Use `arch-bootc-xfce` for the Xfce flavor and
+`arch-bootc-gnome` for the GNOME one.)*
 
 ### 2. Convert to QCOW2
 ```bash
@@ -184,10 +185,11 @@ git remote add upstream https://github.com/Danathar/arch-bootc.git
 ```
 
 ### 3. Build Locally
-By default, this repository builds three images: a `base` image (CLI only),
-a `kde` image (KDE Plasma desktop), and an `xfce` image (Xfce desktop).
+By default, this repository builds four images: a `base` image (CLI only),
+a `kde` image (KDE Plasma desktop), an `xfce` image (Xfce desktop), and a
+`gnome` image (GNOME desktop).
 The published GHCR images follow the same naming: `arch-bootc-base`,
-`arch-bootc-kde`, and `arch-bootc-xfce`.
+`arch-bootc-kde`, `arch-bootc-xfce`, and `arch-bootc-gnome`.
 
 **Build KDE Desktop Image (Default):**
 ```bash
@@ -197,6 +199,11 @@ just build-containerfile
 **Build Xfce Desktop Image:**
 ```bash
 just build-xfce
+```
+
+**Build GNOME Desktop Image:**
+```bash
+just build-gnome
 ```
 
 **Build Base Image (CLI only):**
@@ -250,14 +257,14 @@ The raw-then-convert step is not avoidable — see
 [why](#why-raw-first) under Path A.
 
 `generate-bootable-image` targets the KDE image (`arch-bootc:latest`) by
-default, matching `just build-containerfile`. If you built `base` or `xfce`
-instead, say so with `BUILD_FLAVOR` (it's just their `-base`/`-xfce` tag
-suffix — this is required, not optional, since otherwise it'll either fail
-to find an image or silently install a stale one from a different flavor
+default, matching `just build-containerfile`. If you built `base`, `xfce`
+or `gnome` instead, say so with `BUILD_FLAVOR` (it's just their
+`-base`/`-xfce`/`-gnome` tag suffix; this is required, not optional, since
+otherwise it'll either fail to find an image or silently install a stale one from a different flavor
 you built earlier):
 
 ```bash
-BUILD_FLAVOR=xfce just generate-bootable-image   # or BUILD_FLAVOR=base
+BUILD_FLAVOR=xfce just generate-bootable-image   # or BUILD_FLAVOR=gnome, or BUILD_FLAVOR=base
 ```
 
 Verify:
@@ -281,7 +288,7 @@ sudo lsblk -o NAME,SIZE,TYPE,MOUNTPOINT,MODEL
 2. Choose the image. For the published GHCR image, pull it and verify its
    signature exactly as in [Path A](#verify-published-image), which leaves
    `IMAGE` pinned to the verified digest (swap `-kde` for `-xfce` for the Xfce
-   flavor). For a local build, there is nothing to verify: after
+   flavor, or for `-gnome` for the GNOME one). For a local build, there is nothing to verify: after
    `just build-containerfile`, set `IMAGE=localhost/arch-bootc:latest` and
    `UPDATE_IMAGE="${IMAGE}"`.
 

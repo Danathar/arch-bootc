@@ -54,6 +54,7 @@ on:
           - base
           - kde
           - xfce
+          - gnome
         default: all
 
 concurrency:
@@ -80,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavor: ${{ fromJSON((inputs.flavor == '' || inputs.flavor == 'all') && '["base","kde","xfce"]' || format('["{0}"]', inputs.flavor)) }}
+        flavor: ${{ fromJSON((inputs.flavor == '' || inputs.flavor == 'all') && '["base","kde","xfce","gnome"]' || format('["{0}"]', inputs.flavor)) }}
     env:
       WORK: ${{ github.workspace }}/boot-test
 
@@ -181,7 +182,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavor: ${{ fromJSON((inputs.flavor == '' || inputs.flavor == 'all') && '["base","kde","xfce"]' || format('["{0}"]', inputs.flavor)) }}
+        flavor: ${{ fromJSON((inputs.flavor == '' || inputs.flavor == 'all') && '["base","kde","xfce","gnome"]' || format('["{0}"]', inputs.flavor)) }}
 
     steps:
       - name: Checkout

@@ -33,8 +33,8 @@ The built image ships `/etc/containers/policy.json` and
 `/etc/containers/registries.d/arch-bootc.yaml`, which require a valid cosign
 signature (from the key above) for anything pulled from this repository's own
 published repositories — one entry per flavor:
-`ghcr.io/danathar/arch-bootc-base`, `ghcr.io/danathar/arch-bootc-kde` and
-`ghcr.io/danathar/arch-bootc-xfce`. Every other repository is left at
+`ghcr.io/danathar/arch-bootc-base`, `ghcr.io/danathar/arch-bootc-kde`,
+`ghcr.io/danathar/arch-bootc-xfce` and `ghcr.io/danathar/arch-bootc-gnome`. Every other repository is left at
 `insecureAcceptAnything`, so this doesn't affect ordinary `bootc switch` /
 `podman pull` of third-party images, including the owner's other projects
 under `ghcr.io/danathar`, which are signed with different keys (or keylessly).
@@ -51,16 +51,16 @@ your fork's images simply won't match the scoped policy and will fall through
 to the `insecureAcceptAnything` default (harmless, but the in-image
 verification you presumably wanted won't do anything). To fix:
 
-1. In `system_files/etc/containers/policy.json`, change each of the three
-   `transports.docker` keys — `"ghcr.io/danathar/arch-bootc-base"`,
-   `"ghcr.io/danathar/arch-bootc-kde"` and `"ghcr.io/danathar/arch-bootc-xfce"`
-   — to `"ghcr.io/<your-username-or-org>/<your-repo-name>-<flavor>"`.
+1. In `system_files/etc/containers/policy.json`, change each of the four
+   `transports.docker` keys (`"ghcr.io/danathar/arch-bootc-base"`,
+   `"ghcr.io/danathar/arch-bootc-kde"`, `"ghcr.io/danathar/arch-bootc-xfce"`
+   and `"ghcr.io/danathar/arch-bootc-gnome"`) to `"ghcr.io/<your-username-or-org>/<your-repo-name>-<flavor>"`.
 2. In `system_files/etc/containers/registries.d/arch-bootc.yaml`, change the
-   three keys under `docker:` the same way.
+   four keys under `docker:` the same way.
 3. In `tests/check-invariants.sh`, change `signed_registry` and `signed_repo`
    in the "Signature chain" group to match; that check compares the policy
    keys against every flavor in `build.yml`'s matrix.
-4. In `docs/customizations.md`, change the three repository names in the line
+4. In `docs/customizations.md`, change the four repository names in the line
    about the required cosign signature the same way. The same script compares
    that line with the policy, and no image is built while it fails.
 5. Commit all four, alongside your own `cosign.pub` from the step above.
@@ -638,7 +638,7 @@ notice.
 
 Each is a separate job so a failure names itself in the run list instead of
 hiding behind whichever check ran first, and the `signatures` job uses a
-`fail-fast: false` matrix so one bad flavor does not cancel the other two.
+`fail-fast: false` matrix so one bad flavor does not cancel the other three.
 
 **`invariants`.** Also wired into the build workflow's `test` job, so it gates
 every code change as well as running nightly. See
@@ -808,7 +808,7 @@ Those setup steps are a copy of `boot-test.yml`'s, and
 published `:latest` once a day, as users pull it.
 
 It runs at 12:07 UTC, after the daily build has published, and on
-`workflow_dispatch` with a `flavor` input (`all`, `base`, `kde` or `xfce`). It
+`workflow_dispatch` with a `flavor` input (`all`, `base`, `kde`, `xfce` or `gnome`). It
 runs on a clock rather than with `workflow_run` after `build.yml`, because
 `workflow_run` is a privileged trigger that the
 [workflow hygiene](quality.md) checks in `tests/check-invariants.sh` refuse. So
@@ -835,7 +835,7 @@ runner user `/dev/kvm`, installs QEMU, virtiofsd and the pinned bcvk release
 | `boot:finished` | `systemctl is-system-running --wait` reports `running` or `degraded` within five minutes |
 | `unit:NetworkManager` | `NetworkManager.service` is active |
 | `unit:firewalld` | `firewalld.service` is active |
-| `unit:display-manager` | `display-manager.service` is active (kde and xfce only) |
+| `unit:display-manager` | `display-manager.service` is active (kde, xfce and gnome only) |
 | `bootc:version` | `bootc --version` runs |
 
 The login is itself a check: the script does not start sshd, so reaching the
@@ -972,7 +972,7 @@ duplicate.
 
 ## Pruning old package versions
 
-Every publish pushes `latest`, `latest.YYYYMMDD` and `YYYYMMDD` for all three
+Every publish pushes `latest`, `latest.YYYYMMDD` and `YYYYMMDD` for all four
 flavors, daily, forever. `build.yml`'s `cleanup_packages` job keeps that from
 growing without bound: for each flavor it runs
 `scripts/prune-package-versions.sh`, which lists the package's versions and
@@ -1005,8 +1005,8 @@ would take before letting it run.
 
 **It needs a permission that is not in this repository.** The default
 `GITHUB_TOKEN`'s `packages: write` is enough to *push* images but not to delete
-versions. Each package (`arch-bootc-base`, `-kde`, `-xfce`) must additionally
-grant this repository the Admin role under its own Package settings on ghcr.io.
+versions. Each package (`arch-bootc-base`, `-kde`, `-xfce`, `-gnome`) must
+additionally grant this repository the Admin role under its own Package settings on ghcr.io.
 Until that is set once per package the job fails, and the script reports the API
 error rather than exiting quietly — a prune job that has silently stopped
 pruning is the failure mode worth avoiding.
@@ -1039,7 +1039,7 @@ deleting versions nobody asked to delete — so both are asserted here.
 
 ## Pruning old build-cache versions
 
-`build_push` also pushes buildah layer-cache entries, for all three flavors, to
+`build_push` also pushes buildah layer-cache entries, for all four flavors, to
 one shared package, `buildcache`, so a later build can reuse layers instead of
 rebuilding them. Nothing removed those entries until `build.yml`'s
 `cleanup_buildcache` job: on 2026-10-04 the package held 12,221 versions and was

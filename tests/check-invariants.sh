@@ -18,8 +18,8 @@ set -uo pipefail
 #   - It reads the Containerfile as text. A step that has the right shape but
 #     the wrong effect passes here. Only a VM boot test settles that; see
 #     CLAUDE.md.
-#   - It checks that the kde and xfce stages add the PAM rule that refuses root
-#     at the login screen. It cannot check that the login screen obeys the rule.
+#   - It checks that the desktop stages add the PAM rule that refuses root at the
+#     login screen. It cannot check that the login screen obeys the rule.
 #   - A failure means an invariant is no longer visible where it was. It does
 #     not by itself mean the change is wrong -- a deliberate change to the
 #     security model updates this file in the same commit, and says so.
@@ -181,6 +181,19 @@ stage_instructions() {
     }
   ' "${CONTAINERFILE}"
 }
+
+# The desktop flavors, read from the Containerfile: every stage built on
+# base-core except base. The per-desktop checks below loop over this list, so a
+# desktop added to the build is checked without its name being added to each
+# loop. An empty list would make them pass without checking anything, so it is
+# a failure here.
+DESKTOP_FLAVORS="$(sed -n 's/^FROM base-core AS \([a-z0-9-]*\).*/\1/p' "${CONTAINERFILE}" |
+  grep -vxF base | sort -u | tr '\n' ' ')"
+DESKTOP_FLAVORS="${DESKTOP_FLAVORS% }"
+if [[ -z "${DESKTOP_FLAVORS}" ]]; then
+  fail "the desktop flavors can be read from ${CONTAINERFILE}" \
+    "no 'FROM base-core AS <flavor>' stage besides base, so the per-desktop checks would check nothing"
+fi
 
 # Every relative link in a document, and every anchor on one, resolves to a
 # file and a heading in this tree.
@@ -375,11 +388,14 @@ assert_present "the pam_wheel edit is verified, not assumed" \
   "${CONTAINERFILE}" 'pam_wheel\.so use_uid is not active in' \
   "nothing fails the build when the sed matches nothing, which is how a base-image change removes this control silently"
 
-# Neither display manager refuses root by itself: Arch's PAM files for both
+# No display manager refuses root by itself: Arch's PAM files for all of them
 # include system-login, which accepts any account with a valid password. Each
 # desktop stage adds the rule for its own login screen, so each is checked in
 # its own stage; a whole-file search would let one stage answer for the other.
+# GDM has several PAM files, so the gnome stage's step has its own checks below.
+greeter_flavors="gnome"
 for greeter in "kde /usr/lib/pam.d/plasmalogin" "xfce /etc/pam.d/lightdm"; do
+  greeter_flavors+=" ${greeter%% *}"
   greeter_stage="${greeter%% *}"
   greeter_pam="${greeter#* }"
   greeter_steps="$(stage_instructions "${greeter_stage}")"
@@ -396,6 +412,90 @@ for greeter in "kde /usr/lib/pam.d/plasmalogin" "xfce /etc/pam.d/lightdm"; do
       "nothing fails the ${greeter_stage} build when the edit to ${greeter_pam} does not take effect"
   fi
 done
+
+assert_equal "every desktop flavor's login screen is checked for refusing root" \
+  "${greeter_flavors}" "${DESKTOP_FLAVORS}"
+
+# GDM reads a different PAM file for each way to log in. The gnome stage's step
+# is run here on a scratch copy of the files Arch's gdm 51.2 ships, cut down to
+# the lines that decide the result, so what is checked is the edited files and
+# not the wording of the step.
+GDM_LOGIN_SERVICES="gdm-autologin gdm-fingerprint gdm-password gdm-smartcard"
+gdm_step="$(stage_instructions gnome | grep -F '/usr/lib/pam.d/')"
+assert_equal "the gnome stage has exactly one step that edits GDM's PAM files" \
+  "$(grep -c . <<<"${gdm_step}")" "1"
+gdm_work="$(mktemp -d)" || exit 1
+gdm_cmd="${gdm_step#RUN }"
+gdm_cmd="${gdm_cmd//\/usr\/lib\/pam.d/${gdm_work}/pam.d}"
+
+# gdm_pam_files -- put the shipped files back.
+gdm_pam_files() {
+  local service
+  rm -rf -- "${gdm_work}/pam.d"
+  mkdir -p "${gdm_work}/pam.d"
+  for service in ${GDM_LOGIN_SERVICES}; do
+    printf '%s\n' '#%PAM-1.0' '' 'auth include system-local-login' \
+      'account include system-local-login' >"${gdm_work}/pam.d/${service}"
+  done
+  printf '%s\n' '#%PAM-1.0' '' \
+    'auth required pam_succeed_if.so audit quiet_success user ingroup gdm:gnome-initial-setup' \
+    'account required pam_succeed_if.so audit quiet_success user ingroup gdm:gnome-initial-setup' \
+    >"${gdm_work}/pam.d/gdm-launch-environment"
+}
+
+# gdm_first_rule <service> <auth|account> -- the first active rule of that kind.
+gdm_first_rule() {
+  awk -v kind="$2" '$1 == kind { print; exit }' "${gdm_work}/pam.d/$1"
+}
+
+gdm_pam_files
+cp -- "${gdm_work}/pam.d/gdm-launch-environment" "${gdm_work}/launch-environment.shipped"
+if [[ -n "${gdm_step}" ]] && bash -c "${gdm_cmd}" >/dev/null 2>&1; then
+  pass "the GDM root refusal step succeeds on the files Arch ships"
+else
+  fail "the GDM root refusal step succeeds on the files Arch ships"
+fi
+for gdm_service in ${GDM_LOGIN_SERVICES}; do
+  for gdm_kind in auth account; do
+    assert_equal "${gdm_service} refuses root before any other ${gdm_kind} rule" \
+      "$(gdm_first_rule "${gdm_service}" "${gdm_kind}")" \
+      "${gdm_kind} required pam_succeed_if.so uid ne 0 quiet_success"
+  done
+  assert_equal "${gdm_service} keeps the rules Arch ships" \
+    "$(grep -c 'include system-local-login' "${gdm_work}/pam.d/${gdm_service}")" "2"
+done
+if cmp -s "${gdm_work}/pam.d/gdm-launch-environment" "${gdm_work}/launch-environment.shipped"; then
+  pass "gdm-launch-environment, which starts the login screen itself, is left as Arch ships it"
+else
+  fail "gdm-launch-environment, which starts the login screen itself, is left as Arch ships it"
+fi
+
+# A gdm release that adds a way to log in, or drops one, stops the build.
+gdm_pam_files
+printf 'auth include system-local-login\n' >"${gdm_work}/pam.d/gdm-passkey"
+if bash -c "${gdm_cmd}" >/dev/null 2>&1; then
+  fail "a GDM login file nothing protects fails the build"
+else
+  pass "a GDM login file nothing protects fails the build"
+fi
+gdm_pam_files
+rm -f -- "${gdm_work}/pam.d/gdm-password"
+if bash -c "${gdm_cmd}" >/dev/null 2>&1; then
+  fail "a GDM login file that is no longer shipped fails the build"
+else
+  pass "a GDM login file that is no longer shipped fails the build"
+fi
+# An edit that changes nothing stops the build too: sed exits 0 either way.
+gdm_pam_files
+mkdir -p "${gdm_work}/bin"
+printf '#!/bin/sh\nexit 0\n' >"${gdm_work}/bin/sed"
+chmod +x "${gdm_work}/bin/sed"
+if PATH="${gdm_work}/bin:${PATH}" bash -c "${gdm_cmd}" >/dev/null 2>&1; then
+  fail "the GDM root refusal is verified after the edit, not assumed"
+else
+  pass "the GDM root refusal is verified after the edit, not assumed"
+fi
+rm -rf -- "${gdm_work}"
 
 assert_present "the root password is expired on first use" \
   "${CONTAINERFILE}" 'passwd --expire root'
@@ -958,7 +1058,7 @@ else
 
   # The checks above read the keys, and the sigstoreSigned/matchRepository/
   # keyPath checks at the top of this group are satisfied by any ONE entry.
-  # With three entries, one flavor's rule could become insecureAcceptAnything,
+  # With several entries, one flavor's rule could become insecureAcceptAnything,
   # point at another key, or lose its identity binding while every check stays
   # green, and that flavor would install unsigned images. So every entry has to
   # be exactly the one rule, naming the key the Containerfile installs.
@@ -1146,14 +1246,15 @@ assert_present "system_files/ is copied into the image" \
 # package lists, which live in different files and move independently, so join
 # the two: the desktop flavors install flatpak, base does not.
 flathub_flavors_with_flatpak=""
-for list in packages-base.txt packages-kde.txt packages-xfce.txt; do
+for list in packages-*.txt; do
   [[ -f "${list}" ]] || continue
   if grep -Eq '^[[:space:]]*flatpak[[:space:]]*$' "${list}"; then
     flathub_flavors_with_flatpak+="${list} "
   fi
 done
 assert_equal "the flavors that install flatpak are the desktop ones, and base is not among them" \
-  "${flathub_flavors_with_flatpak% }" "packages-kde.txt packages-xfce.txt"
+  "${flathub_flavors_with_flatpak% }" \
+  "$(tr ' ' '\n' <<<"${DESKTOP_FLAVORS}" | sed 's/.*/packages-&.txt/' | tr '\n' ' ' | sed 's/ $//')"
 
 # ---------------------------------------------------------------------------
 group "bootc provenance (AGENTS.md: 'bootc provenance')"
@@ -1230,7 +1331,7 @@ else
 fi
 
 # Both of these have to look beyond the Containerfile. `COPY system_files/ /`
-# lands in the base stage *before* the KDE and XFCE stages run their own
+# lands in the base stage *before* the desktop stages run their own
 # `pacman -Syu`, so a pacman.conf or pacman.d fragment copied in through that
 # tree can redirect those installs without a single suspicious line appearing
 # in the Containerfile itself.
@@ -1295,6 +1396,59 @@ for preset_unit in systemd-networkd.service systemd-networkd-wait-online.service
       "the first line of ${PRESET_FILE} that matches it is '${preset_first:-none}', not 'disable ${preset_unit}', so it is enabled next to NetworkManager"
   fi
 done
+
+# The gnome group brings three packages that can share the screen or files over
+# the network. The gnome stage's step has to say `disable` for them to both the
+# system and the user presets, and stop the build when one is enabled anyway. It
+# is run here on a scratch tree, with the real package layout: the units are
+# there, and nothing links to them.
+sharing_step="$(stage_instructions gnome | grep -F '10-arch-bootc-gnome.preset')"
+assert_equal "the gnome stage has exactly one step that keeps network sharing off" \
+  "$(grep -c . <<<"${sharing_step}")" "1"
+sharing_work="$(mktemp -d)" || exit 1
+sharing_cmd="${sharing_step#RUN }"
+sharing_cmd="${sharing_cmd//\/usr\/lib\/systemd/${sharing_work}/usr/lib/systemd}"
+sharing_cmd="${sharing_cmd//\/etc\//${sharing_work}/etc/}"
+sharing_units="${sharing_work}/usr/lib/systemd"
+mkdir -p "${sharing_units}/system/graphical.target.wants" "${sharing_units}/user/gnome-session.target.wants" \
+  "${sharing_work}/etc/systemd/user/default.target.wants" "${sharing_work}/etc/xdg/autostart"
+: >"${sharing_units}/system/gnome-remote-desktop.service"
+: >"${sharing_units}/user/gnome-remote-desktop.service"
+: >"${sharing_units}/user/gnome-user-share-webdav.service"
+: >"${sharing_units}/user/rygel.service"
+if [[ -n "${sharing_step}" ]] && bash -c "${sharing_cmd}" >/dev/null 2>&1; then
+  pass "the network sharing step succeeds while the packages only ship their units"
+else
+  fail "the network sharing step succeeds while the packages only ship their units"
+fi
+for sharing_scope in system user; do
+  assert_equal "the ${sharing_scope} presets turn off remote desktop, file sharing and media sharing" \
+    "$(cat "${sharing_units}/${sharing_scope}-preset/10-arch-bootc-gnome.preset" 2>/dev/null)" \
+    $'disable gnome-remote-desktop*\ndisable gnome-user-share*\ndisable rygel*'
+done
+for sharing_link in \
+  usr/lib/systemd/system/graphical.target.wants/gnome-remote-desktop.service \
+  usr/lib/systemd/user/gnome-session.target.wants/gnome-user-share-webdav.service \
+  etc/systemd/user/default.target.wants/rygel.service \
+  etc/xdg/autostart/rygel.desktop; do
+  : >"${sharing_work}/${sharing_link}"
+  if bash -c "${sharing_cmd}" >/dev/null 2>&1; then
+    fail "the build stops when ${sharing_link} turns sharing on"
+  else
+    pass "the build stops when ${sharing_link} turns sharing on"
+  fi
+  rm -f -- "${sharing_work}/${sharing_link}"
+done
+rm -rf -- "${sharing_work}"
+
+# brltty's install script writes a random key during the build, which would then
+# be the same on every machine and readable in the published image.
+if stage_instructions gnome | grep -Fx 'RUN rm -f /etc/brlapi.key' >/dev/null; then
+  pass "the gnome stage ships no braille service key made during the build"
+else
+  fail "the gnome stage ships no braille service key made during the build" \
+    "the gnome stage no longer removes /etc/brlapi.key"
+fi
 
 # Enablement symlinks belong in /usr/lib/systemd/system/<target>.wants/, not in
 # /etc, which is machine-local state subject to a three-way merge on upgrade.
@@ -1362,7 +1516,7 @@ assert_present "the image build derives its systemd-analyze list from the shippe
 # one too by default, and two on one machine take each other's name for another
 # host's: the boot test's journal shows avahi renaming the machine to
 # archlinux-2.local. Each stage that enables avahi turns resolved's off.
-for mdns_stage in kde xfce; do
+for mdns_stage in ${DESKTOP_FLAVORS}; do
   if stage_instructions "${mdns_stage}" | grep -F 'multi-user.target.wants/avahi-daemon.service' |
     grep -F "printf '[Resolve]\nMulticastDNS=no\n' > /usr/lib/systemd/resolved.conf.d/10-arch-bootc-mdns.conf" >/dev/null; then
     pass "the ${mdns_stage} stage runs one mDNS responder, avahi"
@@ -1430,8 +1584,8 @@ rm -rf -- "${bashrc_work}"
 # is the single exception, for the chcon Arch does not ship (issue #425).
 LINT_RUN='RUN bootc container lint --fatal-warnings --skip runtime-deps'
 lint_lines="$(grep -E '^[[:space:]]*[^#[:space:]].*bootc container lint' "${CONTAINERFILE}")"
-assert_equal "the Containerfile runs bootc container lint four times (base-core and each flavor)" \
-  "$(grep -c . <<<"${lint_lines}")" "4"
+assert_equal "the Containerfile runs bootc container lint once in base-core and once in each flavor" \
+  "$(grep -c . <<<"${lint_lines}")" "$(($(wc -w <<<"${DESKTOP_FLAVORS}") + 2))"
 assert_equal "every bootc container lint call carries --fatal-warnings and skips only runtime-deps" \
   "$(grep -vxF "${LINT_RUN}" <<<"${lint_lines}")" ""
 
@@ -1607,7 +1761,7 @@ rm -rf "${kernel_work}"
 
 # /run and /tmp are tmpfs on a booted system, and every stage refills them
 # during the build (pacman's systemd-tmpfiles hook, the unit-verify RUN), so
-# `bootc container lint` warned nonempty-run-tmp on all three flavors. The
+# `bootc container lint` warned nonempty-run-tmp on every flavor. The
 # reset is a hand copy in front of every lint call. A copy edited on its own,
 # dropped from one stage, or moved away from the lint so that a later RUN
 # writes to /run again after it would bring the warning back.
@@ -3087,7 +3241,7 @@ missing_from_doc=""
 assert_absent "docs/installation.md offers no template copy, because this repository is not a template" \
   "docs/installation.md" '--template Danathar/arch-bootc'
 
-for recipe in build-base build-containerfile build-xfce generate-bootable-image quickstart; do
+for recipe in build-base build-containerfile build-xfce build-gnome generate-bootable-image quickstart; do
   grep -qx -- "${recipe}" <<<"${documented_recipes}" || missing_from_doc+="${recipe} "
 done
 if [[ -z "${missing_from_doc}" ]]; then
@@ -3162,7 +3316,7 @@ else
     "${quickstart_disk_default}" "${just_disk_size}"
 fi
 
-# Flavors. The doc names three published images; the Containerfile defines the
+# Flavors. The doc names the published images; the Containerfile defines the
 # targets and .github/workflows/build.yml builds the matrix. All three lists
 # are maintained by hand.
 containerfile_flavors="$(sed -n 's/^FROM base-core AS \([a-z0-9-]*\).*/\1/p' "${CONTAINERFILE}" | sort -u | tr '\n' ' ')"
@@ -5553,8 +5707,8 @@ group "First-boot runbook (docs/first-boot.md is a hand copy of the root-login c
 # the Containerfile step, the quickstart script, the guarded fragment or the
 # manifest entry that the sentence is a copy of.
 #
-# "Both display managers refuse root" is asserted in the root-login group near
-# the top of this file, against the kde and xfce stages.
+# "The display managers refuse root" is asserted in the root-login group near
+# the top of this file, against each desktop stage.
 
 FIRSTBOOT_DOC="docs/first-boot.md"
 
@@ -5919,7 +6073,7 @@ group "Review rubric (docs/review-rubric.md is the reviewer's hand copy of the i
 # (Scope) and section 6 (Evidence) are judgements about a pull request and its
 # description, not properties of the checked-out tree, so there is nothing here
 # to read. "Display managers still refusing root" is asserted in the root-login
-# group near the top of this file, against the kde and xfce stages.
+# group near the top of this file, against each desktop stage.
 
 RUBRIC="docs/review-rubric.md"
 
@@ -6204,9 +6358,9 @@ fi
 
 # --- 3. Image and system correctness ------------------------------------------
 
-# "A change to the shared base stage reaches base, kde, and xfce": the three
+# "A change to the shared base stage reaches base, kde, xfce, and gnome": the
 # names are the reviewer's list of what else to look at, and they are a hand
-# copy of the Containerfile's flavor stages and of the CI build matrix. A fourth
+# copy of the Containerfile's flavor stages and of the CI build matrix. A
 # flavor added to the tree and not to this bullet is a flavor nobody is told to
 # think about.
 # shellcheck disable=SC2016  # the backticks are literal Markdown in the document
@@ -6477,7 +6631,7 @@ group "Customizations inventory (docs/customizations.md: 'This repo already incl
 
 # docs/customizations.md is the answer to "what did this image change, and why
 # does it behave differently from stock Arch?". Every bullet in it is a hand
-# copy of one of three package lists or of a Containerfile step. Nothing read
+# copy of one of the package lists or of a Containerfile step. Nothing read
 # it: its only appearance under tests/ was the Vendored Flathub group far
 # above, which borrows a single sentence about the remote being vendored.
 #
@@ -6491,8 +6645,8 @@ group "Customizations inventory (docs/customizations.md: 'This repo already incl
 #     worse than no tag at all, because a tag reads as verified. The document
 #     states its own rule in the opening paragraph -- the flavors share
 #     everything except where a flavor is called out -- so an untagged package
-#     belongs in packages-base.txt or in both desktop lists, and a tagged one
-#     belongs in that flavor's list and not the other's.
+#     belongs in packages-base.txt or in every desktop list, and a tagged one
+#     belongs in that flavor's list and no other desktop's.
 #
 # The needles are read out of the document rather than restated here. A bullet
 # that renames, re-tags or deletes a package changes what these checks compare,
@@ -6507,8 +6661,6 @@ group "Customizations inventory (docs/customizations.md: 'This repo already incl
 
 CUSTOM_DOC="docs/customizations.md"
 PACKAGES_BASE="packages-base.txt"
-PACKAGES_KDE="packages-kde.txt"
-PACKAGES_XFCE="packages-xfce.txt"
 
 if [[ ! -f "${CUSTOM_DOC}" ]]; then
   fail "${CUSTOM_DOC} exists" "the customizations document is gone"
@@ -6540,7 +6692,7 @@ fi
 # Every backticked name in those bullets, paired with the flavor the document
 # attributes it to.
 #
-# A backticked `kde`/`xfce` directly after an opening parenthesis is a flavor
+# A backticked desktop flavor (`kde`, `xfce`, `gnome`) directly after an opening parenthesis is a flavor
 # tag, not a package. A tag covers the clause it closes: every name back to
 # the previous tag, or to a semicolon, or to the start of the bullet. So in
 #
@@ -6554,13 +6706,13 @@ fi
 # shared, whatever the rest of the bullet says: the document's rule is that
 # the flavors share everything except where a flavor is called out, and a tag
 # on a different clause is not a call-out for this one. That is what keeps
-# `firefox` checked against both desktop lists, and keeps `distrobox` from
+# `firefox` checked against every desktop list, and keeps `distrobox` from
 # borrowing whichever tag happens to sit later in the same bullet. A name
 # introduced by "via" is the package or group the document says provides the
 # name before it, and is what the install check below accepts in place of an
 # install.
 #
-custom_claims="$(awk '
+custom_claims="$(awk -v desktops=" ${DESKTOP_FLAVORS} " '
   {
     n = 0
     rest = $0
@@ -6574,7 +6726,7 @@ custom_claims="$(awk '
     afters[n] = rest
     for (i = 1; i <= n; i++) {
       provider_of[i] = ""
-      is_marker[i] = ((spans[i] == "kde" || spans[i] == "xfce") && befores[i] ~ /\($/)
+      is_marker[i] = (index(desktops, " " spans[i] " ") > 0 && befores[i] ~ /\($/)
       is_provider[i] = (befores[i] ~ /via( the)? $/)
     }
     # Three things a bullet can be doing with a name, and they want opposite
@@ -6661,20 +6813,28 @@ while IFS=$'\t' read -r token flavor provider role; do
   token="${token,,}"
   custom_checked=$((custom_checked + 1))
 
-  in_base=0; in_kde=0; in_xfce=0
+  # `where` is the desktop lists that install it, `missing` the ones that do not.
+  in_base=0
+  where=""
+  missing=""
   packages_in "${PACKAGES_BASE}" "${token}" && in_base=1
-  packages_in "${PACKAGES_KDE}" "${token}" && in_kde=1
-  packages_in "${PACKAGES_XFCE}" "${token}" && in_xfce=1
+  for custom_flavor in ${DESKTOP_FLAVORS}; do
+    if packages_in "packages-${custom_flavor}.txt" "${token}"; then
+      where+="${custom_flavor},"
+    else
+      missing+="${custom_flavor},"
+    fi
+  done
 
   # A bullet that exists to say a package is *not* in the image inverts both
   # checks: `nano` and `base-devel` are named there precisely because they are
   # absent, so finding them installed is the failure.
   if [[ "${role}" == "absent" ]]; then
-    ((in_base + in_kde + in_xfce == 0)) || custom_shipped_anyway+="${token} "
+    [[ "${in_base}" == 0 && -z "${where}" ]] || custom_shipped_anyway+="${token} "
     continue
   fi
 
-  if ((in_base + in_kde + in_xfce == 0)); then
+  if [[ "${in_base}" == 0 && -z "${where}" ]]; then
     # Not installed by name. The tree may still account for it: the
     # Containerfile installs or removes it as part of a step (bootc's build
     # dependencies, `nano`), the Justfile names it (the build recipes), or the
@@ -6682,40 +6842,26 @@ while IFS=$'\t' read -r token flavor provider role; do
     accounted=0
     grep -qwF -- "${token}" <<<"${custom_containerfile_active}" && accounted=1
     grep -qwF -- "${token}" <<<"${custom_justfile_active}" && accounted=1
-    if [[ -n "${provider}" && "${provider}" != "-" ]] &&
-      { packages_in "${PACKAGES_BASE}" "${provider}" ||
-        packages_in "${PACKAGES_KDE}" "${provider}" ||
-        packages_in "${PACKAGES_XFCE}" "${provider}"; }; then
-      accounted=1
+    if [[ -n "${provider}" && "${provider}" != "-" ]]; then
+      for list in packages-*.txt; do
+        packages_in "${list}" "${provider}" && accounted=1
+      done
     fi
     ((accounted == 1)) || custom_uninstalled+="${token}(doc:${flavor}) "
     continue
   fi
 
-  where=""
-  ((in_base == 1)) && where+="base,"
-  ((in_kde == 1)) && where+="kde,"
-  ((in_xfce == 1)) && where+="xfce,"
-  case "${flavor}" in
-    kde)
-      ((in_kde == 1 && in_xfce == 0)) ||
-        custom_mistagged+="${token}(doc:kde,lists:${where%,}) "
-      ;;
-    xfce)
-      ((in_xfce == 1 && in_kde == 0)) ||
-        custom_mistagged+="${token}(doc:xfce,lists:${where%,}) "
-      ;;
-    untagged)
-      # Untagged means every flavor gets it: from the base list, or from each
-      # desktop list. Name the desktop list it is missing from, since that is
-      # the list the reader has to look in.
-      missing=""
-      ((in_kde == 1)) || missing+="kde,"
-      ((in_xfce == 1)) || missing+="xfce,"
-      ((in_base == 1 || (in_kde == 1 && in_xfce == 1))) ||
-        custom_mistagged+="${token}(doc:untagged,lists:${where%,},missing:${missing%,}) "
-      ;;
-  esac
+  custom_lists="${where}"
+  ((in_base == 1)) && custom_lists="base,${where}"
+  if [[ "${flavor}" == "untagged" ]]; then
+    # Untagged means every flavor gets it: from the base list, or from each
+    # desktop list. Name the desktop list it is missing from, since that is
+    # the list the reader has to look in.
+    [[ "${in_base}" == 1 || -z "${missing}" ]] ||
+      custom_mistagged+="${token}(doc:untagged,lists:${custom_lists%,},missing:${missing%,}) "
+  elif [[ "${where}" != "${flavor}," ]]; then
+    custom_mistagged+="${token}(doc:${flavor},lists:${custom_lists%,}) "
+  fi
 done <<<"${custom_claims}"
 
 if ((custom_checked >= 40)); then
@@ -6747,18 +6893,17 @@ else
 fi
 
 # The tags the document uses are the flavors this repo actually builds. A
-# third desktop flavor added to the Containerfile and never mentioned here
+# desktop flavor added to the Containerfile and never mentioned here
 # leaves the inventory describing an image nobody builds any more.
-# shellcheck disable=SC2016  # the backticks are the document's own markup, matched literally
-custom_doc_flavors="$(grep -oE '\(`(kde|xfce)`' <<<"${custom_bullets}" | tr -d '(`' | sort -u | tr '\n' ' ')"
-custom_tree_flavors="$(sed -n 's/^FROM base-core AS \([a-z0-9-]*\).*/\1/p' "${CONTAINERFILE}" |
-  grep -vxF base | sort -u | tr '\n' ' ')"
+custom_flavor_pattern="(${DESKTOP_FLAVORS// /|})"
+custom_doc_flavors="$(grep -oE "\(\`${custom_flavor_pattern}\`" <<<"${custom_bullets}" | tr -d '(`' | sort -u | tr '\n' ' ')"
+custom_tree_flavors="${DESKTOP_FLAVORS} "
 assert_equal "the flavor tags ${CUSTOM_DOC} uses name exactly the desktop flavors the Containerfile builds" \
   "${custom_doc_flavors}" "${custom_tree_flavors}"
 
 # "sharing everything below except where a flavor is called out", read against
 # the enablement symlinks: the desktop stages must switch on the same units.
-# A unit enabled in one stage and not the other is a difference the document
+# A unit enabled in one stage and not another is a difference the document
 # does not record, whichever way round it is.
 #
 # The one difference it does record is the first bullet -- a graphical login
@@ -6798,21 +6943,24 @@ custom_stage_units() {
   ' "${CONTAINERFILE}" | grep -vxF "${display_manager}" | sort -u | tr '\n' ' '
 }
 
-custom_kde_dm="$(custom_stage_display_manager kde)"
-custom_xfce_dm="$(custom_stage_display_manager xfce)"
-custom_kde_dm="${custom_kde_dm% }"
-custom_xfce_dm="${custom_xfce_dm% }"
+declare -A custom_dm=()
+for custom_flavor in ${DESKTOP_FLAVORS}; do
+  custom_dm["${custom_flavor}"]="$(custom_stage_display_manager "${custom_flavor}" | sed 's/ $//')"
+done
 
-assert_equal "the two desktop stages enable the same units apart from the graphical login, as ${CUSTOM_DOC} says they share everything untagged" \
-  "$(custom_stage_units kde "${custom_kde_dm}")" "$(custom_stage_units xfce "${custom_xfce_dm}")"
+for custom_flavor in ${DESKTOP_FLAVORS}; do
+  [[ "${custom_flavor}" != "kde" ]] || continue
+  assert_equal "the ${custom_flavor} stage enables the same units as kde apart from the graphical login, as ${CUSTOM_DOC} says they share everything untagged" \
+    "$(custom_stage_units "${custom_flavor}" "${custom_dm[${custom_flavor}]}")" \
+    "$(custom_stage_units kde "${custom_dm[kde]:-}")"
+done
 
-# The first bullet is the exception, and it is an exception in both stages:
+# The first bullet is the exception, and it is an exception in every stage:
 # each desktop flavor has exactly one display manager, and they are different
 # ones. A stage that lost its display manager, or gained a second, would pass
 # the comparison above by symmetry alone.
-for custom_flavor in kde xfce; do
-  custom_flavor_dm="${custom_kde_dm}"
-  [[ "${custom_flavor}" == "xfce" ]] && custom_flavor_dm="${custom_xfce_dm}"
+for custom_flavor in ${DESKTOP_FLAVORS}; do
+  custom_flavor_dm="${custom_dm[${custom_flavor}]}"
   if [[ "${custom_flavor_dm}" =~ ^[A-Za-z0-9@._-]+$ ]]; then
     pass "the ${custom_flavor} stage installs exactly one graphical login (${custom_flavor_dm}), as ${CUSTOM_DOC}'s first bullet says"
   else
@@ -6825,16 +6973,16 @@ done
 # difference into an undocumented one, and the comparison would go on
 # excusing it.
 custom_login_bullet="$(grep -i '^- Graphical login' <<<"${custom_bullets}")"
-# shellcheck disable=SC2016  # the backticks are the document's own markup, matched literally
-custom_login_tags="$(grep -oE '\(`(kde|xfce)`\)' <<<"${custom_login_bullet}" | tr -d '()`' | sort -u | tr '\n' ' ')"
+custom_login_tags="$(grep -oE "\(\`${custom_flavor_pattern}\`\)" <<<"${custom_login_bullet}" | tr -d '()`' | sort -u | tr '\n' ' ')"
 assert_equal "${CUSTOM_DOC} still calls out a graphical login for each flavor, which is the difference the comparison above excuses" \
   "${custom_login_tags}" "${custom_tree_flavors}"
 
-if [[ -n "${custom_kde_dm}" && "${custom_kde_dm}" != "${custom_xfce_dm}" ]]; then
+custom_dm_shared="$(printf '%s\n' "${custom_dm[@]}" | sort | uniq -d | tr '\n' ' ')"
+if [[ -z "${custom_dm_shared}" ]]; then
   pass "the flavors log in through different display managers, which is why ${CUSTOM_DOC} tags that bullet per flavor"
 else
   fail "the flavors log in through different display managers, which is why ${CUSTOM_DOC} tags that bullet per flavor" \
-    "both stages alias display-manager.service to '''${custom_kde_dm}'''"
+    "more than one stage aliases display-manager.service to '${custom_dm_shared% }'"
 fi
 
 # "Root has a default password (`changeme`)": the word in the document is the
@@ -6866,11 +7014,13 @@ if [[ -z "${custom_doc_removed}" ]]; then
 else
   assert_present "the package ${CUSTOM_DOC} says is removed is removed by name" \
     "${CONTAINERFILE}" "pacman -Rns[^&]*\b${custom_doc_removed}\b"
-  if packages_in "${PACKAGES_BASE}" "${custom_doc_removed}" ||
-    packages_in "${PACKAGES_KDE}" "${custom_doc_removed}" ||
-    packages_in "${PACKAGES_XFCE}" "${custom_doc_removed}"; then
+  custom_listed_in=""
+  for list in packages-*.txt; do
+    packages_in "${list}" "${custom_doc_removed}" && custom_listed_in+="${list} "
+  done
+  if [[ -n "${custom_listed_in}" ]]; then
     fail "the package ${CUSTOM_DOC} says is removed is in no package list" \
-      "${custom_doc_removed} is listed for installation, so the removal and the list disagree"
+      "${custom_doc_removed} is listed for installation in ${custom_listed_in% }, so the removal and the list disagree"
   else
     pass "the package ${CUSTOM_DOC} says is removed is in no package list"
   fi
@@ -6882,11 +7032,13 @@ fi
 # active-line form matters here.
 assert_absent "no active Containerfile line installs base-devel" \
   "${CONTAINERFILE}" 'pacman -S[^|&]*base-devel'
-if packages_in "${PACKAGES_BASE}" "base-devel" ||
-  packages_in "${PACKAGES_KDE}" "base-devel" ||
-  packages_in "${PACKAGES_XFCE}" "base-devel"; then
+custom_listed_in=""
+for list in packages-*.txt; do
+  packages_in "${list}" "base-devel" && custom_listed_in+="${list} "
+done
+if [[ -n "${custom_listed_in}" ]]; then
   fail "base-devel is in no package list, as ${CUSTOM_DOC} says" \
-    "a package list installs base-devel, so the final image ships it"
+    "installed by ${custom_listed_in% }, so the final image ships it"
 else
   pass "base-devel is in no package list, as ${CUSTOM_DOC} says"
 fi
@@ -6960,9 +7112,8 @@ if [[ -z "${custom_doc_cups}" ]]; then
   fail "${CUSTOM_DOC} still records which unit socket-activates printing" \
     "no 'socket-activated via \`<unit>\`' clause found"
 else
-  for custom_flavor in kde xfce; do
-    custom_flavor_dm="${custom_kde_dm}"
-    [[ "${custom_flavor}" == "xfce" ]] && custom_flavor_dm="${custom_xfce_dm}"
+  for custom_flavor in ${DESKTOP_FLAVORS}; do
+    custom_flavor_dm="${custom_dm[${custom_flavor}]}"
     if grep -qF "${custom_doc_cups}" <<<"$(custom_stage_units "${custom_flavor}" "${custom_flavor_dm}")"; then
       pass "the ${custom_flavor} stage enables the ${custom_doc_cups} the document names"
     else
@@ -6977,20 +7128,19 @@ fi
 # The services the document says are "installed and enabled" for every flavor.
 # The package name and the unit name differ for two of these (bluez ships
 # bluetooth.service, avahi ships avahi-daemon.service), so the pairing is
-# spelled out rather than derived -- but each unit is checked in both desktop
-# stages, so a service switched on for one desktop only still fails.
+# spelled out rather than derived -- but each unit is checked in every desktop
+# stage, so a service switched on for one desktop only still fails.
 for custom_unit in power-profiles-daemon.service bluetooth.service avahi-daemon.service; do
   custom_missing=""
-  for custom_flavor in kde xfce; do
-    custom_flavor_dm="${custom_kde_dm}"
-    [[ "${custom_flavor}" == "xfce" ]] && custom_flavor_dm="${custom_xfce_dm}"
+  for custom_flavor in ${DESKTOP_FLAVORS}; do
+    custom_flavor_dm="${custom_dm[${custom_flavor}]}"
     grep -qF "${custom_unit}" <<<"$(custom_stage_units "${custom_flavor}" "${custom_flavor_dm}")" ||
       custom_missing+="${custom_flavor} "
   done
   if [[ -z "${custom_missing}" ]]; then
-    pass "${custom_unit} is enabled in both desktop stages, as ${CUSTOM_DOC} says"
+    pass "${custom_unit} is enabled in every desktop stage, as ${CUSTOM_DOC} says"
   else
-    fail "${custom_unit} is enabled in both desktop stages, as ${CUSTOM_DOC} says" \
+    fail "${custom_unit} is enabled in every desktop stage, as ${CUSTOM_DOC} says" \
       "no enablement symlink in: ${custom_missing}"
   fi
 done
@@ -7053,10 +7203,10 @@ else
     "jq is not on PATH or ${POLICY} is not valid JSON"
 fi
 
-# "Local `just build-containerfile` / `build-base` / `build-xfce` (aliases for
-# `just build-flavor kde/base/xfce`) use `--security-opt label=disable`": the
-# aliases the document pairs with flavors, in the order it pairs them, and the
-# flag it quotes.
+# "Local `just build-containerfile` / `build-base` / `build-xfce` /
+# `build-gnome` (aliases for `just build-flavor kde/base/xfce/gnome`) use
+# `--security-opt label=disable`": the aliases the document pairs with flavors,
+# in the order it pairs them, and the flag it quotes.
 # shellcheck disable=SC2016  # the backticks are the document's own markup, matched literally
 custom_doc_recipes="$(grep -oE 'Local `just [a-z-]+`[^(]*\(aliases for `just build-flavor [a-z/]+`\)' "${CUSTOM_DOC}")"
 # shellcheck disable=SC2016  # the backticks are the document's own markup, matched literally
@@ -11500,8 +11650,8 @@ if [[ -z "${supply_tracked_lists}" ]]; then
 else
   fail "no Renovate custom manager reads a package list, as ${SUPPLY_DOC} says" "${supply_tracked_lists}"
 fi
-# Per list: three stages each run their own -Syu, so one surviving line would
-# satisfy a whole-file match for all three.
+# Per list: each stage runs its own -Syu, so one surviving line would satisfy a
+# whole-file match for all of them.
 for list in ${supply_tree_lists}; do
   assert_present "the build installs ${list} with pacman -Syu, as ${SUPPLY_DOC} says" \
     "${CONTAINERFILE}" "^[[:space:]]*pacman -Syu .*/tmp/${list//./\\.}"

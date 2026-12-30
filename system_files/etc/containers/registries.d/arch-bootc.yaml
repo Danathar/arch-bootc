@@ -5,3 +5,5 @@ docker:
     use-sigstore-attachments: true
   ghcr.io/danathar/arch-bootc-xfce:
     use-sigstore-attachments: true
+  ghcr.io/danathar/arch-bootc-gnome:
+    use-sigstore-attachments: true

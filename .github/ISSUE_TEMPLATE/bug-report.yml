@@ -23,6 +23,7 @@ body:
         - base
         - kde
         - xfce
+        - gnome
         - Not flavor-specific
     validations:
       required: true

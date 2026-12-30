@@ -24,9 +24,10 @@ deliberate security change.
 
 - [ ] The root-login model is intact: `PermitRootLogin prohibit-password` in the
       sshd drop-in, `pam_wheel.so use_uid` in `/etc/pam.d/su` *and*
-      `/etc/pam.d/su-l` (the service `su -` uses), both display managers
+      `/etc/pam.d/su-l` (the service `su -` uses), every display manager
       still refusing root (`pam_succeed_if.so uid ne 0` in
-      `/usr/lib/pam.d/plasmalogin` and `/etc/pam.d/lightdm`),
+      `/usr/lib/pam.d/plasmalogin`, `/etc/pam.d/lightdm` and each
+      `/usr/lib/pam.d/gdm-*` a person can log in through),
       `passwd --expire` still forcing a change. These four
       are load-bearing *together* — the default root password is only safe
       because all of them hold.
@@ -44,7 +45,8 @@ deliberate security change.
 ## 3. Image and system correctness
 
 - [ ] Which flavors does this touch? A change to the shared base stage reaches
-      `base`, `kde`, and `xfce` — evidence from one is not evidence for another.
+      `base`, `kde`, `xfce`, and `gnome`. Evidence from one is not evidence for
+      another.
 - [ ] Anything enabled in the shared stage actually exists in every flavor.
 - [ ] Service enablement stays in `/usr/lib/systemd/system/<target>.wants/`, not
       `/etc`, except the documented mask that must live there. No

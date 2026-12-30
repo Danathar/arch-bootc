@@ -167,7 +167,7 @@ COPY system_files/ /
 # requiring both to be updated whenever the key rotates.
 #
 # Only this repo's own published repositories (one policy entry per flavor,
-# ghcr.io/danathar/arch-bootc-{base,kde,xfce}) are scoped to require a
+# ghcr.io/danathar/arch-bootc-{base,kde,xfce,gnome}) are scoped to require a
 # signature -- not the whole ghcr.io/danathar account, whose other projects
 # are signed with different keys or keylessly and would otherwise be refused.
 # The "default" entry in policy.json stays insecureAcceptAnything so
@@ -194,7 +194,8 @@ COPY cosign.pub /etc/pki/containers/arch-bootc.pub
 # access — the same bar as editing the disk directly:
 #   - SSH:      PermitRootLogin prohibit-password, pinned below so this does
 #               not silently depend on an upstream OpenSSH default.
-#   - Graphical: the kde and xfce stages below each add a PAM rule refusing root.
+#   - Graphical: the kde, xfce and gnome stages below each add a PAM rule
+#               refusing root.
 #   - su:       Arch ships /etc/pam.d/su with its pam_wheel.so line commented
 #               out, so by default ANY local account — wheel or not — can
 #               `su` to root with a bare password check, no console or group
@@ -392,8 +393,8 @@ LABEL containers.bootc 1
 # /usr/lib/systemd/system since this image enables services from both trees
 # (see the network/basic services comment earlier in this file for why most
 # enablement lives under /usr). This same check is repeated before every
-# `bootc container lint` call below (base, kde, xfce) since each stage adds
-# its own enablement symlinks on top of base-core's.
+# `bootc container lint` call below (base, kde, xfce, gnome) since each stage
+# adds its own enablement symlinks on top of base-core's.
 RUN --mount=type=bind,source=system_files/usr/lib/systemd/system,target=/tmp/shipped-units,ro \
     dangling="$(find /etc/systemd/system /usr/lib/systemd/system -xtype l)" && \
     if [ -n "$dangling" ]; then echo "error: dangling systemd enablement symlink(s):" >&2; printf '%s\n' "$dangling" >&2; exit 1; fi && \
@@ -858,6 +859,141 @@ RUN mkdir -p /usr/lib/systemd/system/graphical.target.wants && \
 RUN sed -i '1i auth required pam_succeed_if.so uid ne 0 quiet_success' /etc/pam.d/lightdm && \
     { head -n 1 /etc/pam.d/lightdm | grep -Eq '^auth[[:space:]]+required[[:space:]]+pam_succeed_if\.so[[:space:]]+uid ne 0' || \
       { echo "error: root is not refused in /etc/pam.d/lightdm after the edit" >&2; exit 1; }; }
+
+# Flathub system-wide remote is now vendored (not curled at build time) as
+# system_files/etc/flatpak/remotes.d/flathub.flatpakrepo, copied into every
+# flavor (including the flatpak-less `base` CLI image, where it's inert) by
+# the `COPY system_files/ /` in base-core.
+
+# Same dangling-symlink + systemd-analyze verify check as base-core above,
+# re-run here because this stage adds its own enablement symlinks on top of
+# base-core's.
+RUN --mount=type=bind,source=system_files/usr/lib/systemd/system,target=/tmp/shipped-units,ro \
+    dangling="$(find /etc/systemd/system /usr/lib/systemd/system -xtype l)" && \
+    if [ -n "$dangling" ]; then echo "error: dangling systemd enablement symlink(s):" >&2; printf '%s\n' "$dangling" >&2; exit 1; fi && \
+    units="$(find /tmp/shipped-units -maxdepth 1 -type f -printf '%f ')" && \
+    systemd-analyze verify $(printf '/usr/lib/systemd/system/%s ' $units)
+
+# Same /var reset as base-core's, re-run here because this stage installs
+# packages, and pacman fills /var again.
+RUN covered="$(systemd-tmpfiles --no-pager --cat-config | awk '$1 ~ /^[fFdDvqQpLcbC]/ && NF >= 2 { print $2 }' | xargs -r -d '\n' sh -c 'realpath -m -- "$@"; realpath -ms -- "$@"' sh)" && \
+    lines="$(find /var -mindepth 1 \( -type d -o -type l \) \
+      ! -path /var/home ! -path '/var/home/*' ! -path /var/roothome ! -path '/var/roothome/*' ! -path '/var/tmp/*' \
+      | sort | while IFS= read -r path; do \
+        printf '%s\n' "${covered}" | grep -qxF -- "${path}" || \
+          if [ -L "${path}" ]; then printf 'L "%s" - - - - %s\n' "${path}" "$(readlink -- "${path}")"; \
+          else stat -c 'd "%n" %a %U %G -' "${path}"; fi; \
+      done)" && \
+    if printf '%s\n' "${lines}" | grep -q ' UNKNOWN '; then echo "error: /var directory with an owner or group that has no name:" >&2; printf '%s\n' "${lines}" | grep ' UNKNOWN ' >&2; exit 1; fi && \
+    if [ -n "${lines}" ]; then printf '%s\n' "${lines}" | tee -a /usr/lib/tmpfiles.d/arch-bootc-var.conf; fi && \
+    find /var -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+# Same /run and /tmp reset as base-core's, re-run here because this stage
+# installs packages or re-runs the unit check, and both write to /run again.
+RUN find /run /tmp -mindepth 1 -maxdepth 1 ! -name .containerenv \
+      -exec rm -rf {} + || true
+
+# Same flags as base-core's lint; the comment there says why.
+RUN bootc container lint --fatal-warnings --skip runtime-deps
+
+
+# --- Desktop Layer (GNOME) ---
+FROM base-core AS gnome
+
+# Install GNOME and desktop packages from external file. `gnome` and
+# `gnome-extra` are Arch package groups, and --noconfirm takes every member.
+RUN --mount=type=cache,dst=/usr/lib/sysimage/cache/pacman \
+    --mount=type=bind,source=packages-gnome.txt,target=/tmp/packages-gnome.txt \
+    pacman -Syu --noconfirm $(grep -vE '^[[:space:]]*#|^[[:space:]]*$' /tmp/packages-gnome.txt) && \
+    pacman -S --clean --noconfirm
+
+# Same kernel, initramfs and /boot step as kde's; the comment there says why.
+RUN for dir in /usr/lib/modules/*/; do \
+        if [ ! -f "${dir}vmlinuz" ] && [ "$(ls -A "${dir}")" = initramfs.img ]; then rm -rf "${dir}"; fi; \
+    done && \
+    kvers="$(find /usr/lib/modules -mindepth 2 -maxdepth 2 -name vmlinuz -printf '%h\n' | xargs -r -n1 basename)" && \
+    if [ "$(printf '%s\n' "${kvers}" | grep -c .)" -ne 1 ]; then \
+        echo "error: expected exactly one kernel under /usr/lib/modules, found:" >&2; \
+        printf '%s\n' "${kvers}" >&2; \
+        exit 1; \
+    fi && \
+    if [ ! -f "/usr/lib/modules/${kvers}/initramfs.img" ]; then \
+        dracut --force "/usr/lib/modules/${kvers}/initramfs.img" "${kvers}"; \
+    fi && \
+    find /boot -mindepth 1 -delete
+
+# (systemd-networkd-wait-online.service is already disabled in base-core.)
+
+# Same desktop services as the kde stage enables; the comment there says why.
+RUN sed -i 's/^hosts: .*/hosts: mymachines mdns_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] files myhostname dns/' /etc/nsswitch.conf && \
+    mkdir -p /usr/lib/systemd/system/multi-user.target.wants /usr/lib/systemd/system/sockets.target.wants && \
+    ln -sf /usr/lib/systemd/system/power-profiles-daemon.service /usr/lib/systemd/system/multi-user.target.wants/power-profiles-daemon.service && \
+    ln -sf /usr/lib/systemd/system/bluetooth.service /usr/lib/systemd/system/multi-user.target.wants/bluetooth.service && \
+    ln -sf /usr/lib/systemd/system/avahi-daemon.service /usr/lib/systemd/system/multi-user.target.wants/avahi-daemon.service && \
+    mkdir -p /usr/lib/systemd/resolved.conf.d && \
+    printf '[Resolve]\nMulticastDNS=no\n' > /usr/lib/systemd/resolved.conf.d/10-arch-bootc-mdns.conf && \
+    ln -sf /usr/lib/systemd/system/cups.socket /usr/lib/systemd/system/sockets.target.wants/cups.socket
+
+# Enable graphical login for GNOME via GDM. gdm.service declares
+# `Alias=display-manager.service` in its own [Install] section, so the alias
+# symlink below just materializes what the package itself declares.
+RUN mkdir -p /usr/lib/systemd/system/graphical.target.wants && \
+    ln -sf /usr/lib/systemd/system/gdm.service /usr/lib/systemd/system/graphical.target.wants/gdm.service && \
+    ln -sf /usr/lib/systemd/system/gdm.service /usr/lib/systemd/system/display-manager.service
+
+# Refuse root at the GNOME login screen. GDM has one PAM file per way to log in
+# (password, fingerprint, smart card, automatic login), and none of them refuses
+# root, so each one gets the rule the kde and xfce stages add to their single
+# file. `required`, not `requisite`, so a refused root looks the same as a wrong
+# password.
+#
+# The rule is added to `account` as well as `auth`. A smart card names its user
+# only while it authenticates, after the first `auth` rule has run; `account`
+# rules run after that, on the user who is about to be logged in.
+#
+# gdm-launch-environment is left alone: it starts the login screen itself, no
+# person logs in through it, and it already admits only GDM's own accounts.
+#
+# The second loop reads every other gdm-* file the package ships, not the four
+# names above it. So the build fails if an edit did not take effect, and also if
+# a new gdm release adds a way to log in that nothing here protects.
+RUN for service in gdm-password gdm-fingerprint gdm-smartcard gdm-autologin; do \
+        sed -i \
+            -e '1i auth required pam_succeed_if.so uid ne 0 quiet_success' \
+            -e '1i account required pam_succeed_if.so uid ne 0 quiet_success' \
+            "/usr/lib/pam.d/${service}" || exit 1; \
+    done && \
+    for pamfile in /usr/lib/pam.d/gdm-*; do \
+        if [ "${pamfile##*/}" = gdm-launch-environment ]; then continue; fi; \
+        for kind in auth account; do \
+            head -n 2 "${pamfile}" | grep -Eq "^${kind}[[:space:]]+required[[:space:]]+pam_succeed_if\.so[[:space:]]+uid ne 0" || \
+              { echo "error: root is not refused by an ${kind} rule in ${pamfile} after the edit" >&2; exit 1; }; \
+        done; \
+    done
+
+# Keep the services that share the screen or files over the network off until
+# somebody turns them on. The `gnome` group brings gnome-remote-desktop,
+# gnome-user-share and rygel. Their packages do not enable them today, but
+# systemd enables a unit that no preset names, and Arch ships a catch-all
+# `disable *` for system units only, not for user units. So both preset
+# directories say it here, in files that exist in this flavor alone. The check
+# after them fails the build if a package starts enabling one by itself, with an
+# enablement symlink or a login autostart entry.
+RUN mkdir -p /usr/lib/systemd/system-preset /usr/lib/systemd/user-preset && \
+    printf 'disable %s\n' 'gnome-remote-desktop*' 'gnome-user-share*' 'rygel*' | \
+      tee /usr/lib/systemd/system-preset/10-arch-bootc-gnome.preset > /usr/lib/systemd/user-preset/10-arch-bootc-gnome.preset && \
+    sharing="$(find /etc/systemd /usr/lib/systemd /etc/xdg/autostart \
+      \( -name 'gnome-remote-desktop*' -o -name 'gnome-user-share*' -o -name 'rygel*' \) \
+      \( -path '*.wants/*' -o -path '*.requires/*' -o -path '*/autostart/*' \))" && \
+    if [ -n "${sharing}" ]; then echo "error: a network sharing service is on by default:" >&2; printf '%s\n' "${sharing}" >&2; exit 1; fi
+
+# Do not ship a braille service key that everybody can read. GNOME's screen
+# reader depends on brltty, whose install script writes a random
+# /etc/brlapi.key. Made during a build it is the same on every machine and
+# public in the published image, so it protects nothing, and it would change
+# this layer on every build. Someone with a braille display makes their own with
+# `brltty-genkey` (docs/customizations.md).
+RUN rm -f /etc/brlapi.key
 
 # Flathub system-wide remote is now vendored (not curled at build time) as
 # system_files/etc/flatpak/remotes.d/flathub.flatpakrepo, copied into every

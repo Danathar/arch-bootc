@@ -231,6 +231,7 @@ bcvk_calls() {
 KDE=(--image ghcr.io/danathar/arch-bootc-kde:latest --flavor kde)
 BASE=(--image ghcr.io/danathar/arch-bootc-base:latest --flavor base)
 XFCE=(--image ghcr.io/danathar/arch-bootc-xfce:latest --flavor xfce)
+GNOME=(--image ghcr.io/danathar/arch-bootc-gnome:latest --flavor gnome)
 
 # --- arguments --------------------------------------------------------------
 
@@ -251,9 +252,9 @@ output="$(run_boot -- --image ghcr.io/danathar/arch-bootc-kde:latest)"
 assert_status "a missing --flavor is a usage error" 2 "$?"
 assert_contains "the missing flavor is named" "${output}" "--flavor is required"
 
-output="$(run_boot -- --image ghcr.io/danathar/arch-bootc-gnome:latest --flavor gnome)"
+output="$(run_boot -- --image ghcr.io/danathar/arch-bootc-mate:latest --flavor mate)"
 assert_status "an unknown flavor is a usage error" 2 "$?"
-assert_contains "the unknown flavor is named" "${output}" "got gnome"
+assert_contains "the unknown flavor is named" "${output}" "must be base, kde, xfce or gnome, got mate"
 
 output="$(run_boot -- --bogus)"
 assert_status "an unknown argument is a usage error" 2 "$?"
@@ -405,6 +406,12 @@ assert_equal "xfce runs the display manager check" \
   "boot:finished unit:NetworkManager unit:firewalld unit:display-manager bootc:version" \
   "$(result '[.report.checks[].name] | join(" ")')"
 
+output="$(run_boot -- "${GNOME[@]}")"
+assert_status "gnome passes when every check passes" 0 "$?"
+assert_equal "gnome runs the display manager check" \
+  "boot:finished unit:NetworkManager unit:firewalld unit:display-manager bootc:version" \
+  "$(result '[.report.checks[].name] | join(" ")')"
+
 output="$(run_boot SKOPEO_REVISION= -- "${BASE[@]}")"
 assert_equal "a missing revision label is recorded as unknown" "unknown" "$(result .revision)"
 
@@ -473,6 +480,10 @@ assert_contains "the display manager is named" "$(result .summary)" "unit:displa
 output="$(run_boot GUEST_INACTIVE=display-manager.service -- "${XFCE[@]}")"
 assert_status "xfce without a running display manager fails" 1 "$?"
 assert_contains "the xfce display manager is named" "$(result .summary)" "failed checks: unit:display-manager"
+
+output="$(run_boot GUEST_INACTIVE=display-manager.service -- "${GNOME[@]}")"
+assert_status "gnome without a running display manager fails" 1 "$?"
+assert_contains "the gnome display manager is named" "$(result .summary)" "failed checks: unit:display-manager"
 
 output="$(run_boot GUEST_STATE=starting -- "${BASE[@]}")"
 assert_status "a boot that never finished starting fails" 1 "$?"
