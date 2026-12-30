@@ -182,3 +182,15 @@ system_files/etc/profile.d/homebrew.sh	delete	__ab_link=${__ab_link#/}
 # Nothing else in the script is named try or id, so leaving them global changes
 # nothing.
 scripts/upgrade-test.sh	delete	local try id
+# heredoc_at is only appended to and then read by an index just appended, so
+# the empty declaration changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	heredoc_at=()      # beside each, the index in `words` of the word that opened it
+# heredoc_bodies is only read as ${heredoc_bodies[idx]-}, which reads empty for
+# an index never set, so the empty declaration changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	heredoc_bodies=()  # each body, lines kept, at that index
+# mapfile makes the array anyway, and every call fills it afresh, so without
+# the declaration it is only global and reads the same.
+.claude/hooks/gate-git-diff.sh	delete	local -a trap_words=()
+# Without it a lone body is read twice with the same verdict; only the time
+# differs, and a timing assertion would fail on a loaded runner.
+.claude/hooks/gate-git-diff.sh	delete	((${#heres[@]} == 1)) && [[ "${out}" == $'\n'"${heres[0]}" ]] && heres=()
