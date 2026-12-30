@@ -252,6 +252,57 @@ assert_status "a hook change nothing notices fails the run" 1 "$?"
 assert_contains "the hook's changed line is edited and its rows run" "${output}" \
   "SURVIVED .claude/hooks/gate-git-diff.sh:3 [delete] :"
 
+# --- The coverage gate counts the lines the trace names ------------------------
+# tests/check-coverage.sh is the other half of what this file's check builds on,
+# and nothing else runs it on input with a known answer. The fixture's
+# run-tests.sh writes the trace itself: two lines of the script count, one of
+# them twice and one from a subshell. A line of the same file in another folder
+# whose path is as long, and an entry with no line number, do not. The folder
+# name holds characters that mean something in a pattern.
+COVERAGE_FIXTURE="${WORK_DIR}/cov+er[a]ge"
+mkdir -p "${COVERAGE_FIXTURE}/tests" "${COVERAGE_FIXTURE}/scripts" \
+  "${COVERAGE_FIXTURE}/system_files/usr/bin" "${COVERAGE_FIXTURE}/system_files/usr/libexec"
+cp -- "${SCRIPT_DIR}/check-coverage.sh" "${COVERAGE_FIXTURE}/tests/check-coverage.sh"
+printf '#!/usr/bin/env bash\necho one\necho two\necho three\n' >"${COVERAGE_FIXTURE}/scripts/sample.sh"
+cat >"${COVERAGE_FIXTURE}/tests/run-tests.sh" <<'RUNNER'
+#!/usr/bin/env bash
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+{
+  printf '+%s/scripts/sample.sh:2:echo one\n' "${root}" "${root}"
+  printf '+++%s/scripts/sample.sh:3:echo a:b:c\n' "${root}"
+  printf '+%sX/scripts/sample.sh:4:echo three\n' "${root%?}"
+  printf '+%s/scripts/sample.sh:none:echo three\n' "${root}"
+} >>"${ARCH_BOOTC_COVERAGE_TRACE}"
+RUNNER
+printf '{\n  "scripts/sample.sh": 2\n}\n' >"${COVERAGE_FIXTURE}/.coverage-thresholds.json"
+output="$(bash "${COVERAGE_FIXTURE}/tests/check-coverage.sh" 2>&1)"
+assert_status "a script at its coverage floor passes the gate" 0 "$?"
+assert_contains "only the script's own unique traced lines are counted" "${output}" "  2/  3 lines (66%)"
+printf '{\n  "scripts/sample.sh": 3\n}\n' >"${COVERAGE_FIXTURE}/.coverage-thresholds.json"
+output="$(bash "${COVERAGE_FIXTURE}/tests/check-coverage.sh" 2>&1)"
+assert_status "a script one line below its coverage floor fails the gate" 1 "$?"
+assert_contains "the failure names the count and the floor" "${output}" "minimum 3 traced lines"
+
+# A counting pass that fails stops the gate, even after it has printed enough
+# lines to meet the floor.
+mkdir -p "${COVERAGE_FIXTURE}/stubs"
+cat >"${COVERAGE_FIXTURE}/stubs/awk" <<'STUB'
+#!/bin/sh
+echo scripts/sample.sh:2
+echo scripts/sample.sh:3
+exit 2
+STUB
+chmod +x "${COVERAGE_FIXTURE}/stubs/awk"
+printf '{\n  "scripts/sample.sh": 2\n}\n' >"${COVERAGE_FIXTURE}/.coverage-thresholds.json"
+output="$(PATH="${COVERAGE_FIXTURE}/stubs:${PATH}" bash "${COVERAGE_FIXTURE}/tests/check-coverage.sh" 2>&1)"
+assert_status "a counting pass that fails stops the gate" 2 "$?"
+
+# A suite that leaves no trace covers nothing.
+printf '#!/usr/bin/env bash\n: >"${ARCH_BOOTC_COVERAGE_TRACE}"\n' >"${COVERAGE_FIXTURE}/tests/run-tests.sh"
+output="$(bash "${COVERAGE_FIXTURE}/tests/check-coverage.sh" 2>&1)"
+assert_status "an empty trace fails the gate" 1 "$?"
+assert_contains "an empty trace counts no lines" "${output}" "  0/  3 lines ( 0%)"
+
 printf '1..%d\n' "${tests_run}"
 if ((failures > 0)); then
   printf 'FAILED %d of %d assertion(s)\n' "${failures}" "${tests_run}" >&2
