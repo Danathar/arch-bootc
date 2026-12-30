@@ -283,6 +283,26 @@ output="$(bash "${COVERAGE_FIXTURE}/tests/check-coverage.sh" 2>&1)"
 assert_status "a script one line below its coverage floor fails the gate" 1 "$?"
 assert_contains "the failure names the count and the floor" "${output}" "minimum 3 traced lines"
 
+# A counting pass that fails stops the gate, even after it has printed enough
+# lines to meet the floor.
+mkdir -p "${COVERAGE_FIXTURE}/stubs"
+cat >"${COVERAGE_FIXTURE}/stubs/awk" <<'STUB'
+#!/bin/sh
+echo scripts/sample.sh:2
+echo scripts/sample.sh:3
+exit 2
+STUB
+chmod +x "${COVERAGE_FIXTURE}/stubs/awk"
+printf '{\n  "scripts/sample.sh": 2\n}\n' >"${COVERAGE_FIXTURE}/.coverage-thresholds.json"
+output="$(PATH="${COVERAGE_FIXTURE}/stubs:${PATH}" bash "${COVERAGE_FIXTURE}/tests/check-coverage.sh" 2>&1)"
+assert_status "a counting pass that fails stops the gate" 2 "$?"
+
+# A suite that leaves no trace covers nothing.
+printf '#!/usr/bin/env bash\n: >"${ARCH_BOOTC_COVERAGE_TRACE}"\n' >"${COVERAGE_FIXTURE}/tests/run-tests.sh"
+output="$(bash "${COVERAGE_FIXTURE}/tests/check-coverage.sh" 2>&1)"
+assert_status "an empty trace fails the gate" 1 "$?"
+assert_contains "an empty trace counts no lines" "${output}" "  0/  3 lines ( 0%)"
+
 printf '1..%d\n' "${tests_run}"
 if ((failures > 0)); then
   printf 'FAILED %d of %d assertion(s)\n' "${failures}" "${tests_run}" >&2
