@@ -5707,7 +5707,7 @@ group "First-boot runbook (docs/first-boot.md is a hand copy of the root-login c
 # the Containerfile step, the quickstart script, the guarded fragment or the
 # manifest entry that the sentence is a copy of.
 #
-# "The display managers refuse root" is asserted in the root-login group near
+# "Every display manager refuses root" is asserted in the root-login group near
 # the top of this file, against each desktop stage.
 
 FIRSTBOOT_DOC="docs/first-boot.md"
