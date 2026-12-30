@@ -784,7 +784,9 @@ the live API.
 ## Boot test
 
 Two workflows start the image in a VM and check it over SSH, both with
-`scripts/boot-test.sh`. Every other check here reads the image as files.
+`scripts/boot-test.sh`. One of them also installs an older build and upgrades
+it, with `scripts/upgrade-test.sh`. Every other check here reads the image as
+files.
 
 **Before publication.** `build_push` in `.github/workflows/build.yml` runs
 `Boot the built image and check it` for each flavor on every event, on the image
@@ -872,7 +874,8 @@ ends of the SSH terminal, skopeo's `<no value>` for a missing label, the guest's
 pager and `--wait` settings, and what the two injected units run.
 
 The boot in the build is what ticks the README's first criterion. Neither boot
-installs the image or upgrades a system, which the second one asks for.
+installs the image or upgrades a system, which the second one asks for. The
+`upgrade` job below ticks that one.
 
 **After an install and an upgrade.** The `upgrade` job in the same workflow
 runs `scripts/upgrade-test.sh` once per flavor. The script:
@@ -896,11 +899,14 @@ step 5 fails too, and the next run answers.
 It runs daily with the boot test, and on a pull request that changes
 `boot-test.yml` or the script. There it tests the published images, not
 anything the pull request builds. It is not a required check. Its token is
-`contents: read`, and it reads no secret. On a real runner no run of it has
-passed yet, and whether the disk has room for two kde deployments is not known,
-so the README's second criterion stays open. `tests/test-upgrade-test.sh` runs
-the script against stubs, one case being the install without
-`--target-imgref`.
+`contents: read`, and it reads no secret. Its first three daily runs passed for
+base, kde and xfce, on
+[2026-12-27](https://github.com/Danathar/arch-bootc/actions/runs/52148881357),
+[2026-12-28](https://github.com/Danathar/arch-bootc/actions/runs/52397854747) and
+[2026-12-29](https://github.com/Danathar/arch-bootc/actions/runs/52600914933),
+so the README's second criterion is ticked. The runner's disk had room for two
+kde deployments. `tests/test-upgrade-test.sh` runs the script against stubs,
+one case being the install without `--target-imgref`.
 
 ## Auto issues for failed scheduled runs
 
