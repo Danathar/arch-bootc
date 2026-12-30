@@ -7498,6 +7498,12 @@ fi
 assert_quality_needle "the coverage gate reads the floors file the document names" \
   "${quality_thresholds}" "$(cat tests/check-coverage.sh)" "tests/check-coverage.sh"
 
+# A Bash loop over the raw trace took up to nine minutes of the required check's
+# 25-minute limit, longer than the tests themselves.
+# shellcheck disable=SC2016 # literal ${TRACE_FILE}
+assert_absent "the coverage gate does not read the raw trace in a Bash loop" \
+  "tests/check-coverage.sh" 'done[[:space:]]*<[[:space:]]*"\$\{TRACE_FILE\}"'
+
 # "The gate also fails when a new executable Bash entry point under `scripts/`
 # or the shipped `usr/bin` / `usr/libexec` paths has no floor" -- the sweep is
 # what makes the floors a manifest of the image rather than of whatever the

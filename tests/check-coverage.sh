@@ -13,6 +13,7 @@ THRESHOLDS="${REPO_ROOT}/.coverage-thresholds.json"
 WORK_DIR="$(mktemp -d)"
 TRACE_FILE="${WORK_DIR}/bash.trace"
 TRACE_ENV="${WORK_DIR}/trace-env.sh"
+COVERED_FILE="${WORK_DIR}/covered-lines"
 
 cleanup() {
   rm -rf -- "${WORK_DIR}"
@@ -44,17 +45,26 @@ BASH_ENV="${TRACE_ENV}" \
 # environment difference it usually is.
 printf 'coverage: traced with bash %s (%s) on %s\n' "${BASH_VERSION}" "${BASH}" "$(uname -s)"
 
+# One awk pass, not a `read` loop: the trace is over a gigabyte and eleven million
+# lines, and a Bash loop over it took longer than the suite that wrote it. Only
+# the unique lines, about ten thousand, reach the loop below. Written to a file
+# so that a failed pass stops the gate here. The root goes in through the
+# environment because `-v` would expand backslashes in it.
+COVERAGE_ROOT="${REPO_ROOT}/" LC_ALL=C awk -F: '
+  BEGIN { root = ENVIRON["COVERAGE_ROOT"] }
+  {
+    path = $1
+    sub(/^\++/, "", path)
+    if (index(path, root) != 1 || $2 !~ /^[0-9]+$/) next
+    key = substr(path, length(root) + 1) ":" $2
+    if (!(key in seen)) { seen[key] = 1; print key }
+  }
+' "${TRACE_FILE}" >"${COVERED_FILE}"
+
 declare -A covered_lines=()
-while IFS=: read -r source_path line_number _; do
-  source_path="${source_path#+}"
-  while [[ "${source_path}" == +* ]]; do
-    source_path="${source_path#+}"
-  done
-  [[ "${source_path}" == "${REPO_ROOT}/"* ]] || continue
-  source_path="${source_path#"${REPO_ROOT}/"}"
-  [[ "${line_number}" =~ ^[0-9]+$ ]] || continue
-  covered_lines["${source_path}:${line_number}"]=1
-done <"${TRACE_FILE}"
+while IFS= read -r key; do
+  covered_lines["${key}"]=1
+done <"${COVERED_FILE}"
 
 failures=0
 thresholds_seen=0
