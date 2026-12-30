@@ -576,6 +576,8 @@ subst_depth=0      # open `$(` substitutions, whose `)` is not a subshell's
 extglob_depth=0    # open parentheses of an extended glob in the word being read
 heredoc_delims=()  # delimiter words of the here-documents opened on this line
 heredoc_strips=()  # 1 beside a delimiter that `<<-` opened
+heredoc_at=()      # beside each, the index in `words` of the word that opened it
+heredoc_bodies=()  # each body, lines kept, at that index
 heredoc_await=0    # `<<- WORD`: the next word is the delimiter
 heredoc_strip=0    # the operator being read is `<<-`
 heredoc_end=-1     # index just past the bodies being read, or -1
@@ -661,17 +663,20 @@ end_word() {
     heredoc_await=0
     heredoc_delims+=("${raw_word}")
     heredoc_strips+=(1)
+    heredoc_at+=($((${#words[@]} - 1))) # the `-` before it
   elif ((redirect_pending && !arith_depth)) && [[ "${redirect_op}" == '<<' ]]; then
     # Inside `(( ))` the same two characters are a left shift, so no
     # here-document opens and no line is read as its body.
     if ((!heredoc_strip)); then
       heredoc_delims+=("${raw_word}")
       heredoc_strips+=(0)
+      heredoc_at+=("${#words[@]}")
     elif [[ "${raw_word}" == '-' ]]; then
       heredoc_await=1
     else
       heredoc_delims+=("${raw_word#-}")
       heredoc_strips+=(1)
+      heredoc_at+=("${#words[@]}")
     fi
   fi
   if ((redirect_pending)); then
@@ -841,7 +846,7 @@ note_quoted_rest() {
 # body when its end is certain, and otherwise all that follows the line, and
 # all that follows each delimiter a substitution may have closed.
 open_heredocs() {
-  local n=0 k delim line found joined quoted body_start
+  local n=0 k delim line found joined quoted body_start body
   local -a lines
   mapfile -t lines <<<"${command_string:i+1}"
   heredoc_end="${i}"
@@ -854,6 +859,7 @@ open_heredocs() {
     found=0
     joined=0
     body_start=$((heredoc_end + 1))
+    body=''
     while ((!found && n < ${#lines[@]})); do
       line="${lines[n]}"
       n=$((n + 1))
@@ -869,6 +875,7 @@ open_heredocs() {
         heredoc_literal=1
         heredoc_rereads+=("${line#"${delim}"}${command_string:heredoc_end}")
       fi
+      ((found)) || body+="${line}"$'\n'
       # Bash removes a backslash-newline from a body it expands, so the next
       # line is not a line of its own there and cannot be the delimiter.
       joined=0
@@ -876,6 +883,7 @@ open_heredocs() {
         joined=1
       fi
     done
+    heredoc_bodies[heredoc_at[k]]="${body}"
     if ((!found)); then
       heredoc_literal=1
       heredoc_rereads+=("${command_string:body_start}")
@@ -896,6 +904,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
     heredoc_end=-1
     heredoc_delims=() # a `<<` in a body is text of it
     heredoc_strips=()
+    heredoc_at=()
   fi
   prev_redirect="${after_redirect}"
   after_redirect=0
@@ -2008,6 +2017,15 @@ dirchange_leaves() {
   return 0
 }
 
+# `dirchange_leaves` for a command that runs again (see `check_rerun_group`).
+# A loop's `for`, a function's header and a builtin that makes no directory
+# stand in front of nearly every such change, so here they do not make a
+# relative target leave: `for i in 1 2; do git status; cd tests; done` stays.
+leaves_for_rerun() {
+  local dirs_changed=${dirs_made}
+  dirchange_leaves
+}
+
 # The word as bash hands it to the program, into `unquoted`: quotes removed,
 # and a backslash dropped where it escapes the next character -- anywhere
 # outside quotes, and inside double quotes only before $, a backtick, " or \
@@ -2094,6 +2112,52 @@ eval_directory_change() {
   cmd_dir_built=0
 }
 
+# A directory change made by a trap's own action. A DEBUG, ERR, RETURN or
+# signal trap runs ahead of commands written below it (`trap 'cd /tmp' DEBUG;
+# git diff -- a .env` printed /tmp/.env), so the action is read as eval's text
+# is. An action for EXIT alone runs after every command of the string and is
+# left to the reading that has it at the end. The arguments are the words after
+# `trap`, as typed. Only a `cd`, `pushd` or `popd` written out counts here: a
+# name built at run time is left to the rule for built trap text.
+literal_names=0 # the text being read is a trap's action
+trap_text_leaves() {
+  local literal_names=1
+  word_as_run "${1-}"
+  [[ "${unquoted}" == -- ]] && shift
+  trap_runs_later "$@" || return 1
+  unquote_word "$1"
+  eval_text_leaves "${unquoted}"
+}
+
+# Whether a trap with these operands, its action first, may run its action
+# before later commands: it names a signal other than EXIT. One operand, or
+# none, only resets or lists.
+trap_runs_later() {
+  local signal
+  word_as_run "${1-}"
+  [[ "${unquoted}" == -- ]] && shift
+  for signal in "${@:2}"; do
+    unquote_word "${signal}"
+    [[ "${unquoted^^}" == @(EXIT|0) ]] || return 0
+  done
+  return 1
+}
+
+# The typed `trap`, its operands kept in `cmd_eval_text`, a \x1e after each.
+trap_directory_change() {
+  local -a trap_words=()
+  mapfile -d $'\x1e' -t trap_words < <(printf '%s' "${cmd_eval_text}")
+  # Such an action may make a link a later relative `cd` follows, so for a
+  # command that runs again it counts as one that may make a directory.
+  trap_runs_later "${trap_words[@]}" && dirs_made=1
+  trap_text_leaves "${trap_words[@]}" && return
+  # A change that stays inside still set `cmd_dir`. Clear it, as
+  # eval_directory_change does, or `trap` is not counted as a command that
+  # may make a directory (`trap 'ln -s /tmp d; cd .' DEBUG; cd d`).
+  cmd_dir=''
+  cmd_dir_built=0
+}
+
 # The text an `eval` runs, read as commands: succeeds, with `cmd_dir` and its
 # operands set, at the first one that may leave the checkout. A nested `eval`
 # hands its own operands to this again. `eval_parts` is local, so the nested
@@ -2102,7 +2166,7 @@ eval_text_leaves() {
   local text="$1"$'\n\n' i ch quote='' word='' have=0 escaped=0 redir=0 was=0
   local -a eval_parts=()
   # shellcheck disable=SC2016 # the literal `$'` is what marks an ANSI-C quote
-  if [[ "${text}" == *"\$'"* ]]; then
+  if ((!literal_names)) && [[ "${text}" == *"\$'"* ]]; then
     cmd_dir='cd'
     cmd_dir_words=('$')
     cmd_dir_raws=('$')
@@ -2202,6 +2266,9 @@ eval_command_leaves() {
       done
       eval_text_leaves "${rest}"
       return
+    elif [[ "${value}" == trap ]]; then
+      trap_text_leaves "${parts[@]:1}"
+      return
     elif [[ "${parts[0]}" =~ ${redirect_re} ]]; then
       # A redirection may come before the name (`eval '>/dev/null cd
       # /tmp'` runs the cd), so it is stepped over, and so is its target
@@ -2227,6 +2294,7 @@ eval_command_leaves() {
   case "${parts[0]}" in
   '[' | '[[') ;;
   *'$'* | *'`'* | *'{'* | *'}'* | *'*'* | *'?'* | *'['*)
+    ((literal_names)) && return 1
     # An eval whose whole text is one word built when the string runs
     # (`eval "$x"`, `eval ${x}`) holds no command to read: a later git is
     # refused for that (`EVAL_SUBST_MSG`), not as a plain directory change.
@@ -2275,11 +2343,13 @@ check_gated_command() {
   # too, for the reason given above.
   ((cmd_env_chdir && (cmd_gated || cmd_git))) && saw_env_chdir=1
   [[ "${cmd_name}" == eval ]] && eval_directory_change
+  [[ "${cmd_name}" == trap ]] && trap_directory_change
   if [[ -n "${cmd_dir}" && -z "${dir_left}" ]] && dirchange_leaves; then
     dir_left="${cmd_dir} ${cmd_dir_words[*]-}"
     dir_left_at=${idx}
     dir_left_built=${cmd_dir_built}
   fi
+  ((rerun_left_at < 0)) && [[ -n "${cmd_dir}" ]] && leaves_for_rerun && rerun_left_at=${idx}
   # A command that is no directory change and no git read of the tree may
   # make or replace a directory a later `cd` follows (see `dirchange_leaves`).
   # `git status`, `diff`, `log` and `show` as git's first word make none; a
@@ -2290,10 +2360,16 @@ check_gated_command() {
     if [[ "${cmd_name}" == git ]] && ((cmd_subst == 0)); then
       case "${cmd_sub}" in
       status | diff | log | show) ;;
-      *) dirs_changed=1 ;;
+      *) dirs_changed=1 dirs_made=1 ;;
       esac
     else
       dirs_changed=1
+      case "${cmd_subst}${cmd_name}" in
+      0for | 0select | 0true | 0: | 0read | 0'[' | 0test | 0echo | 0printf) ;;
+      # In the reading `trap_actions` starts, the trap has been read once.
+      0trap) [[ "${traps_read}" == --traps-read ]] && dirs_changed=${dirs_made} ;;
+      *) [[ "${words[idx]-}${words[idx + 1]-}" == '()' ]] || dirs_made=1 ;;
+      esac
     fi
   fi
   # `xargs` in front of a command this gate covers. Every test here reads the
@@ -2448,6 +2524,9 @@ dir_left=''   # the first directory change of this string that may leave the che
 dir_left_at=-1 # the index of the separator that ended it, so later commands can be told apart
 dir_left_built=0 # whether that change was an eval name built when the string runs
 cmd_dir_built=0
+rerun_left_at=-1 # `dir_left_at` as `leaves_for_rerun` reads the changes
+dirs_made=0 # `dirs_changed`, less the commands `leaves_for_rerun` names
+traps_read="${2-}" # --traps-read in the reading that has each trap's action at its end
 dirs_changed=0 # an earlier command of this string ran something that may make or replace a directory
 cmd_sub=''    # the first word after the name of this command, for the git reads that make no directory
 saw_gated=0   # some command of this string is one this gate covers
@@ -2455,6 +2534,7 @@ gated_words=() # 1 at each word of git or a gated prefix, from its name on
 reader_words=() # 1 at each word of a command that reads standard input back: git, shellcheck, bash -n
 saw_export=0  # some command of this string exports into every later one
 assigned_calls=() # the name of each command an assignment stands in front of
+source_texts=''   # each text `source` or `.` is handed, a line each
 reset_command
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   case "${kinds[idx]}" in
@@ -2494,6 +2574,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         dir_left="${cmd_dir} (a substitution)"
         dir_left_at=${idx}
       fi
+      [[ -n "${cmd_dir}" ]] && ((rerun_left_at < 0)) && rerun_left_at=${idx}
       cmd_stack+=("${cmd_writes} ${cmd_read} ${cmd_subst} ${cmd_heredoc} ${cmd_assign} ${cmd_bash} ${cmd_named} ${cmd_gated} ${cmd_git} ${cmd_git_name} ${cmd_xargs} ${cmd_export_no_add} ${cmd_name} ${cmd_prefix}")
       # The words eval has been given so far hold spaces, so they are kept
       # beside the stack rather than in it: `eval 'cd /tmp' "$(true)"` still
@@ -2643,6 +2724,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       # shellcheck disable=SC2016 # the literal `$'` is what marks an ANSI-C quote
       [[ "${raw_words[idx]}" == *"\$'"* || "${raw_words[idx]}" == *'$' ]] && cmd_eval_text+="\$' "
     fi
+    [[ "${cmd_name}" == trap ]] && cmd_eval_text+="${raw_words[idx]}"$'\x1e'
     case "${cmd_name}" in
     declare | typeset | local | readonly)
       [[ "${words[idx]}" == -*x* ]] && saw_export=1
@@ -3672,9 +3754,7 @@ done
 # Not seen: text this string does not hold (a file, another program's output,
 # a variable's value), a redirection after a group (`{ bash; } <<< '...'`),
 # what a function or a `case` prints into a shell, text redirected into a
-# process substitution (`echo '...' > >(bash)`), what text read by `source` or
-# `.` leaves behind for a later command (`source <(echo 'cd /tmp'); git diff
-# -- x .env`), text xargs turns into the operand of a shell (`echo '...' |
+# process substitution (`echo '...' > >(bash)`), text xargs turns into the operand of a shell (`echo '...' |
 # xargs -0 bash -c`), a shell named only inside another program's `-c` string
 # (`flock FILE -c 'exec sh'`), and a shell that a `-c` string starts with
 # quotes, a redirection or an assignment around it (`bash -c 'bash
@@ -3811,7 +3891,7 @@ close_fed_group() {
 # starts the shell somewhere else, an assignment in front of the shell
 # (`GIT_EXTERNAL_DIFF=./x bash <<< 'git diff HEAD'`), and an export.
 end_fed_command() {
-  local idx first=-1 assigned=0 sets_env=0 execs=0 k out="${fed_in[fed_depth]}" printed script='' shell_string='' text
+  local idx first=-1 assigned=0 sets_env=0 execs=0 k out="${fed_in[fed_depth]}" printed script='' shell_string='' text later
   local -a indices args=() heres=() parts=()
   [[ -n "${fed_stage[fed_depth]}${fed_extra[fed_depth]}" ]] || return
   read -r -a indices <<<"${fed_stage[fed_depth]}"
@@ -3822,6 +3902,11 @@ end_fed_command() {
     fi
     if ((first < 0)) && [[ "${kinds[idx]}" == word && "${words[idx]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then
       assigned=1
+    fi
+    # A here-document body is standard input as a here-string is.
+    if [[ -n "${heredoc_bodies[idx]-}" ]]; then
+      out+=$'\n'"${heredoc_bodies[idx]}"
+      heres+=("${heredoc_bodies[idx]}")
     fi
     if [[ "${redirects[idx]}" == '<<<' ]]; then
       word_as_run "${raw_words[idx]}"
@@ -3863,13 +3948,16 @@ end_fed_command() {
   fi
   if stdin_shell "${args[@]-}"; then
     ((fed_unread)) && refuse "${UNLISTED_PROGRAM_MSG} Here a printf format holds %n, which stores a number in a variable, or an indexed conversion, which only some printf programs read, so the text a shell reads is not worked out."
-    # A here-document body was read above as commands run here, so only a
-    # shell started somewhere else needs it again.
+    # A here-document body was also read above as commands run here, whichever
+    # command it fed, so a shell started somewhere else is held to all of them.
     for idx in "${!words[@]}"; do
       ((body_flags[idx])) && script+="${raw_words[idx]} "
     done
-    # What the shell is handed, then each here-string and each text an exec
-    # opened by itself: joined, an unmatched quote in one hides the next.
+    # One here-string or here-document with nothing else to read is already
+    # the whole of `out`; reading it twice doubles the time a long body takes.
+    ((${#heres[@]} == 1)) && [[ "${out}" == $'\n'"${heres[0]}" ]] && heres=()
+    # What the shell is handed, then each here-string, here-document body and
+    # text an exec opened by itself: joined, an unmatched quote in one hides the next.
     for text in "${out}" "${heres[@]}" "${fed_exec[@]}"; do
       if command_moves_directory "${indices[@]}" && mentions_gated_command "${text} ${script}"; then
         refuse "${DIRCHANGE_MSG}"
@@ -3881,6 +3969,17 @@ end_fed_command() {
         [[ -n "${dir_left}" ]] && ((first > dir_left_at)) && refuse "${DIRCHANGE_MSG}"
         ((saw_export)) && refuse "${GATED_EXPORT_MSG}"
         refuse_if_refused_alone "${args[0]}" "${text}"
+      fi
+      # source runs the text in this shell, so what it exports, sets or
+      # changes directory to reaches the rest of the string: the text is read
+      # with a harmless git command after it. A function or trap it defines
+      # also runs after a change written below the `source`, so when the
+      # string has one that leaves, the text is read with `cd /` after it too.
+      if [[ "${args[0]}" == source || "${args[0]}" == . ]] && mentions_gated_command "${command_string}"; then
+        source_texts+="${text}"$'\n'
+        later=$'\n''git status'
+        [[ -n "${dir_left}" ]] && later+=$'\n''cd /'
+        refuse_if_refused_alone "${args[0]}" "${text}${later}"
       fi
     done
   fi
@@ -4592,6 +4691,33 @@ push_group() {
   fn_def_name=''
 }
 
+# Refuses when the group at $1 runs git or a gated prefix again after a
+# directory change written later: a loop's next pass follows a change inside
+# the loop (`for i in 1 2; do git diff -- a .env; cd /tmp; done`), and a
+# function's body follows any change after its start, since a later call runs
+# it (`f() { git diff -- a .env; }; cd /tmp; f`). A gated command after the
+# change was refused where it stands, so the first change is enough. Whether
+# the function is called again is not weighed.
+check_rerun_group() {
+  local k shell=0 text=0 runs=${group_writes[$1]}
+  ((rerun_left_at > group_starts[$1])) || return
+  # Git in the text of a shell the group starts (`bash -c 'git diff'`), or that
+  # `source` or `.` is fed (`source /dev/stdin <<< 'git diff'`), is one quoted
+  # word, which marks no group. The text can be written before the name that
+  # reads it (`echo 'git diff' | source /dev/stdin`), so each is looked for on
+  # its own.
+  for ((k = group_starts[$1]; k < idx && !runs; k++)); do
+    [[ "${words[k]##*/}" == @(bash|sh|dash|ksh|zsh) || "${words[k]}" == @(source|.) ]] && shell=1
+    mentions_gated_command "${words[k]}" && text=1
+    ((shell && text)) && runs=1
+  done
+  ((runs)) || return
+  if [[ "${group_kinds[$1]}" == @(for|select|while|until) ]] && ((rerun_left_at <= idx)); then
+    refuse "${DIRCHANGE_MSG}"
+  fi
+  [[ -z "${fn_body_names[group_starts[$1]]}" ]] || refuse "${DIRCHANGE_MSG}"
+}
+
 # Ends the innermost open group whose kind is one of the space-separated
 # kinds in $1, and every group opened inside it, and keeps what it was in
 # `closed_kind`, `closed_writes` and `closed_reads`. A closer with no such
@@ -4610,6 +4736,7 @@ pop_group() {
       ((closed_reads)) && fn_reads+="${fn_body_names[group_starts[p]]} "
     fi
     while ((${#group_kinds[@]} > p)); do
+      check_rerun_group $((${#group_kinds[@]} - 1))
       unset 'group_kinds[-1]' 'group_starts[-1]' 'group_writes[-1]' 'group_reads[-1]' 'case_states[-1]'
     done
     return
@@ -4728,7 +4855,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         group_command=0
         if [[ "${closed_kind}" == '$' ]]; then
           closed_kind=''
-        elif [[ "${closed_kind}" == '(' && "${#group_kinds[@]}" -gt 0 && "${group_kinds[-1]}" == for ]]; then
+        elif [[ "${closed_kind}" == '(' && "${#group_kinds[@]}" -gt 0 && "${group_kinds[-1]}" == for ]] &&
+          ((top_start == group_starts[-1] + 1)); then
           # The `))` that ends a `for ((...))` header: the body, a `do` or a
           # `{` (optionally after a `;`), follows where a command name stands.
           closed_kind=''
@@ -4851,6 +4979,11 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   if [[ -n "${closed_kind}" ]] && ((closed_writes || closed_reads)); then
     check_group_redirections $((idx + 1)) 1
   fi
+done
+# A group still open here: `for i in 1 2; { ...; }` ends with its brace, and
+# the pass above closes only that.
+for ((g = 0; g < ${#group_kinds[@]}; g++)); do
+  check_rerun_group "${g}"
 done
 
 # An `exec` that opens a file for the shell itself. `exec <.env` makes the
@@ -5170,6 +5303,13 @@ shell_allexport_re='[[:space:]]-([A-Za-z]*a|[A-Za-z]*o[[:space:]]+allexport)'
 # A trap's action runs later, with whatever has been exported by then, so an
 # export on either side of the trap reaches it: `trap 'git diff HEAD' EXIT;
 # export GIT_EXTERNAL_DIFF=./x` ran ./x as the shell closed.
+# An action that sets a variable may call a function with it (see below).
+trap_assigns_re='(^|[^A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*\+?='
+# One that changes directory may call a function defined above it
+# (`trap 'cd /tmp; f' EXIT`), so it is kept too.
+trap_moves_re='(^|[^A-Za-z0-9_])(cd|pushd|popd)([^A-Za-z0-9_]|$)'
+trap_actions='' # each trap's action that is read again, a line each
+trap_texts=''   # every trap's action, a line each
 if mentions_gated_command "${command_string}"; then
   trap_action='' # what the trap of this command runs, its first operand
   export_name='' # eval, trap or shopt, when this command is one
@@ -5185,6 +5325,11 @@ if mentions_gated_command "${command_string}"; then
         export_text="${export_text//$'\\\n'/}"
         [[ "${export_text}" =~ ${text_exports_re} ]] && refuse "${GATED_EXPORT_MSG}"
         ((saw_export)) && refused_with_export "${trap_action}" && refuse "${GATED_EXPORT_MSG}"
+        trap_texts+="${trap_action}"$'\n'
+        if mentions_gated_command "${trap_action}" || [[ "${trap_action}" =~ ${trap_assigns_re} ||
+          "${trap_action}" =~ ${trap_moves_re} ]]; then
+          trap_actions+="${trap_action}"$'\n'
+        fi
       elif [[ "${export_text}" =~ ${shell_options_re} ]]; then
         # The export stays in that shell, so with -c only its own text is read
         # for a gated command.
@@ -5237,17 +5382,55 @@ fi
 # command anywhere in it counts, in the body or not, as for a typed export.
 # A string that exports is not read again: the export rules above have decided
 # it, and the second reading is such a string, so it does not start a third.
-# Not seen: a function defined in an earlier Bash call, and a call written
-# inside a trap's action.
+# `NAME=value exit` hands the setting to an EXIT trap's action the same way,
+# and `NAME=value source FILE` to a RETURN trap's. A function or trap that
+# `source` text defines counts like one typed in the string. A trap whose
+# action names a function the string defines counts too: the function may run
+# a gated command (`trap f EXIT`).
+# Not seen: a function defined in an earlier Bash call, and an assigned call
+# written inside `source` text.
 calls_function=0
-for name in "${assigned_calls[@]}"; do
-  for ((idx = 0; idx < ${#words[@]}; idx++)); do
-    [[ "${words[idx]}" == "${name}" ]] || continue
-    ((idx > 0)) && [[ "${words[idx - 1]}" == function ]] && calls_function=1
-    [[ "${words[idx + 1]-}${words[idx + 2]-}" == '()' ]] && calls_function=1
+has_trap=0
+[[ -n "${trap_actions}" || "${source_texts}" =~ (^|[^A-Za-z0-9_])trap[[:space:]] ]] && has_trap=1
+spelled_string="${command_string//[\"\'\\]/}"
+# Whether the string, or `source` text in it, defines a function of this name.
+string_defines() {
+  local at
+  [[ "${source_texts}" =~ (^|[^A-Za-z0-9_])"$1"[[:space:]]*\([[:space:]]*\) ]] && return 0
+  [[ "${source_texts}" =~ (^|[^A-Za-z0-9_])function[[:space:]]+"$1"([^A-Za-z0-9_]|$) ]] && return 0
+  for ((at = 0; at < ${#words[@]}; at++)); do
+    [[ "${words[at]}" == "$1" ]] || continue
+    ((at > 0)) && [[ "${words[at - 1]}" == function ]] && return 0
+    [[ "${words[at + 1]-}${words[at + 2]-}" == '()' ]] && return 0
   done
+  return 1
+}
+# Only an assigned `exit` or `source` asks whether there is a trap.
+if ((!has_trap)) && [[ " ${assigned_calls[*]} " == *' '@(exit|source|.)' '* ]]; then
+  # The words of each action, split where the shell ends a word, then again
+  # with quote marks and backslashes removed: `\f` and `f""oo` call f and foo.
+  IFS=$' \t\n;&|(){}<>"\'' read -r -d '' -a trap_words <<<"${trap_texts}"$'\n'"${trap_texts//[\"\'\\]/}"
+  for name in "${trap_words[@]}"; do
+    string_defines "${name}" && has_trap=1
+  done
+fi
+for name in "${assigned_calls[@]}"; do
+  [[ "${name}" == exit ]] && ((has_trap)) && calls_function=1
+  [[ "${name}" == @(source|.) && "${spelled_string,,}" == *return* ]] && ((has_trap)) && calls_function=1
+  string_defines "${name}" && calls_function=1
 done
 ((calls_function && !saw_export)) && refused_with_export "${command_string}" && refuse "${GATED_ENV_MSG}"
+
+# A trap's action runs after commands written below it, in the directory they
+# left the shell in: `trap 'git diff -- a .env' EXIT; cd /tmp` printed
+# /tmp/.env. So the string is read again with each action at its end, which
+# also shows a call there of a function the string defines (`trap 'NAME=value
+# f' EXIT`). The argument keeps that reading from starting another.
+if [[ -n "${trap_actions}" && "${traps_read}" != --traps-read ]]; then
+  reason="$(jq -nc --arg c "${command_string}"$'\n'"${trap_actions}" '{tool_name: "Bash", tool_input: {command: $c}}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget --traps-read 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: reading the action of a trap failed}"
+fi
 
 # env -C in front of git or an allow-listed command (see `check_gated_command`).
 ((saw_env_chdir)) && refuse "${DIRCHANGE_MSG}"

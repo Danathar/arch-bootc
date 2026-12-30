@@ -430,10 +430,16 @@ must be described as such.
   track git's environment surface and then ShellCheck's and then the loader's,
   and the name it forgets is the hole.
   The same goes for a setting in front of a call to a function the string
-  defines, since every command in the body inherits it (`f() { git diff HEAD;
-  }; NAME=value f`). As with an `export`, a gated command anywhere in the
-  string counts. A function defined in an earlier Bash call, and a call
-  written inside a trap's action, are not seen.
+  defines, since every command in the body inherits it (`f() { git diff
+  HEAD; }; NAME=value f`). As with an `export`, a gated command anywhere in
+  the string counts, a call written inside a trap's action included, and so
+  does `NAME=value exit` beside a trap, whose action inherits the setting,
+  and `NAME=value source FILE` (or `.`) beside a `RETURN` trap. A trap whose
+  action is only a call of a function the string defines counts too. A
+  function or trap that `source` text defines counts the same way. Not seen:
+  a function defined in an earlier Bash call, an assigned call or `exit`
+  written inside `source` text or an `eval`'s `exit`, and a `DEBUG` trap,
+  which also inherits the setting in front of an `eval`.
 
   *An `export` in another command of the same string.* Bash applies it to
   every later command, so the gated command carries no assignment for a
@@ -542,7 +548,19 @@ must be described as such.
   `cd` left it: `cd /tmp && sh -c 'git diff -- x .env'`, `pushd /tmp; bash -c
   '...'`, `cd /tmp && eval 'git diff -- x .env'`. The cost is that a command
   after such a `cd` that names git only as data (`cd /tmp && ls 'git log'`) is
-  refused too. A `cd`, `pushd` or `popd` inside the string an `eval` runs counts as well,
+  refused too. A change written after the git command counts when that command
+  runs again or later: in the same loop (`for i in 1 2; do git diff -- x .env;
+  cd /tmp; done`), in a function's body (`f() { git diff -- x .env; }; cd /tmp;
+  f`, whether or not `f` is called after it), or in a trap's action (`trap 'git
+  diff -- x .env' EXIT; cd /tmp`), including a function that action calls after
+  changing directory itself (`trap 'cd /tmp; f' EXIT`).
+  A `cd`, `pushd` or `popd` written out in a trap's own action counts as a
+  change for the commands below the `trap` (`trap 'cd /tmp' DEBUG; git diff
+  -- x .env`), unless the trap is for `EXIT` alone, which runs after all of
+  them. Such a trap may also make a link, so for a command that runs again a
+  relative `cd` after it counts as leaving (`trap 'ln -s /tmp d' DEBUG; cd
+  d; f`).
+  A `cd`, `pushd` or `popd` inside the string an `eval` runs counts as well,
   since eval runs it in the same shell (`eval 'cd /tmp'; git diff -- x .env`):
   the string is read as commands of its own, split at each unquoted separator
   or newline and into words at unquoted blanks, and a reserved word, prefix
@@ -929,7 +947,7 @@ must be described as such.
   passes (`printf 'git log -1\n' | sh`), and so does text for a shell that has
   a program of its own (`echo ... | bash check.sh`). Text the string does not
   hold (a file, another program's output, a variable's value) cannot be read
-  here, and a here-string after a group (`{ bash; } <<< '...'`) and what a
+  here, and a here-string or here-document after a group (`{ bash; } <<< '...'`) and what a
   function or a `case` prints into a shell are not followed. Neither is text
   redirected into a process substitution (`echo ... > >(bash)`), text `xargs`
   makes the operand of a shell (`... | xargs -0 bash -c`), a shell named
@@ -943,15 +961,23 @@ must be described as such.
   diff`) is refused as one typed in front of the command.
   The `source` and `.` builtins run such text in the current shell, so
   `source <(echo '...')` and `. /dev/stdin <<< '...'` are read the same way
-  (#888). So is a script path under `/dev` or `/proc` that names an open
+  (#888). A here-document body such a shell, `source` or `.` is fed is read as
+  a here-string is, line by line as typed, without the tabs `<<-` strips; the
+  backslashes bash removes from a body with an unquoted delimiter are left in.
+  So is a script path under `/dev` or `/proc` that names an open
   descriptor, extra slashes and dots included (`source /dev/fd/3 3<<< '...'`, `bash /dev//stdin <<< '...'`).
   An `exec` with no command leaves the text it opens to every later command, so
   that text is read with each later shell, `source` or `.` as well
   (`exec 3<<< '...'; bash <&3`, `exec {fd}<<< '...'; source /dev/fd/$fd`,
   #894). Each text opened that way is read on its own. Harmless text still
   passes.
-  What that text leaves behind for a later command, such as a
-  directory change or an export, is not followed. An assignment in front of a
+  What `source` text leaves behind for the rest of the string, such as a
+  directory change or an export, is followed: the text is read again with a
+  harmless git command after it, wherever in the string git stands
+  (`source /dev/stdin <<< 'cd /tmp'; git diff -- x .env`). When the string has a
+  directory change that may leave the checkout, the text is also read with one
+  after it, since a function or trap it defines can run after that change
+  (`source /dev/stdin <<< 'f() { git diff -- x .env; }'; cd /tmp; f`). An assignment in front of a
   shell, or an export in the string, reaches the commands of the shell's `-c`
   string too, so `NAME=value bash -c 'git diff HEAD'` is refused, while
   `NAME=value bash -c 'bash check.sh'` still passes. The hook reads every
