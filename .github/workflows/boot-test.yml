@@ -220,8 +220,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf skopeo jq xorriso openssl openssh-client
 
       # The disk ends up holding two deployments, and podman's storage holds the
-      # older image until the install is done. Whether that fits for kde is what
-      # the numbers printed here are for.
+      # older image until the install is done. That fits for kde with room to
+      # spare. The numbers printed here show how much is left if it stops fitting.
       - name: Put the disk file on the larger disk
         run: |
           set -euo pipefail
