@@ -211,6 +211,10 @@ if ((settings_readable)); then
     'f() { git diff -- a .env; }; trap '\''popd; f'\'' 0' \
     'trap '\''cd /tmp'\'' DEBUG; git diff -- a .env' \
     'trap -- '\''cd /tmp'\'' debug; git diff -- a .env' \
+    'trap '\''--'\'' '\''cd /tmp'\'' DEBUG; git diff -- a .env' \
+    'trap \-- '\''cd /tmp'\'' DEBUG; git diff -- a .env' \
+    'trap $'\''--'\'' '\''cd /tmp'\'' DEBUG; git diff -- a .env' \
+    'eval '\''trap "--" "cd /tmp" DEBUG'\''; git diff -- a .env' \
     'trap '\''cd /tmp'\'' USR1; kill -USR1 $$; git diff -- a .env' \
     'trap '\''cd /tmp'\'' EXIT ERR; false; git diff -- a .env' \
     'builtin trap '\''pushd /tmp'\'' DEBUG; git diff -- a .env' \
@@ -244,6 +248,7 @@ if ((settings_readable)); then
     'f() { git status; }; trap '\''rm -f x'\'' EXIT; FOO=1 exit' \
     'f() { git status; }; trap '\''ln -s /tmp d'\'' EXIT; cd scripts; f' \
     'f() { git status; }; trap -- '\''rm -f x'\'' EXIT; cd scripts; f' \
+    'f() { git status; }; trap '\''--'\'' '\''rm -f x'\'' EXIT; cd scripts; f' \
     'trap '\''git log -1'\'' EXIT; make' \
     'trap '\''n=1'\'' EXIT; git log -1' \
     'source /dev/stdin <<< '\''echo hi'\''; git log -1' \

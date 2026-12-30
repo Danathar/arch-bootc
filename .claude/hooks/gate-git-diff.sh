@@ -2122,7 +2122,8 @@ eval_directory_change() {
 literal_names=0 # the text being read is a trap's action
 trap_text_leaves() {
   local literal_names=1
-  [[ "${1-}" == -- ]] && shift
+  word_as_run "${1-}"
+  [[ "${unquoted}" == -- ]] && shift
   trap_runs_later "$@" || return 1
   unquote_word "$1"
   eval_text_leaves "${unquoted}"
@@ -2133,7 +2134,8 @@ trap_text_leaves() {
 # none, only resets or lists.
 trap_runs_later() {
   local signal
-  [[ "${1-}" == -- ]] && shift
+  word_as_run "${1-}"
+  [[ "${unquoted}" == -- ]] && shift
   for signal in "${@:2}"; do
     unquote_word "${signal}"
     [[ "${unquoted^^}" == @(EXIT|0) ]] || return 0
