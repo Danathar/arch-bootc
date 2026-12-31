@@ -40,10 +40,10 @@ instead.
 ## Why it matters here
 
 Every other gate in this repository sits behind a pull request: the shell suite,
-the invariants, ShellCheck, the three-flavor build, zizmor, and the
+the invariants, ShellCheck, the four-flavor build, zizmor, and the
 [review rubric](review-rubric.md). Nothing made anyone open one. A push to
 `main` that touches anything outside `build.yml`'s `push` ignore list starts
-that workflow, which builds all three flavors, signs them with `SIGNING_SECRET`
+that workflow, which builds all four flavors, signs them with `SIGNING_SECRET`
 and publishes them, and every installed machine takes that image on its next
 `bootc upgrade`.
 
@@ -103,7 +103,7 @@ job belongs here unless every pull request gets it.
   `Shell tests and coverage`, so a pull request that adds a ShellCheck warning
   cannot merge even though this check is not required.
 - `Build and push image` runs only in `build.yml`, and its matrix reports it as
-  `Build and push image (base)`, `(kde)` and `(xfce)`.
+  `Build and push image (base)`, `(kde)`, `(xfce)` and `(gnome)`.
 - `Mutation check (changed lines)` runs only in `build.yml`, so a
   documentation pull request never gets it. It is advisory as well: a change
   that touches no gated script gives it nothing to check.

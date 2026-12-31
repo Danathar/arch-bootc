@@ -2,26 +2,29 @@
 
 ## Current Customizations In This Repo
 
-This repo already includes the following opinionated changes. Two full
-desktop flavors are built — `kde` (KDE Plasma) and `xfce` (Xfce) — sharing
-everything below except where a flavor is called out.
+This repo already includes the following opinionated changes. Three full
+desktop flavors are built: `kde` (KDE Plasma), `xfce` (Xfce) and `gnome`
+(GNOME). They share everything below except where a flavor is called out.
 
 **Desktop & graphics**
-- Graphical login by default: Plasma Login Manager (`kde`) or LightDM (`xfce`)
+- Graphical login by default: Plasma Login Manager (`kde`), LightDM (`xfce`) or GDM (`gnome`)
 - Full desktop application suite: `kde-applications-meta`/`plasma-meta`
-  (`kde`), or the `xfce4`/`xfce4-goodies` groups plus the GTK companions a
+  (`kde`), the `xfce4`/`xfce4-goodies` groups plus the GTK companions a
   full desktop needs — NetworkManager applet, Blueman, a PolicyKit agent, and
-  a PipeWire/PulseAudio panel plugin (`xfce`)
+  a PipeWire/PulseAudio panel plugin (`xfce`), or every package in the
+  `gnome`/`gnome-extra` groups (`gnome`)
 - Vulkan and Mesa drivers (`vulkan-radeon`, `vulkan-intel`, `vulkan-mesa-layers`, `libva-intel-driver`, `libva-mesa-driver`)
 - Essential fonts (`noto-fonts`, `noto-fonts-emoji`, `noto-fonts-cjk`)
 - `gvfs`, `gvfs-mtp`, and `udisks2` for Thunar automount/trash/phone support, plus `system-config-printer` (`xfce`)
 - KDE PIM/Akonadi dependencies included (`mariadb`, `packagekit-qt6`) (`kde`)
-- `xdg-desktop-portal-gtk` installed as the portal backend (`xfce`); KDE already gets both `xdg-desktop-portal-kde` and `-gtk` via `plasma-meta`
-- `systemd-networkd-wait-online.service` disabled to avoid startup delays (both flavors use NetworkManager)
+- `xdg-desktop-portal-gtk` installed as the portal backend (`xfce`); KDE already gets both `xdg-desktop-portal-kde` and `-gtk` via `plasma-meta`, and GNOME gets `xdg-desktop-portal-gnome` via the `gnome` group
+- Screen sharing, file sharing and media sharing over the network are installed but off until you turn them on, by an image preset (`gnome`)
+- No key for the braille display service is shipped, because one made during the build would be the same on every machine. To use a braille display, run `sudo brltty-genkey` and add your user to the brlapi group (`gnome`)
+- `systemd-networkd-wait-online.service` disabled to avoid startup delays (every flavor uses NetworkManager)
 
 **Media & applications**
 - GStreamer media codecs (`gst-plugins-*`, `gst-libav`)
-- `distrobox`, `flatpak`, and `firefox` installed; `konsole` (`kde`) or `xfce4-terminal` (`xfce`, via the `xfce4` group) as the terminal
+- `distrobox`, `flatpak`, and `firefox` installed; `konsole` (`kde`), `xfce4-terminal` (`xfce`, via the `xfce4` group) or `gnome-console` (`gnome`, via the `gnome` group) as the terminal
 - Flathub remote pre-configured system-wide (vendored into the image at build time, not fetched over the network during the build)
 - Homebrew integration via `ublue-os/brew` (pre-configured to extract on first boot for UID 1000)
 
@@ -43,7 +46,7 @@ everything below except where a flavor is called out.
 **System, security & CLI**
 - Root has a default password (`changeme`), expired so it must be changed on
   first use, and reachable **only from a physical console** — SSH
-  (`PermitRootLogin prohibit-password`) and both display managers refuse it.
+  (`PermitRootLogin prohibit-password`) and every display manager refuses it.
   See [First Boot](first-boot.md).
 - `sudo` installed, with `wheel` group members granted password-prompted sudo via `/etc/sudoers.d/10-wheel`
 - `cloud-init` installed and enabled, pinned to the NoCloud datasource, for seeding an admin user automatically on bare-metal installs without console access
@@ -54,8 +57,8 @@ everything below except where a flavor is called out.
 - `qemu-guest-agent` installed for host-driven VM access (udev-activated only when run under QEMU/libvirt)
 - `nano` removed from the image
 - `base-devel` is **not** shipped in the final image. `bootc` is compiled from source during the build (see below), but only `rust make go-md2man elfutils clang` are installed for that and removed again by name in the same layer — see [installation.md](installation.md#customizing-the-build-aur-packages) if you need a compiler toolchain for a local package build
-- Container images pulled from this repo's own published repositories (`ghcr.io/danathar/arch-bootc-base`, `ghcr.io/danathar/arch-bootc-kde`, `ghcr.io/danathar/arch-bootc-xfce`) require a valid cosign signature; every other repository, including the owner's other projects in the same ghcr.io/danathar account, is unrestricted. See [ci-cd.md](ci-cd.md) if you fork this repo.
-- Local `just build-containerfile` / `build-base` / `build-xfce` (aliases for `just build-flavor kde/base/xfce`) use `--security-opt label=disable` for more reliable rebuilds
+- Container images pulled from this repo's own published repositories (`ghcr.io/danathar/arch-bootc-base`, `ghcr.io/danathar/arch-bootc-kde`, `ghcr.io/danathar/arch-bootc-xfce`, `ghcr.io/danathar/arch-bootc-gnome`) require a valid cosign signature; every other repository, including the owner's other projects in the same ghcr.io/danathar account, is unrestricted. See [ci-cd.md](ci-cd.md) if you fork this repo.
+- Local `just build-containerfile` / `build-base` / `build-xfce` / `build-gnome` (aliases for `just build-flavor kde/base/xfce/gnome`) use `--security-opt label=disable` for more reliable rebuilds
 
 ## Upstream Bootcrew Compatibility Work (Why This Image Works)
 

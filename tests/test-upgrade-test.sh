@@ -267,7 +267,7 @@ assert_equal "--help says how to call it and what it needs" \
   "Usage: upgrade-test.sh --image REF:TAG --flavor FLAVOR [--work DIR]
 
 Install the newest older build of REF, upgrade it to REF:TAG in a VM and check it.
-FLAVOR is base, kde or xfce. DIR (default ./upgrade-test) needs room for the disk.
+FLAVOR is base, kde, xfce or gnome. DIR (default ./upgrade-test) needs room for the disk.
 Needs sudo, podman, skopeo, jq, xorriso, openssl, ssh, OVMF, QEMU and /dev/kvm." "${output}"
 
 output="$(run_upgrade -- --image)"

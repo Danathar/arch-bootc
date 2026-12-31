@@ -340,7 +340,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavor: [base, kde, xfce]
+        flavor: [base, kde, xfce, gnome]
     # The signing key lives in the `production-signing` environment, whose
     # deployment branch rule admits only `main`. GitHub hands over its secrets
     # by the ref the job runs on, not by what this file says, so a branch
@@ -361,10 +361,10 @@ jobs:
             echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}"
             echo "IMAGE_NAME=${IMAGE_NAME,,}-${{ matrix.flavor }}"
           } >> "${GITHUB_ENV}"
-          # Shared buildah layer-cache repo. All 3 flavors share the same
+          # Shared buildah layer-cache repo. All 4 flavors share the same
           # base-core stage and buildah's --cache-from/--cache-to key cache
           # entries by content digest (not by this repo path), so one shared
-          # repo lets any flavor's cache push benefit the other two instead
+          # repo lets any flavor's cache push benefit the others instead
           # of each flavor keeping its own separate, less-populated cache.
           echo "CACHE_IMAGE=${IMAGE_REGISTRY,,}/buildcache" >> "${GITHUB_ENV}"
 
@@ -846,7 +846,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavor: [base, kde, xfce]
+        flavor: [base, kde, xfce, gnome]
 
     permissions:
       # `contents: read` is new alongside `packages: write`: the prune step is
@@ -873,7 +873,7 @@ jobs:
           echo "IMAGE_NAME=${REPO_NAME,,}" >> "${GITHUB_ENV}"
 
       # This workflow pushes `latest`, `latest.YYYYMMDD` and `YYYYMMDD` for
-      # every one of the 3 flavors on every publish (daily via the schedule
+      # every one of the 4 flavors on every publish (daily via the schedule
       # trigger, plus pushes to main), forever, with nothing removing
       # old versions. The script removes untagged versions, keeps the N
       # most-recently-created tagged images (signatures and untagged versions
@@ -898,7 +898,7 @@ jobs:
       # the package's own "Manage Actions access" setting (Package settings on
       # ghcr.io, not this repo's Settings) to grant this repository the Admin
       # role before GITHUB_TOKEN can *delete* versions. Set that once per
-      # package (arch-bootc-base/-kde/-xfce) before this job can succeed.
+      # package (arch-bootc-base/-kde/-xfce/-gnome) before this job can succeed.
       - name: Delete old ${{ matrix.flavor }} package versions
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1041,9 +1041,9 @@ assert_equal "the build job's prepare step writes exactly the variables its late
   "IMAGE_REGISTRY IMAGE_NAME CACHE_IMAGE" \
   "$(cut -d= -f1 "${BUILD_ENV_FILE}" | tr '\n' ' ' | sed 's/ $//')"
 
-# One shared cache repository for all three flavors is the documented intent of
+# One shared cache repository for all flavors is the documented intent of
 # the body's own comment. Per-flavor cache repos would still build, just with
-# each flavor's cache missing the other two's base-core layers.
+# each flavor's cache missing the others' base-core layers.
 assert_equal "every flavor shares one layer-cache repository" \
   "ghcr.io/danathar/buildcache" "$(printf '%s' "${cache_images}" | sort -u | tr -d '\n')"
 

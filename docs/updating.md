@@ -27,7 +27,7 @@ was installed by an older version of the quickstart script or of the
 installation page. It follows one fixed build and never finds an update. Run
 `sudo bootc switch` once with the same image name that `bootc status` shows,
 replacing `@sha256:...` with `:latest`, and reboot. Keeping the name keeps your
-flavor (KDE, Xfce or base). If it stops with
+flavor (KDE, Xfce, GNOME or base). If it stops with
 `Target image has the same fs-verity digest`, the machine already runs the
 newest build; run it again after the next build is published.
 

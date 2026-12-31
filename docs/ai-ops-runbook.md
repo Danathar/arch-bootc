@@ -67,7 +67,7 @@ means more than it says.
    look at those too ([Renovate automerge went wrong](#renovate-automerge-went-wrong)).
 3. Work out what did *not* happen. `build_push` needs `lint` and `test`, so a red
    `lint` or `test` means no image was built or published by that run. A red
-   `build_push` for one flavor does not stop the other two: the matrix has
+   `build_push` for one flavor does not stop the other three: the matrix has
    `fail-fast: false`, so the flavors can end the day on different builds.
 4. Fix it with a pull request. Do not push to `main`, turn the failing check off,
    or re-run the workflow: a re-run is an Actions write and needs consent even
@@ -75,8 +75,8 @@ means more than it says.
 
 ## `.github/workflows/build.yml`
 
-Six jobs: `lint`, `test`, `mutation` (advisory, pull requests only), `build_push` (three flavors), `cleanup_packages`
-(three flavors, `main` only) and `cleanup_buildcache` (`main` only). Pull-request builds skip rechunk, push and sign, so
+Six jobs: `lint`, `test`, `mutation` (advisory, pull requests only), `build_push` (four flavors), `cleanup_packages`
+(four flavors, `main` only) and `cleanup_buildcache` (`main` only). Pull-request builds skip rechunk, push and sign, so
 a green PR means the image builds and boots once in a VM, not that it installs or upgrades
 ([AGENTS.md](../AGENTS.md#review-ci-and-publication)).
 
@@ -126,7 +126,7 @@ Three jobs, one checking step each. Each can go red with no commit at all, so
 | `signatures` | `Verify the published image against cosign.pub` | A flavor's `latest` no longer verifies for an anonymous pull | Check the `Sign container image` step of the latest `main` build, then `cosign.pub` against the signing key. Do not rotate the key to fix it ([ci-cd.md](ci-cd.md#rotating-the-signing-key)) |
 
 The `signatures` matrix has `fail-fast: false`: a red flavor does not hide the
-other two, so check all three before concluding which one broke. A pass says the
+other three, so check all four before concluding which one broke. A pass says the
 signature verifies; it does not say the image boots.
 
 ## `.github/workflows/zizmor.yaml`

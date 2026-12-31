@@ -27,6 +27,7 @@ body:
         - base
         - kde
         - xfce
+        - gnome
         - Development workflow only
     validations:
       required: true

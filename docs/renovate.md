@@ -5,7 +5,7 @@ Renovate watches the pinned versions in `Containerfile` and under `.github/workf
 every workflow there pins at least one action — opens a PR when something newer exists, and
 merges it. Renovate's own merge waits for every check, the image builds included. The hive
 does not: it merges as soon as the one required check, `Shell tests and coverage`, is green.
-So an update can merge while the three `Build and push image` checks are still running, and
+So an update can merge while the four `Build and push image` checks are still running, and
 one of them can fail after the merge. A failed build leaves the published image (`latest`)
 unchanged, because nothing is pushed or signed unless the build succeeds.
 
@@ -130,8 +130,8 @@ this config where automerge is deliberately not the whole story.
 
 ## What is *not* tracked
 
-`packages-base.txt`, `packages-kde.txt` and `packages-xfce.txt` carry **no version
-constraints**, and the `Containerfile` runs `pacman -Syu`, a full system upgrade. Every build
+`packages-base.txt`, `packages-kde.txt`, `packages-xfce.txt` and `packages-gnome.txt` carry
+**no version constraints**, and the `Containerfile` runs `pacman -Syu`, a full system upgrade. Every build
 therefore installs whatever Arch ships that day.
 
 This is deliberate — Arch is a rolling distro and Renovate has no pacman datasource — but it
@@ -167,8 +167,8 @@ needs a newer host setup.
 2. **It creates a branch** — `renovate/<something>` — containing just the version bump.
 3. **It opens a PR immediately.** It does *not* wait for a build first. The PR is open and
    visibly "unchecked" for roughly the length of a build.
-4. **`build.yml` triggers on the PR** and compiles all three flavors (`base`, `kde`, `xfce`)
-   in parallel — three check runs, around 20 minutes.
+4. **`build.yml` triggers on the PR** and compiles all four flavors (`base`, `kde`, `xfce`, `gnome`)
+   in parallel: four check runs, around 20 minutes.
    On PRs the workflow *only builds*: the rechunk, push-to-GHCR and cosign steps are gated to
    non-PR events, so nothing is published from a PR.
 5. **On a later Renovate run**, it looks at the PR's status. Green → it squash-merges. Red or
@@ -184,7 +184,7 @@ Step 5 is the important one: **Renovate or the hive does the merging, not GitHub
 ## What merges automatically
 
 Almost all of it (`digest`, `pin`, `pinDigest`, `patch`, `minor` and `major`) is squash-merged.
-Renovate does the merge once every check is green, the three build checks included.
+Renovate does the merge once every check is green, the four build checks included.
 
 There are three exceptions. First, a **major** version bump of `bootc-dev/bootc` never automerges, regardless
 of build status. The PR build only proves the Containerfile still compiles bootc and passes
@@ -205,7 +205,7 @@ with each release.
 
 Every PR that Renovate would automerge also carries the `hive-review` label, which lets the hive
 merge it as soon as its one required check, `Shell tests and coverage`, is green, instead of
-waiting for the image builds or for Renovate's next run. So the three `Build and push image`
+waiting for the image builds or for Renovate's next run. So the four `Build and push image`
 checks may still be running when the hive merges, or may fail after it. Renovate's own
 automerge, which does wait for them, stays as the fallback. The rules for all three exceptions set
 `"labels": []`, because a later rule's `labels` replaces the earlier value, so those PRs get no
@@ -217,7 +217,7 @@ a red build on `main` and publishes nothing, so `latest` stays on the previous i
 later build succeeds. Where Renovate does the merge, the PR build is the gate, and it is worth
 knowing precisely what that proves and what it does not:
 
-- ✅ The image **compiles** for all three flavors.
+- ✅ The image **compiles** for all four flavors.
 - ✅ Each flavor **boots** once in a VM, from a read-only root.
 - ❌ It is **not installed or upgraded**. A change that boots there but breaks installed first
   boot or `bootc upgrade` will merge.
@@ -268,7 +268,7 @@ Both guards must stay in place, or be replaced together — see below.
 
 ### If you ever want instant merges
 
-Add the three `Build and push image (base|kde|xfce)` checks to the ruleset's required checks,
+Add the four `Build and push image (base|kde|xfce|gnome)` checks to the ruleset's required checks,
 then set `platformAutomerge: true` and enable `allow_auto_merge` on the repo. That makes native
 auto-merge safe *and* immediate, because GitHub now has real checks to gate on. Give
 documentation-only pull requests those checks first: `build.yml` skips them, so as the
@@ -386,7 +386,7 @@ this fork's.
 
 **`rebaseWhen` must not be `"never"`.** It is set to `"conflicted"`, which rebases a PR only
 when it actually conflicts — keeping rebuild churn low, since each rebase costs a ~20 minute
-three-flavor build. The `main` ruleset also requires an up-to-date branch
+four-flavor build. The `main` ruleset also requires an up-to-date branch
 (`strict_required_status_checks_policy`), so a Renovate branch that is behind `main` gets updated
 before it merges; `rebaseWhen` stays `"conflicted"` because it controls when Renovate itself
 rebases, not when GitHub allows the merge.

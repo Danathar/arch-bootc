@@ -1174,7 +1174,7 @@ assert_contains "chunkah's output is folded into a log group" "${output}" \
   "::group::Rechunking ${RECHUNK_IMAGE_NAME}:latest"
 assert_contains "the log group is closed" "${output}" "::endgroup::"
 
-# Three flavors build in parallel from one workflow and each writes an OCI
+# Four flavors build in parallel from one workflow and each writes an OCI
 # layout of its own. The flavor in the path is what keeps them apart; drop it
 # and two matrix legs sharing a runner temp overwrite each other's layout
 # between the rechunk and the push, which publishes one flavor's rootfs under

@@ -46,7 +46,7 @@ Boot an arch-bootc image in a throwaway VM with bcvk and check it.
 
   --image REF      Image to boot, by tag or digest, e.g.
                    ghcr.io/danathar/arch-bootc-base:latest. Required.
-  --flavor FLAVOR  base, kde or xfce: picks the checks. Required.
+  --flavor FLAVOR  base, kde, xfce or gnome: picks the checks. Required.
   --local          REF is already in local container storage, as a build leaves
                    it. Boot that image and contact no registry.
   --print-checks   Print the script the guest would run and exit. Boot nothing.
@@ -142,8 +142,8 @@ fi
 #   ephemeral boot for reasons that are the VM's, not the image's.
 # - unit:NetworkManager and unit:firewalld are enabled by base-core in the
 #   Containerfile for every flavor.
-# - unit:display-manager is the alias plasmalogin (kde) and lightdm (xfce)
-#   declare; base has none.
+# - unit:display-manager is the alias plasmalogin (kde), lightdm (xfce) and
+#   gdm (gnome) declare; base has none.
 # - bootc:version runs the bootc base-core compiled from source.
 #
 # sshd is not checked here because the session itself is the check: this
@@ -155,7 +155,7 @@ checks=(
 )
 case "${flavor}" in
   base) ;;
-  kde | xfce)
+  kde | xfce | gnome)
     checks+=("unit:display-manager|systemctl is-active display-manager.service")
     ;;
   "")
@@ -164,7 +164,7 @@ case "${flavor}" in
     exit 2
     ;;
   *)
-    printf 'error: --flavor must be base, kde or xfce, got %s\n' "${flavor}" >&2
+    printf 'error: --flavor must be base, kde, xfce or gnome, got %s\n' "${flavor}" >&2
     exit 2
     ;;
 esac

@@ -273,7 +273,7 @@ assert_lacks "a locally built image is never pulled" "${QS_OUTPUT}" \
 
 # kde is the flavor the plain `just build-containerfile` recipe produces, so it
 # is the one local tag that carries no flavor suffix. Naming it
-# `localhost/arch-bootc-kde:latest` by symmetry with the other two would send
+# `localhost/arch-bootc-kde:latest` by symmetry with the others would send
 # the operator to an image that was never built.
 local_kde="$(new_case local-kde)"
 run_quickstart "${local_kde}/bin" "${local_kde}/home" \
@@ -286,6 +286,28 @@ assert_lacks "the local kde tag is not built by flavor symmetry" "${QS_OUTPUT}" 
   'localhost/arch-bootc-kde:latest'
 assert_lacks "a locally built kde image is never pulled" "${QS_OUTPUT}" \
   'podman pull'
+
+# gnome, published and built locally. It is choice 4: the older
+# flavors keep the numbers they had before it was added.
+gnome_image="$(new_case gnome-image)"
+run_quickstart "${gnome_image}/bin" "${gnome_image}/home" \
+  "$(printf '\n\n4\n\nfixtureadmin\nfixture-password\nfixture-password\nqs-gnome\n\n\n\n%s\ny\n' \
+    "${gnome_image}/out")"
+check "the published gnome image path completes" "${QS_STATUS}" "${QS_OUTPUT}"
+assert_contains "the flavor menu offers gnome last, and base is still choice 3" "${QS_OUTPUT}" \
+  $'1) kde\n      2) xfce\n      3) base\n      4) gnome'
+assert_contains "the published gnome image is selected" "${QS_OUTPUT}" \
+  'image: ghcr.io/danathar/arch-bootc-gnome:latest'
+assert_contains "the published gnome image is the one pulled" "${QS_OUTPUT}" \
+  '$ sudo podman pull ghcr.io/danathar/arch-bootc-gnome:latest'
+
+local_gnome="$(new_case local-gnome)"
+run_quickstart "${local_gnome}/bin" "${local_gnome}/home" \
+  "$(printf '\n2\n4\nfixtureadmin\nfixture-password\nfixture-password\nqs-local-gnome\n\n\n\n%s\ny\n' \
+    "${local_gnome}/out")"
+check "the locally built gnome image path completes" "${QS_STATUS}" "${QS_OUTPUT}"
+assert_contains "the gnome local tag carries its flavor suffix" "${QS_OUTPUT}" \
+  'image: localhost/arch-bootc-gnome:latest'
 
 # ------------------------------------------------------- host tool probes ---
 

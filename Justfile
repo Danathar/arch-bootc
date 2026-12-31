@@ -11,8 +11,8 @@ selinux := env("BUILD_SELINUX", `[ -e /sys/fs/selinux/enforce ] && echo true || 
 disk_size := env("BUILD_DISK_SIZE", "100G")
 # Which locally-built image `bootc`/`generate-bootable-image` should target.
 # `kde` matches build-containerfile's default (unsuffixed) tag, kept as the
-# default so existing workflows are unaffected. `base`/`xfce` match
-# build-base/build-xfce's `-base`/`-xfce` suffixed tags.
+# default so existing workflows are unaffected. `base`/`xfce`/`gnome` match
+# build-base/build-xfce/build-gnome's `-base`/`-xfce`/`-gnome` suffixed tags.
 flavor := env("BUILD_FLAVOR", "kde")
 
 options := if selinux == "true" { "-v /var/lib/containers:/var/lib/containers:Z -v /etc/containers:/etc/containers:Z -v /sys/fs/selinux:/sys/fs/selinux --security-opt label=type:unconfined_t" } else { "-v /var/lib/containers:/var/lib/containers -v /etc/containers:/etc/containers" }
@@ -20,12 +20,12 @@ container_runtime := env("CONTAINER_RUNTIME", `command -v podman >/dev/null 2>&1
 image_ref := if flavor == "kde" { image_name + ":" + image_tag } else { image_name + "-" + flavor + ":" + image_tag }
 
 # This is the one place that knows how a flavor maps to its image tag suffix
-# (kde is unsuffixed for backwards compatibility; base and xfce get a
-# `-base`/`-xfce` suffix). build-containerfile/build-base/build-xfce below
-# are kept only as stable entry points for docs and muscle memory, and just
-# forward into this recipe.
+# (kde is unsuffixed for backwards compatibility; the others get a
+# `-base`/`-xfce`/`-gnome` suffix). build-containerfile/build-base/
+# build-xfce/build-gnome below are kept only as stable entry points for docs
+# and muscle memory, and just forward into this recipe.
 #
-# Build a single flavor locally. FLAVOR must match a Containerfile target: kde, base, or xfce.
+# Build a single flavor locally. FLAVOR must match a Containerfile target: kde, base, xfce, or gnome.
 build-flavor flavor $image_name=image_name:
     sudo {{container_runtime}} build --security-opt label=disable --target "{{flavor}}" -f Containerfile -t "${image_name}{{ if flavor == "kde" { "" } else { "-" + flavor } }}:{{image_tag}}" .
 
@@ -42,13 +42,16 @@ build-base image_name=image_name: (build-flavor "base" image_name)
 # Backwards-compatible alias for build-flavor xfce.
 build-xfce image_name=image_name: (build-flavor "xfce" image_name)
 
+# Alias for build-flavor gnome.
+build-gnome image_name=image_name: (build-flavor "gnome" image_name)
+
 bootc *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
     if ! sudo {{container_runtime}} image exists "{{image_ref}}"; then
         echo "error: image '{{image_ref}}' not found locally." >&2
-        echo "Build it first (just build-containerfile / just build-base / just build-xfce)," >&2
-        echo "or set BUILD_FLAVOR (kde/base/xfce) to match what you already built." >&2
+        echo "Build it first (just build-containerfile / just build-base / just build-xfce / just build-gnome)," >&2
+        echo "or set BUILD_FLAVOR (kde/base/xfce/gnome) to match what you already built." >&2
         exit 1
     fi
     sudo {{container_runtime}} run \

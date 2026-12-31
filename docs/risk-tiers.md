@@ -34,13 +34,13 @@ tier boundary:
 
 - If *every* changed file matches `**/*.md` or `docs/**`, the build workflow is
   skipped entirely, and `docs-tests.yml` runs the shell tests instead.
-- Otherwise the build workflow runs in full — shell tests, coverage floors,
-  ShellCheck, and the three-flavor image build — whether the diff touched
+- Otherwise the build workflow runs in full (shell tests, coverage floors,
+  ShellCheck, and the four-flavor image build), whether the diff touched
   `renovate.json`, `tests/`, `packages-kde.txt`, or the signing step. After the
   merge, `build.yml`'s longer push list decides whether an image is published.
 - zizmor runs on top of that only when `.github/workflows/**` changes.
 
-So a T1 change to `renovate.json` gets a complete three-flavor build it did not
+So a T1 change to `renovate.json` gets a complete four-flavor build it did not
 need, and a T3 change to the signing step gets the same build without ever
 executing the step it changed. The automated signal is close to tier-blind; the
 extra evidence column is what actually scales with risk.
@@ -73,7 +73,7 @@ to the files they describe.
 **The issue forms are not T0 by this definition, even though they read like it.**
 `.github/ISSUE_TEMPLATE/bug-report.yml`, `feature-request.yml`, and `config.yml`
 are YAML, so they match neither `**/*.md` nor `docs/**`. Editing one triggers the
-full build workflow — shell tests, ShellCheck, and a three-flavor image build —
+full build workflow (shell tests, ShellCheck, and a four-flavor image build)
 for a change that cannot possibly affect the image. Treat them as T1: the checks
 run, so quote them, and do not describe the change as "docs only".
 
@@ -115,7 +115,7 @@ the signal that would have caught it. That makes weakening a check the
 characteristic T1 failure, and it is the thing to look for in review.
 
 What runs is *more* than the diff suggests: the full build workflow, including
-the three-flavor image build, fires for any of these paths, and zizmor fires on
+the four-flavor image build, fires for any of these paths, and zizmor fires on
 top of it only for `.github/workflows/**`. A green check on a T1 pull request
 therefore mostly proves the image still builds, which was not in question. The
 evidence that matters is the check the change actually affects.
@@ -154,9 +154,9 @@ upgrade.
 
 Evidence:
 
-- A green three-flavor build. Say **which** flavors — `base`, `kde`, and `xfce`
-  are separate targets over a shared base stage, so a change to the shared stage
-  reaches all three and evidence from one is not evidence for another.
+- A green four-flavor build. Say **which** flavors: `base`, `kde`, `xfce`, and
+  `gnome` are separate targets over a shared base stage, so a change to the
+  shared stage reaches all four and evidence from one is not evidence for another.
 - What happens to an existing deployment receiving this as an upgrade.
 - The build's own in-image checks (`bootc container lint`, `systemd-analyze
   verify`, the dangling-symlink check) still pass, rather than having been

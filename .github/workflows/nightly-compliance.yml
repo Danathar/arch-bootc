@@ -136,7 +136,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavor: [base, kde, xfce]
+        flavor: [base, kde, xfce, gnome]
     permissions:
       contents: read
     steps:

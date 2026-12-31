@@ -1022,8 +1022,8 @@ tracking in the same change. An unpinned or untracked dependency of one of those
 kinds is a change to the trust model, not a convenience.
 
 **Arch packages are the deliberate exception, and it is a large one.**
-`packages-base.txt`, `packages-kde.txt`, and `packages-xfce.txt` carry no
-version constraints, Renovate has no pacman datasource, and the build runs
+`packages-base.txt`, `packages-kde.txt`, `packages-xfce.txt`, and
+`packages-gnome.txt` carry no version constraints, Renovate has no pacman datasource, and the build runs
 `pacman -Syu`, so every build installs whatever Arch ships that day. Adding a
 package name to one of those lists is a normal T2 change and needs no pin.
 The recipe is pinned; the contents are not, and two builds of the same commit

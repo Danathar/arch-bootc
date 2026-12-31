@@ -262,7 +262,7 @@ Without exact authorization, do not:
 - Create, replace, rotate, reveal, or delete signing keys, tokens, or secrets.
 
 Deleting published package versions deserves particular care. This repository
-publishes three packages and prunes old versions from CI. Published image
+publishes four packages and prunes old versions from CI. Published image
 versions may already be running on machines, and their cosign signatures are
 separate manifests that a naive prune can orphan. Never delete a package version
 manually, and treat a change to the retention job as a change that can break
@@ -354,16 +354,16 @@ upgrades, which is documented in place.
 
 - Do not introduce `systemctl preset-all`; the file explains why it is excluded.
 - Do not move enablement into `/etc` for convenience.
-- Anything added to the shared base stage reaches all three flavors. Verify the
+- Anything added to the shared base stage reaches all four flavors. Verify the
   unit actually exists in every flavor before enabling it there.
 - Each flavor re-runs a dangling-symlink check, `systemd-analyze verify`, and
   `bootc container lint`. Keep all three passing rather than relaxing them.
 
 ### Flavors are separate paths
 
-`base`, `kde`, and `xfce` are separate build targets sharing a common base. Do
-not claim one flavor is validated because another passed. A change touching the
-shared base stage needs evidence from more than one flavor.
+`base`, `kde`, `xfce`, and `gnome` are separate build targets sharing a common
+base. Do not claim one flavor is validated because another passed. A change
+touching the shared base stage needs evidence from more than one flavor.
 
 ## Known environment hazards
 

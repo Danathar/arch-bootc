@@ -1,8 +1,8 @@
 # First Boot
 
 > **Important:** Root's default password (`changeme`) only works from a
-> **physical console** (local display, serial, KVM/IPMI) — SSH and both
-> display managers refuse root regardless of password. It is also expired, so
+> **physical console** (local display, serial, KVM/IPMI) — SSH and every
+> display manager refuses root regardless of password. It is also expired, so
 > logging in forces an immediate password change before anything else works.
 > For VMs, the [QEMU guest agent](vm-workflow.md#running-commands-in-the-vm-from-the-host-qemu-guest-agent)
 > gets you in as root without a console at all; for bare metal with no
