@@ -1089,6 +1089,12 @@ else
     "docs/ci-cd.md" '^gh secret set SIGNING_SECRET --env production-signing -R <your-user>/<your-repo> < cosign\.key$' \
     "without -R, gh refuses to choose between the origin and upstream remotes"
 
+  # containers/image reads the repositories only from under `docker:`. Both key
+  # checks around this one match by indentation, so they hold without that line,
+  # and then no signature is ever looked up and every update is refused.
+  assert_equal "registries.d lists the repositories under docker:, the key they are read from" \
+    "$(grep -E '^[^#[:space:]]' "${REGISTRIES_D}" | tr '\n' ' ' | sed 's/ $//')" "docker:"
+
   # Without use-sigstore-attachments: true, containers/image never fetches the
   # signature, so a sigstoreSigned rule refuses every pull of that flavor. The
   # key list above holds with the value flipped to false, dropped, or replaced
@@ -1546,6 +1552,16 @@ while IFS= read -r dropin_dir; do
       "nothing outside ${dropin_dir} mentions ${dropin_unit}, so the drop-in may apply to nothing"
   fi
 done < <(find "${UNIT_SRC_DIR}" -mindepth 1 -maxdepth 1 -type d -name '*.d' | sort)
+
+# What each drop-in sets, section header included: systemd ignores a setting
+# with no section above it and carries on, and `systemd-analyze verify` is not
+# given these files. Without Wants= the cleanup does not run before an update.
+assert_equal "the brew-setup.service drop-in sets PrivateTmp=yes where systemd reads it" \
+  "$(grep -Ev '^[[:space:]]*(#|$)' "${BREW_SETUP_DROPIN}" | tr '\n' ' ')" \
+  "[Service] PrivateTmp=yes "
+assert_equal "an update starts the EFI cleanup and waits for it" \
+  "$(grep -Ev '^[[:space:]]*(#|$)' "${UNIT_SRC_DIR}/bootc-fetch-apply-updates.service.d/10-prune-esp.conf" | tr '\n' ' ')" \
+  "[Unit] Wants=arch-bootc-prune-esp.service After=arch-bootc-prune-esp.service "
 
 # base-core appends a block to /etc/bash.bashrc that sources /etc/profile.d in
 # shells that are not login shells. Arch's own scripts there call append_path,
@@ -7147,9 +7163,17 @@ done
 
 # "Network discovery / mDNS configured and enabled (`avahi`, `nss-mdns`)":
 # nss-mdns is a resolver plugin, so installing it does nothing until
-# nsswitch.conf names it. That edit is the "configured" half of the bullet.
-assert_present "nsswitch.conf is edited to resolve mDNS names, which is what nss-mdns needs to do anything" \
-  "${CONTAINERFILE}" 'nsswitch\.conf'
+# nsswitch.conf names it, ahead of `resolve`, which ends the lookup whenever
+# systemd-resolved is running. That edit is the "configured" half of the bullet,
+# and each desktop stage makes its own, so each stage's sed expression is run
+# here on the hosts line Arch's filesystem package ships.
+for custom_flavor in ${DESKTOP_FLAVORS}; do
+  custom_hosts_edit="$(stage_instructions "${custom_flavor}" |
+    sed -n "s|^RUN sed -i '\([^']*\)' /etc/nsswitch\.conf && .*|\1|p")"
+  assert_equal "the ${custom_flavor} stage makes nsswitch.conf look up mDNS names before systemd-resolved" \
+    "$(sed "${custom_hosts_edit}" <<<'hosts: mymachines resolve [!UNAVAIL=return] files myhostname dns')" \
+    'hosts: mymachines mdns_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] files myhostname dns'
+done
 
 # "`NetworkManager` installed and enabled for first-boot DHCP" and "`firewalld`
 # installed and enabled": both are base-stage units, so neither appears in the
