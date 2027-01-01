@@ -29,7 +29,7 @@ jobs:
   zizmor:
     name: Scan workflows with zizmor
     runs-on: ubuntu-26.04
-    # One uv install plus a static scan of this repo's two workflow files;
+    # One uv install plus a static scan of this repo's workflow files;
     # anything past 10 minutes is a hang, not a slow run.
     timeout-minutes: 10
     permissions:
@@ -42,6 +42,9 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # No Python dependency file here to key a cache on.
+          enable-cache: false
 
       - name: Run zizmor
         # GH_TOKEN enables zizmor's online audits (the ones that need to ask

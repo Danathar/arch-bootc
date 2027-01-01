@@ -10707,6 +10707,10 @@ RUNBOOK_QUOTES
     ".github/workflows/ai-fix.yml" "github\.event\.label\.name == 'ai-fix-requested'"
   assert_present "zizmor.yaml still pins ZIZMOR_VERSION, which the runbook says stops a release turning main red" \
     ".github/workflows/zizmor.yaml" '^  ZIZMOR_VERSION: '
+  # setup-uv's cache keys on a Python dependency file, and this repo has none,
+  # so the action warns on every run unless the cache is turned off.
+  assert_present "zizmor.yaml's Install uv step turns off the setup-uv cache, which has no dependency file to key on" \
+    ".github/workflows/zizmor.yaml" '^          enable-cache: false$'
   assert_present "build.yml still passes PACMAN_CACHE_BUST, which the runbook says not to remove" \
     "${BUILD_WORKFLOW}" 'PACMAN_CACHE_BUST='
   assert_present "the build workflow's prune step still passes the retention floor the runbook defers to ci-cd.md for" \
