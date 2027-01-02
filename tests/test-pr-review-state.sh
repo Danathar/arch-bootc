@@ -22,9 +22,12 @@ set -uo pipefail
 # workflow body in this repository whose only external dependency is `gh`, and
 # it reuses the extractor and the stub that the section above already builds.
 #
-# The last section validates .github/ISSUE_TEMPLATE instead, and is here
+# A later section validates .github/ISSUE_TEMPLATE instead, and is here
 # because it continues the same job: pinning the hand-maintained GitHub
 # configuration that no workflow reads back. It needs no stub at all.
+#
+# The final section runs build.yml's disk cleanup step, with `df` and `sudo`
+# stubbed, because it reuses the same step extractor.
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
@@ -2368,6 +2371,56 @@ assert_contains "the triage prompt still opens with the mandatory preflight" \
 assert_extracted "AGENTS.md still has the preflight the triage prompt invokes" \
   "$(md_section "${AGENTS_DOC}" '^## Mandatory preflight$')"
 
+
+# --- build.yml: the disk cleanup runs only on a short runner ---------------
+#
+# Deleting the runner's preinstalled software takes minutes, so the step skips
+# it when the runner already has room. Both ways of getting that wrong stay
+# green for a while: always deleting only wastes time, and never deleting
+# fails on the first runner that starts short.
+
+disk_run="$(workflow_step_run "${BUILD_WORKFLOW}" "build_push" "Free runner disk space")"
+assert_extracted "the disk cleanup step's body is still where this test expects it" \
+  "${disk_run}"
+
+DISK_STUB_DIR="${WORK_DIR}/disk-bin"
+DISK_SUDO_LOG="${WORK_DIR}/disk-sudo"
+mkdir -p "${DISK_STUB_DIR}"
+cat >"${DISK_STUB_DIR}/df" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == *--output=avail* ]] || exit 0
+[[ -n "${DF_STUB_AVAIL}" ]] || exit 1
+printf 'Avail\n  %sG\n' "${DF_STUB_AVAIL}"
+STUB
+# Never the real sudo: the body deletes directories under /opt and /usr.
+cat >"${DISK_STUB_DIR}/sudo" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${SUDO_STUB_LOG}"
+STUB
+chmod +x "${DISK_STUB_DIR}/df" "${DISK_STUB_DIR}/sudo"
+
+run_disk_step() { # free_gib, empty for a df that fails
+  : >"${DISK_SUDO_LOG}"
+  PATH="${DISK_STUB_DIR}:${PATH}" \
+    DF_STUB_AVAIL="$1" \
+    SUDO_STUB_LOG="${DISK_SUDO_LOG}" \
+    "${BASH}" --noprofile --norc -e -c "${disk_run}" 2>&1
+}
+
+for free_gib in 86 60; do
+  output="$(run_disk_step "${free_gib}")"
+  assert_status "the disk step passes with ${free_gib} GiB free" 0 "$?"
+  assert_equal "nothing is deleted with ${free_gib} GiB free" "" "$(cat "${DISK_SUDO_LOG}")"
+  assert_contains "the log says why with ${free_gib} GiB free" "${output}" \
+    "${free_gib} GiB free, so nothing is deleted"
+done
+
+for free_gib in 59 9 ""; do
+  output="$(run_disk_step "${free_gib}")"
+  assert_status "the disk step passes with '${free_gib}' GiB free" 0 "$?"
+  assert_contains "the folders are deleted with '${free_gib}' GiB free" \
+    "$(cat "${DISK_SUDO_LOG}")" "rm -rf /opt/ghc"
+done
 
 printf '1..%d\n' "${tests_run}"
 if ((failures > 0)); then

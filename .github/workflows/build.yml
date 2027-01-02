@@ -417,9 +417,18 @@ jobs:
           sep-tags: " "
           sep-annotations: " "
 
+      # Deleting these folders takes one to five minutes and raises the free
+      # space from 86 to 120 GB. The largest built image adds about 7 GB. So it
+      # happens only on a runner that starts with less than 60 GiB free, or
+      # whose free space cannot be read.
       - name: Free runner disk space
         run: |
           df -h
+          free_gib="$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')"
+          if [ "${free_gib:-0}" -ge 60 ]; then
+            echo "${free_gib} GiB free, so nothing is deleted"
+            exit 0
+          fi
           sudo rm -rf \
             /opt/ghc \
             /opt/hostedtoolcache \
@@ -437,8 +446,8 @@ jobs:
       # differ. They run before the build because the host setup has to come
       # before anything touches podman, and before the login step so that none
       # of these tools is installed with the registry credential on disk.
-      # boot-test.yml's storage step is not copied: this job has already freed
-      # the root filesystem.
+      # boot-test.yml's storage step is not copied: the step above made sure of
+      # the room on the root filesystem.
       - name: Prepare the host the way bcvk's CI does
         env:
           BOOTC_ACTIONS_SHA: f77e18eca58220a5f8e82a115d65ee5973fcec83
@@ -579,6 +588,8 @@ jobs:
         # on publish runs) since --layers is now always on and the local
         # intermediates appear on every run, including PR builds.
         run: |
+          # About the fullest the disk gets, see "Free runner disk space".
+          df -h /
           buildah rm --all || true
           buildah prune -f || true
 
