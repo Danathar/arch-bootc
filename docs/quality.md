@@ -463,7 +463,8 @@ Stated plainly so nobody mistakes silence for coverage:
   `tests/test-pr-review-state.sh` runs `ai-fix.yml`'s
   `Build and post the work order`, which is that script's only caller in CI,
   and `labeler.yml`'s `Ensure every configured label exists` catalog drift
-  check; and `tests/test-homebrew-shell-integration.sh` runs the `test` job's
+  check, and `build.yml`'s `Free runner disk space`, which has to delete only on
+  a runner that starts short of room; and `tests/test-homebrew-shell-integration.sh` runs the `test` job's
   `Install fish` and `Allow unprivileged user namespaces`, which are what make
   its fish cases a failure rather than a skip in CI; and
   `tests/test-agent-audit.sh` runs `agent-audit.yml`'s
@@ -478,7 +479,7 @@ Stated plainly so nobody mistakes silence for coverage:
   does not abort the job before the comment is posted, that its stderr is
   captured into the fenced report rather than lost to the job log, and that
   the review-state section appears for a pull request and not for an issue.
-  No test lifts these bodies at all: `ShellCheck`, `Free runner disk space`,
+  No test lifts these bodies at all: `ShellCheck`,
   `Prune buildah build cache`, `Assert repository invariants` (in both the
   build and the nightly workflow), `Run zizmor`, and the boot tests' host
   setup: `Prepare the host the way bcvk's CI does`, `Give the runner user KVM`,
